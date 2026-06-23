@@ -1,0 +1,200 @@
+import { useState, useEffect, useMemo } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useClientData } from "@/hooks/useClientData";
+import { useAuth } from "@/hooks/useAuth";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Plus, Edit, Trash2, ArrowLeft, Search } from "lucide-react";
+import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
+import { Client } from "@/types/dashboard";
+import { toast } from "sonner";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
+
+const ClientManagement = () => {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { user, loading: authLoading, isAdmin, isPodManager, isAccountManager, isTeamLead, isPerformanceTeam } = useAuth();
+  const { clients, addClient, updateClient, deleteClient, getClient } = useClientData();
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Handle edit query param from dashboard
+  useEffect(() => {
+    const editId = searchParams.get("edit");
+    if (editId && clients.length > 0) {
+      const clientToEdit = getClient(editId);
+      if (clientToEdit) {
+        setEditingClient(clientToEdit);
+        setIsDialogOpen(true);
+        setSearchParams({});
+      }
+    }
+  }, [searchParams, clients, getClient, setSearchParams]);
+
+  useEffect(() => {
+    if (!authLoading) {
+      if (!user) {
+        navigate('/login');
+      } else if (!isAdmin() && !isPodManager() && !isAccountManager() && !isTeamLead() && !isPerformanceTeam()) {
+        toast.error('Access denied.');
+        navigate('/');
+      }
+    }
+  }, [user, authLoading, isAdmin, isPodManager, isAccountManager, navigate]);
+
+  const filteredClients = useMemo(() => {
+    if (!searchQuery.trim()) return clients;
+    return clients.filter((c) =>
+      c.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.name.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+  }, [clients, searchQuery]);
+
+  const handleAddClient = () => {
+    setEditingClient(null);
+    setIsDialogOpen(true);
+  };
+
+  const handleEditClient = (client: Client) => {
+    setEditingClient(client);
+    setIsDialogOpen(true);
+  };
+
+  const handleSaveClient = async (client: Client) => {
+    try {
+      if (editingClient) {
+        await updateClient(client.id, client);
+        toast.success("Client updated successfully");
+      } else {
+        await addClient(client);
+        toast.success("Client added successfully");
+      }
+      setIsDialogOpen(false);
+      setEditingClient(null);
+    } catch (error: any) {
+      console.error('Error saving client:', error);
+      toast.error('Failed to save client: ' + (error?.message || 'Unknown error'));
+    }
+  };
+
+  const handleDeleteClient = async (clientId: string) => {
+    if (confirm("Are you sure you want to delete this client?")) {
+      try {
+        await deleteClient(clientId);
+      } catch (error) {
+        console.error('Error deleting client:', error);
+        alert('Failed to delete client. Please try again.');
+      }
+    }
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <LoadingSpinner text="Checking permissions..." size="lg" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <div className="container mx-auto py-8 px-6">
+        <div className="flex items-center justify-between mb-8">
+          <div className="flex items-center gap-4">
+            <Button variant="outline" onClick={() => navigate("/")}>
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Back to Home
+            </Button>
+            <h1 className="text-3xl font-bold">Client Management</h1>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search clients..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9 w-[250px]"
+              />
+            </div>
+            {isAdmin() && (
+              <Button onClick={handleAddClient}>
+                <Plus className="h-4 w-4 mr-2" />
+                Add New Client
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid gap-4">
+          {filteredClients.length === 0 && searchQuery && (
+            <p className="text-center text-muted-foreground py-8">No clients match your search</p>
+          )}
+          {filteredClients.map((client) => (
+            <Card key={client.id}>
+              <CardHeader>
+                <div className="flex items-start justify-between">
+                  <div>
+                    <CardTitle>{client.displayName}</CardTitle>
+                  </div>
+                   <div className="flex gap-2">
+                     <Button
+                       variant="outline"
+                       size="sm"
+                       onClick={() => navigate(`/dashboard/${client.id}`)}
+                     >
+                       View Dashboard
+                     </Button>
+                     {(isAdmin() || isPodManager()) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleEditClient(client)}
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                      )}
+                     {isAdmin() && (
+                       <Button
+                         variant="destructive"
+                         size="sm"
+                         onClick={() => handleDeleteClient(client.id)}
+                       >
+                         <Trash2 className="h-4 w-4" />
+                       </Button>
+                     )}
+                   </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <p className="text-muted-foreground">Client Name</p>
+                    <p className="font-semibold">{client.name}</p>
+                  </div>
+                  {client.googleSheetsUrl && (
+                    <div>
+                      <p className="text-muted-foreground">Google Sheets</p>
+                      <p className="font-semibold text-xs truncate">Connected</p>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        <ClientFormDialog
+          open={isDialogOpen}
+          onOpenChange={setIsDialogOpen}
+          client={editingClient}
+          onSave={handleSaveClient}
+        />
+      </div>
+    </div>
+  );
+};
+
+export default ClientManagement;

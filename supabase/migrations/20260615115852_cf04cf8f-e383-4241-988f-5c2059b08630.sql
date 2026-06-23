@@ -1,0 +1,1 @@
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS client_type TEXT NOT NULL DEFAULT 'both' CHECK (client_type IN ('both','performance','social_media'));

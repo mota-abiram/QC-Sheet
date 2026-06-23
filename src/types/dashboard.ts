@@ -1,0 +1,91 @@
+export interface ContentTargets {
+  fbInsta?: number;
+  linkedinBlogs?: number;
+  whatsappBlast?: number;
+  emailMarketing?: number;
+  website?: number;
+  youtube?: number;
+  adroll?: number;
+}
+
+export interface ClientScope {
+  totalScope: number;
+  dailyBudget: number;
+  googleBudget: number;
+  googleBudgetPercentage: number;
+  googleLeads: number;
+  googleCPL: number;
+  metaBudget: number;
+  metaBudgetPercentage: number;
+  metaLeads: number;
+  metaCPL: number;
+  averageCPL: number;
+  target: number;
+  clientChurning: number;
+  valueAdd: number;
+  clientRating: number;
+  contentTargets: ContentTargets;
+  siteVisitTarget: number;
+  costPerSiteVisitTarget: number;
+}
+
+export interface DailyPerformance {
+  date: string;
+  googleSpend: number;
+  googleLeads: number;
+  googleCPL: number;
+  metaSpend: number;
+  metaLeads: number;
+  metaCPL: number;
+  averageCPL: number;
+}
+
+export interface MarketingActivity {
+  fbInsta: number;
+  linkedinBlogs: number;
+  whatsappBlast: number;
+  emailMarketing: number;
+  website: number;
+  youtube: number;
+  adroll: number;
+}
+
+export interface EnabledActivities {
+  fbInsta: boolean;
+  linkedinBlogs: boolean;
+  whatsappBlast: boolean;
+  emailMarketing: boolean;
+  website: boolean;
+  youtube: boolean;
+  adroll: boolean;
+}
+
+export type ClientType = 'both' | 'performance' | 'social_media';
+
+export interface Client {
+  id: string;
+  name: string;
+  displayName: string;
+  accountManagerId?: string;
+  performanceMarketerId?: string;
+  googleSheetsUrl?: string;
+  gaPropertyId?: string;
+  clientType?: ClientType;
+  enabledActivities: EnabledActivities;
+  defaultContentTargets?: ContentTargets;
+  scope: ClientScope;
+  dailyPerformance: DailyPerformance[];
+  marketingActivities: Record<string, MarketingActivity>;
+}
+
+export interface CalculatedMetrics {
+  amountSpent: number;
+  amountLeft: number;
+  percentSpent: number;
+  percentLeft: number;
+  overUnderSpent: number;
+  totalLeads: number;
+  projectedSpend: number;
+  projectedLeads: number;
+  projectedPercentMonthEnd: number;
+}

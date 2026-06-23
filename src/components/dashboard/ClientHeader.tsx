@@ -1,0 +1,188 @@
+import { Client, ClientScope } from "@/types/dashboard";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Calendar, Plus, Home, Star, ChevronDown, Edit, Search } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { cn } from "@/lib/utils";
+import { useState, useMemo } from "react";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+
+interface ClientHeaderProps {
+  client: Client;
+  allClients: Client[];
+  onClientChange: (clientId: string) => void;
+  currentScope: ClientScope | null;
+  onUpdateRating: (rating: number) => Promise<void>;
+  onEditClient?: () => void;
+}
+
+export const ClientHeader = ({
+  client,
+  allClients,
+  onClientChange,
+  currentScope,
+  onUpdateRating,
+  onEditClient,
+}: ClientHeaderProps) => {
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const { isAdmin } = useAuth();
+  const [isEditingRating, setIsEditingRating] = useState(false);
+  const [clientSearch, setClientSearch] = useState("");
+  const [clientSelectorOpen, setClientSelectorOpen] = useState(false);
+  const currentMonth = new Date().toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+
+  const filteredClients = useMemo(() => {
+    if (!clientSearch.trim()) return allClients;
+    return allClients.filter((c) =>
+      c.displayName.toLowerCase().includes(clientSearch.toLowerCase()) ||
+      c.name.toLowerCase().includes(clientSearch.toLowerCase())
+    );
+  }, [allClients, clientSearch]);
+
+  const handleRatingClick = async (rating: number) => {
+    try {
+      await onUpdateRating(rating);
+      setIsEditingRating(false);
+      toast({
+        title: "Rating Updated",
+        description: `Client rating updated to ${rating}/10`,
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to update rating. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  return (
+    <div className="sticky top-0 z-10 bg-background border-b border-border py-4 px-6 flex items-center justify-between">
+      <div className="flex items-center gap-4">
+        <Button variant="outline" size="sm" onClick={() => navigate("/")}>
+          <Home className="h-4 w-4" />
+        </Button>
+        <Popover open={clientSelectorOpen} onOpenChange={setClientSelectorOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="outline" className="w-[200px] justify-between">
+              {client.displayName}
+              <ChevronDown className="h-4 w-4 opacity-50" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-[250px] p-2" align="start">
+            <div className="flex items-center gap-2 mb-2">
+              <Search className="h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search clients..."
+                value={clientSearch}
+                onChange={(e) => setClientSearch(e.target.value)}
+                className="h-8"
+              />
+            </div>
+            <div className="max-h-[200px] overflow-y-auto space-y-1">
+              {filteredClients.map((c) => (
+                <button
+                  key={c.id}
+                  className={cn(
+                    "w-full text-left px-2 py-1.5 text-sm rounded hover:bg-accent",
+                    c.id === client.id && "bg-accent"
+                  )}
+                  onClick={() => {
+                    onClientChange(c.id);
+                    setClientSelectorOpen(false);
+                    setClientSearch("");
+                  }}
+                >
+                  {c.displayName}
+                </button>
+              ))}
+              {filteredClients.length === 0 && (
+                <p className="text-sm text-muted-foreground text-center py-2">No clients found</p>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+        {isAdmin() && onEditClient && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onEditClient}
+          >
+            <Edit className="h-4 w-4" />
+          </Button>
+        )}
+        <div className="flex items-center gap-2 ml-4">
+          <span className="text-sm text-muted-foreground">Rating:</span>
+          <div 
+            className="flex gap-1 cursor-pointer p-1 rounded hover:bg-accent"
+            onClick={() => setIsEditingRating(!isEditingRating)}
+          >
+            {isEditingRating ? (
+              [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleRatingClick(star);
+                  }}
+                  className="focus:outline-none"
+                >
+                  <Star
+                    className={cn(
+                      "h-4 w-4 transition-colors",
+                      star <= (currentScope?.clientRating || 0)
+                        ? "fill-yellow-400 text-yellow-400"
+                        : "text-muted-foreground hover:text-yellow-400"
+                    )}
+                  />
+                </button>
+              ))
+            ) : (
+              <>
+                {[...Array(10)].map((_, i) => (
+                  <Star
+                    key={i}
+                    className={cn(
+                      "h-4 w-4",
+                      i < (currentScope?.clientRating || 0)
+                        ? "fill-yellow-400 text-yellow-400"
+                        : "text-muted-foreground"
+                    )}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {currentScope?.clientRating || 0}/10
+          </span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate(`/daily-data/${client.id}`)}
+        >
+          <Plus className="h-4 w-4 mr-2" />
+          Add Daily Data
+        </Button>
+        <div className="flex items-center gap-2 ml-4">
+          <Calendar className="h-4 w-4 text-muted-foreground" />
+          <span className="text-sm font-medium">{currentMonth}</span>
+        </div>
+      </div>
+    </div>
+  );
+};

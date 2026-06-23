@@ -1,0 +1,13 @@
+project_id = "jppcjdpwcbveptusjhpl"
+
+[functions.sync-sheet-data]
+verify_jwt = false
+
+[functions.manage-users]
+verify_jwt = false
+
+[functions.daily-sync]
+verify_jwt = false
+
+[functions.ga4-backfill]
+verify_jwt = false
