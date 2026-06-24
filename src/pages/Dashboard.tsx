@@ -243,13 +243,14 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <Tabs defaultValue="marketing" className="space-y-6">
+        <Tabs defaultValue="performance"className="space-y-6">
           <TabsList>
+            <TabsTrigger value="performance">Performance</TabsTrigger>
             <TabsTrigger value="marketing">Marketing</TabsTrigger>
             <TabsTrigger value="seo">SEO / GA4</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="marketing" className="space-y-6">
+          <TabsContent value="performance" className="space-y-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <MonthSelector
             month={selectedMonth}
@@ -303,6 +304,11 @@ const Dashboard = () => {
               </>
             )}
 
+            
+          </>
+        )}
+          </TabsContent>
+          <TabsContent value="marketing" className="space-y-6">
             {client.clientType !== 'performance' && (
               <div className="space-y-6">
                 <div>
@@ -333,19 +339,18 @@ const Dashboard = () => {
                   )}
                 </div>
 
-                <DynamicMarketingActivities 
-                  clientActivityTypes={clientActivityTypes}
-                  entries={entries}
-                  dates={dates}
-                  onUpdate={updateEntry}
-                  canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
-                />
+                
               </div>
             )}
-          </>
-        )}
-          </TabsContent>
+            <DynamicMarketingActivities
+    clientActivityTypes={clientActivityTypes}
+    entries={entries}
+    dates={dates}
+    onUpdate={updateEntry}
+    canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
+  />
 
+</TabsContent>
           <TabsContent value="seo">
             <SeoAnalyticsTab
               clientId={client.id}

@@ -21,7 +21,7 @@ interface PerformanceTableProps {
 }
 
 export const PerformanceTable = ({ dailyPerformance, clientName, scope }: PerformanceTableProps) => {
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(false);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
