@@ -8,6 +8,7 @@ export interface Employee {
   id: string;
   full_name: string | null;
   email: string;
+  role?: string;
 }
 
 interface TaskMentionInputProps {

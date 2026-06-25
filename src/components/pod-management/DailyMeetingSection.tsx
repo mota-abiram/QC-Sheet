@@ -27,7 +27,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { Pod, PodClient } from '@/hooks/usePods';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { TaskMentionInput, Employee } from './TaskMentionInput';
+import { Employee } from './TaskMentionInput';
+import { AssigneePicker } from './AssigneePicker';
+import { CellTaskInput } from './CellTaskInput';
 
 interface Client {
   id: string;
@@ -84,6 +86,11 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
   const [scopeSummary, setScopeSummary] = useState<ScopeSummary>({ totalSpent: 0, totalLeads: 0 });
   const [activitySummaries, setActivitySummaries] = useState<MarketingActivitySummary[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [assigneeByCategory, setAssigneeByCategory] = useState<Record<CategoryKey, Employee | null>>({
+    account_manager: null,
+    performance_marketer: null,
+    other: null,
+  });
   const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>('month');
   const [selectedDate, setSelectedDate] = useState(() => {
     const d = new Date();
@@ -355,10 +362,11 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     instantiateRecurringForToday(recurringTemplates, user.id);
   }, [recurringTemplates, selectedClientId]);
 
-  // Add a task; if an employee was @mentioned, assign to them and email them.
-  const submitTask = async (category: CategoryKey, taskText: string, assignee: Employee | null, isRecurring = false) => {
+  // Add a task. Assignee comes from the left-column AssigneePicker for that category.
+  const submitTask = async (category: CategoryKey, taskText: string, isRecurring = false) => {
     if (!taskText.trim() || !selectedClientId || !user) return;
 
+    const assignee = assigneeByCategory[category];
     const assignedUserId = assignee?.id || getAssignedUserForCategory(category);
     await addTask(category, taskText.trim(), selectedDate, assignedUserId, user.id, isRecurring);
 
@@ -386,14 +394,17 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     }
   };
 
-  // Load all employees once for the @mention picker.
+  // Load all employees with their roles once for the assignee pickers.
   useEffect(() => {
     const fetchEmployees = async () => {
-      const { data } = await supabase
-        .from('profiles')
-        .select('id, full_name, email')
-        .order('full_name', { ascending: true });
-      if (data) setEmployees(data as Employee[]);
+      const [{ data: profiles }, { data: roles }] = await Promise.all([
+        supabase.from('profiles').select('id, full_name, email').order('full_name', { ascending: true }),
+        supabase.from('user_roles').select('user_id, role'),
+      ]);
+      if (profiles) {
+        const roleMap = Object.fromEntries((roles ?? []).map(r => [r.user_id, r.role]));
+        setEmployees(profiles.map(p => ({ ...p, role: roleMap[p.id] ?? 'other' })) as Employee[]);
+      }
     };
     fetchEmployees();
   }, []);
@@ -753,6 +764,13 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                   {pendingCount}
                                 </span>
                               </div>
+                              {selectedClientId && !isReadOnly && (
+                                <AssigneePicker
+                                  employees={employees}
+                                  value={assigneeByCategory[category]}
+                                  onChange={emp => setAssigneeByCategory(prev => ({ ...prev, [category]: emp }))}
+                                />
+                              )}
                               {!selectedClientId && (
                                 <p className="text-[11px] font-medium text-slate-400 dark:text-muted-foreground">Select a client to add tasks.</p>
                               )}
@@ -849,10 +867,9 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                   )}
                                   {isSelected && !isReadOnly && selectedClientId && (
                                     <div className="mt-1.5">
-                                      <TaskMentionInput
-                                        employees={employees}
-                                        placeholder={`Add task… @name`}
-                                        onSubmit={(text, assignee, isRecurring) => submitTask(category, text, assignee, isRecurring)}
+                                      <CellTaskInput
+                                        placeholder="Add task…"
+                                        onSubmit={(text, isRecurring) => submitTask(category, text, isRecurring)}
                                       />
                                     </div>
                                   )}
