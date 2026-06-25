@@ -12,9 +12,21 @@ export interface DailyTask {
   is_completed: boolean;
   completed_at: string | null;
   carried_forward_from: string | null;
+  recurring_task_id: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface RecurringTask {
+  id: string;
+  client_id: string;
+  assigned_user_id: string;
+  category: 'account_manager' | 'performance_marketer' | 'other';
+  task_description: string;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
 }
 
 export interface DepartmentAnalytics {
@@ -58,6 +70,7 @@ const formatDateLocal = (date: Date): string => {
 
 export const useDailyTasks = (clientId: string | null) => {
   const [tasks, setTasks] = useState<DailyTask[]>([]);
+  const [recurringTemplates, setRecurringTemplates] = useState<RecurringTask[]>([]);
   const [assignedUsers, setAssignedUsers] = useState<AssignedUser[]>([]);
   const [loading, setLoading] = useState(false);
   const defaultDeptAnalytics: DepartmentAnalytics = {
@@ -87,7 +100,6 @@ export const useDailyTasks = (clientId: string | null) => {
     if (!clientId) return;
 
     try {
-      // Fetch client assignments with user profiles and roles
       const { data: assignments, error: assignError } = await supabase
         .from('client_assignments')
         .select('user_id')
@@ -97,8 +109,7 @@ export const useDailyTasks = (clientId: string | null) => {
 
       if (assignments && assignments.length > 0) {
         const userIds = assignments.map(a => a.user_id);
-        
-        // Fetch profiles
+
         const { data: profiles, error: profileError } = await supabase
           .from('profiles')
           .select('id, full_name, email')
@@ -106,7 +117,6 @@ export const useDailyTasks = (clientId: string | null) => {
 
         if (profileError) throw profileError;
 
-        // Fetch roles
         const { data: roles, error: roleError } = await supabase
           .from('user_roles')
           .select('user_id, role')
@@ -115,11 +125,11 @@ export const useDailyTasks = (clientId: string | null) => {
         if (roleError) throw roleError;
 
         const users: AssignedUser[] = [];
-        
+
         assignments.forEach(assignment => {
           const profile = profiles?.find(p => p.id === assignment.user_id);
           const userRole = roles?.find(r => r.user_id === assignment.user_id);
-          
+
           if (userRole && (userRole.role === 'account_manager' || userRole.role === 'performance_team')) {
             users.push({
               user_id: assignment.user_id,
@@ -136,7 +146,29 @@ export const useDailyTasks = (clientId: string | null) => {
     }
   }, [clientId]);
 
-  // Fetch tasks for a client (last 30 days)
+  // Fetch recurring templates — silently no-ops if the table doesn't exist yet
+  const fetchRecurringTemplates = useCallback(async () => {
+    if (!clientId) return [];
+
+    try {
+      const { data, error } = await (supabase as any)
+        .from('recurring_tasks')
+        .select('*')
+        .eq('client_id', clientId)
+        .eq('is_active', true)
+        .order('created_at', { ascending: true });
+
+      if (error) return [];  // table may not exist yet — silently skip
+
+      const templates = (data as RecurringTask[]) || [];
+      setRecurringTemplates(templates);
+      return templates;
+    } catch {
+      return [];
+    }
+  }, [clientId]);
+
+  // Fetch tasks for a client (last 30 days + today)
   const fetchTasks = useCallback(async () => {
     if (!clientId) return;
 
@@ -164,35 +196,74 @@ export const useDailyTasks = (clientId: string | null) => {
     }
   }, [clientId]);
 
+  // Ensure recurring templates have an instance for today only.
+  // Silently no-ops if the migration hasn't been applied yet.
+  const instantiateRecurringForToday = useCallback(
+    async (templates: RecurringTask[], createdBy: string) => {
+      if (!clientId || templates.length === 0) return;
+
+      try {
+        const today = formatDateLocal(new Date());
+        const templateIds = templates.map(t => t.id);
+
+        const { data: existing } = await (supabase as any)
+          .from('daily_tasks')
+          .select('recurring_task_id')
+          .eq('client_id', clientId)
+          .eq('task_date', today)
+          .in('recurring_task_id', templateIds);
+
+        const alreadyPresentIds = new Set(
+          ((existing as { recurring_task_id: string }[]) ?? []).map(r => r.recurring_task_id),
+        );
+
+        const toInsert = templates
+          .filter(tmpl => !alreadyPresentIds.has(tmpl.id))
+          .map(tmpl => ({
+            client_id: tmpl.client_id,
+            assigned_user_id: tmpl.assigned_user_id,
+            category: tmpl.category,
+            task_description: tmpl.task_description,
+            task_date: today,
+            recurring_task_id: tmpl.id,
+            created_by: createdBy,
+          }));
+
+        if (toInsert.length === 0) return;
+
+        const { error } = await (supabase as any).from('daily_tasks').insert(toInsert);
+        if (error) return;
+
+        await fetchTasks();
+      } catch {
+        // Migration not yet applied — ignore
+      }
+    },
+    [clientId, fetchTasks],
+  );
+
   // Calculate analytics per department
   const calculateDeptAnalytics = (taskList: DailyTask[], category: string): DepartmentAnalytics => {
     const deptTasks = taskList.filter(t => t.category === category);
     const totalTasks = deptTasks.length;
     const completedTasks = deptTasks.filter(t => t.is_completed).length;
     const carriedForwardTasks = deptTasks.filter(t => t.carried_forward_from !== null).length;
-    
-    const carryForwardRate = totalTasks > 0 ? (carriedForwardTasks / totalTasks) * 100 : 0;
+
+    const originalTasks = deptTasks.filter(t => t.carried_forward_from === null).length;
+    const carryForwardRate = originalTasks > 0 ? (carriedForwardTasks / originalTasks) * 100 : 0;
     const completionRate = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
 
-    return {
-      totalTasks,
-      completedTasks,
-      carriedForwardTasks,
-      carryForwardRate,
-      completionRate,
-    };
+    return { totalTasks, completedTasks, carriedForwardTasks, carryForwardRate, completionRate };
   };
 
-  // Calculate analytics
   const calculateAnalytics = (taskList: DailyTask[]) => {
     const totalTasks = taskList.length;
     const completedTasks = taskList.filter(t => t.is_completed).length;
     const carriedForwardTasks = taskList.filter(t => t.carried_forward_from !== null).length;
-    
-    const carryForwardRate = totalTasks > 0 ? (carriedForwardTasks / totalTasks) * 100 : 0;
+
+    const originalTasks = taskList.filter(t => t.carried_forward_from === null).length;
+    const carryForwardRate = originalTasks > 0 ? (carriedForwardTasks / originalTasks) * 100 : 0;
     const completionRate = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
-    
-    // Not delivering properly if carryforward rate > 30%
     const notDeliveringProperly = carryForwardRate > 30;
 
     setAnalytics({
@@ -210,17 +281,38 @@ export const useDailyTasks = (clientId: string | null) => {
     });
   };
 
-  // Add a new task
+  // Add a new task; if isRecurring, also create a template and back-fill today
   const addTask = async (
     category: 'account_manager' | 'performance_marketer' | 'other',
     taskDescription: string,
     taskDate: string,
     assignedUserId: string,
-    createdBy: string
+    createdBy: string,
+    isRecurring = false,
   ) => {
     if (!clientId) return;
 
     try {
+      let recurringTaskId: string | null = null;
+
+      if (isRecurring) {
+        const { data: tmpl, error: tmplError } = await (supabase as any)
+          .from('recurring_tasks')
+          .insert({
+            client_id: clientId,
+            assigned_user_id: assignedUserId,
+            category,
+            task_description: taskDescription,
+            created_by: createdBy,
+          })
+          .select()
+          .single();
+
+        if (tmplError) throw tmplError;
+        recurringTaskId = (tmpl as RecurringTask).id;
+        setRecurringTemplates(prev => [...prev, tmpl as RecurringTask]);
+      }
+
       const { data, error } = await supabase
         .from('daily_tasks')
         .insert({
@@ -230,6 +322,7 @@ export const useDailyTasks = (clientId: string | null) => {
           task_description: taskDescription,
           task_date: taskDate,
           created_by: createdBy,
+          ...(recurringTaskId ? { recurring_task_id: recurringTaskId } : {}),
         })
         .select()
         .single();
@@ -237,7 +330,7 @@ export const useDailyTasks = (clientId: string | null) => {
       if (error) throw error;
 
       setTasks(prev => [data as DailyTask, ...prev]);
-      toast.success('Task added successfully');
+      toast.success(isRecurring ? 'Recurring task added — will appear every day' : 'Task added successfully');
       return data;
     } catch (error) {
       console.error('Error adding task:', error);
@@ -259,23 +352,13 @@ export const useDailyTasks = (clientId: string | null) => {
 
       if (error) throw error;
 
-      setTasks(prev =>
-        prev.map(t =>
-          t.id === taskId
-            ? { ...t, is_completed: isCompleted, completed_at: isCompleted ? new Date().toISOString() : null }
-            : t
-        )
+      const updated = tasks.map(t =>
+        t.id === taskId
+          ? { ...t, is_completed: isCompleted, completed_at: isCompleted ? new Date().toISOString() : null }
+          : t,
       );
-
-      // Recalculate analytics
-      calculateAnalytics(
-        tasks.map(t =>
-          t.id === taskId
-            ? { ...t, is_completed: isCompleted }
-            : t
-        )
-      );
-
+      setTasks(updated);
+      calculateAnalytics(updated);
       toast.success(isCompleted ? 'Task completed' : 'Task marked incomplete');
     } catch (error) {
       console.error('Error updating task:', error);
@@ -283,19 +366,35 @@ export const useDailyTasks = (clientId: string | null) => {
     }
   };
 
+  // Stop a recurring task template (deactivates it; existing instances remain)
+  const stopRecurring = async (recurringTaskId: string) => {
+    try {
+      const { error } = await (supabase as any)
+        .from('recurring_tasks')
+        .update({ is_active: false })
+        .eq('id', recurringTaskId);
+
+      if (error) throw error;
+
+      setRecurringTemplates(prev => prev.filter(t => t.id !== recurringTaskId));
+      toast.success('Task stopped recurring');
+    } catch (error) {
+      console.error('Error stopping recurring task:', error);
+      toast.error('Failed to stop recurring task');
+    }
+  };
+
   // Carry forward incomplete tasks to today (department-specific)
-  const carryForwardTasks = async (fromDate: string, createdBy: string, category?: 'account_manager' | 'performance_marketer' | 'other') => {
+  const carryForwardTasks = async (
+    fromDate: string,
+    createdBy: string,
+    category?: 'account_manager' | 'performance_marketer' | 'other',
+  ) => {
     if (!clientId) return;
 
     try {
-      // Get incomplete tasks from the specified date, filtered by category if provided
-      let incompleteTasks = tasks.filter(
-        t => t.task_date === fromDate && !t.is_completed
-      );
-
-      if (category) {
-        incompleteTasks = incompleteTasks.filter(t => t.category === category);
-      }
+      let incompleteTasks = tasks.filter(t => t.task_date === fromDate && !t.is_completed);
+      if (category) incompleteTasks = incompleteTasks.filter(t => t.category === category);
 
       if (incompleteTasks.length === 0) {
         toast.info('No incomplete tasks to carry forward');
@@ -303,20 +402,15 @@ export const useDailyTasks = (clientId: string | null) => {
       }
 
       const today = formatDateLocal(new Date());
-
-      // Check if these tasks have already been carried forward today
-      const existingCarriedForward = tasks.filter(
-        t => t.task_date === today && t.carried_forward_from !== null
-      );
+      const existingCarriedForward = tasks.filter(t => t.task_date === today && t.carried_forward_from !== null);
       const alreadyCarriedIds = new Set(existingCarriedForward.map(t => t.carried_forward_from));
-      
-      const tasksToCarry = incompleteTasks.filter(t => !alreadyCarriedIds.has(t.id));
 
+      const tasksToCarry = incompleteTasks.filter(t => !alreadyCarriedIds.has(t.id));
       if (tasksToCarry.length === 0) {
         toast.info('Tasks have already been carried forward');
         return;
       }
-      
+
       const newTasks = tasksToCarry.map(task => ({
         client_id: clientId,
         assigned_user_id: task.assigned_user_id,
@@ -327,15 +421,9 @@ export const useDailyTasks = (clientId: string | null) => {
         created_by: createdBy,
       }));
 
-      const { data, error } = await supabase
-        .from('daily_tasks')
-        .insert(newTasks)
-        .select();
-
+      const { error } = await supabase.from('daily_tasks').insert(newTasks).select();
       if (error) throw error;
 
-      // Remove the original tasks from the previous date display by marking them internally
-      // We refetch to ensure consistency
       await fetchTasks();
       toast.success(`${tasksToCarry.length} task(s) carried forward to today`);
     } catch (error) {
@@ -344,17 +432,25 @@ export const useDailyTasks = (clientId: string | null) => {
     }
   };
 
-  // Delete a task
+  // Delete a task. If it belongs to a recurring template, deactivate the template too
+  // so it won't be recreated on the next load.
   const deleteTask = async (taskId: string) => {
     try {
-      const { error } = await supabase
-        .from('daily_tasks')
-        .delete()
-        .eq('id', taskId);
+      const task = tasks.find(t => t.id === taskId);
 
+      const { error } = await supabase.from('daily_tasks').delete().eq('id', taskId);
       if (error) throw error;
 
       setTasks(prev => prev.filter(t => t.id !== taskId));
+
+      if (task?.recurring_task_id) {
+        await (supabase as any)
+          .from('recurring_tasks')
+          .update({ is_active: false })
+          .eq('id', task.recurring_task_id);
+        setRecurringTemplates(prev => prev.filter(t => t.id !== task.recurring_task_id));
+      }
+
       toast.success('Task deleted');
     } catch (error) {
       console.error('Error deleting task:', error);
@@ -366,11 +462,13 @@ export const useDailyTasks = (clientId: string | null) => {
     if (clientId) {
       fetchTasks();
       fetchAssignedUsers();
+      fetchRecurringTemplates();
     }
-  }, [clientId, fetchTasks, fetchAssignedUsers]);
+  }, [clientId, fetchTasks, fetchAssignedUsers, fetchRecurringTemplates]);
 
   return {
     tasks,
+    recurringTemplates,
     assignedUsers,
     loading,
     analytics,
@@ -378,7 +476,10 @@ export const useDailyTasks = (clientId: string | null) => {
     toggleTaskCompletion,
     carryForwardTasks,
     deleteTask,
+    stopRecurring,
     fetchTasks,
+    fetchRecurringTemplates,
+    instantiateRecurringForToday,
     formatDateLocal,
   };
 };

@@ -11,3 +11,6 @@ verify_jwt = false
 
 [functions.ga4-backfill]
 verify_jwt = false
+
+[functions.send-task-email]
+verify_jwt = false

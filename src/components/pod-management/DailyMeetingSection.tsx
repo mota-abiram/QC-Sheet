@@ -1,32 +1,33 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Separator } from '@/components/ui/separator';
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
-import { 
-  Trash2, 
-  ArrowRight, 
-  AlertTriangle, 
-  CheckCircle2, 
+import {
+  Trash2,
+  ArrowRight,
+  CheckCircle2,
   Briefcase,
   MoreHorizontal,
-  Calendar,
   TrendingDown,
   TrendingUp,
   ExternalLink,
-  DollarSign,
   Users as UsersIcon,
-  Target
+  Target,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList as ClipboardIcon,
+  Repeat2,
 } from 'lucide-react';
-import { useDailyTasks, DailyTask, DepartmentAnalytics } from '@/hooks/useDailyTasks';
+import { useDailyTasks } from '@/hooks/useDailyTasks';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { Pod, PodClient } from '@/hooks/usePods';
+import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
+import { TaskMentionInput, Employee } from './TaskMentionInput';
 
 interface Client {
   id: string;
@@ -61,20 +62,14 @@ const CATEGORY_CONFIG = {
   account_manager: {
     label: 'Account Manager',
     icon: Briefcase,
-    color: 'border-blue-500/50 bg-blue-500/5',
-    headerColor: 'bg-blue-500/10 text-blue-400',
   },
   performance_marketer: {
     label: 'Performance Marketer',
     icon: TrendingUp,
-    color: 'border-purple-500/50 bg-purple-500/5',
-    headerColor: 'bg-purple-500/10 text-purple-400',
   },
   other: {
     label: 'Other',
     icon: MoreHorizontal,
-    color: 'border-gray-500/50 bg-gray-500/5',
-    headerColor: 'bg-muted text-muted-foreground',
   },
 };
 
@@ -88,18 +83,74 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
   const [filteredClients, setFilteredClients] = useState<Client[]>(clients);
   const [scopeSummary, setScopeSummary] = useState<ScopeSummary>({ totalSpent: 0, totalLeads: 0 });
   const [activitySummaries, setActivitySummaries] = useState<MarketingActivitySummary[]>([]);
-  const [taskInputs, setTaskInputs] = useState<Record<CategoryKey, string>>({
-    account_manager: '',
-    performance_marketer: '',
-    other: '',
-  });
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>('month');
   const [selectedDate, setSelectedDate] = useState(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   });
+  // Month shown in the horizontal date list (first day of that month)
+  const [displayMonth, setDisplayMonth] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+
+  const goToPrev = () => {
+    if (calendarView === 'month') {
+      setDisplayMonth(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+    } else if (calendarView === 'week') {
+      setSelectedDate(prev => {
+        const d = new Date(prev + 'T00:00:00');
+        d.setDate(d.getDate() - 7);
+        return formatDateLocal(d);
+      });
+    } else {
+      setSelectedDate(prev => {
+        const d = new Date(prev + 'T00:00:00');
+        d.setDate(d.getDate() - 1);
+        return formatDateLocal(d);
+      });
+    }
+  };
+
+  const goToNext = () => {
+    if (calendarView === 'month') {
+      setDisplayMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+    } else if (calendarView === 'week') {
+      setSelectedDate(prev => {
+        const d = new Date(prev + 'T00:00:00');
+        d.setDate(d.getDate() + 7);
+        return formatDateLocal(d);
+      });
+    } else {
+      setSelectedDate(prev => {
+        const d = new Date(prev + 'T00:00:00');
+        d.setDate(d.getDate() + 1);
+        return formatDateLocal(d);
+      });
+    }
+  };
+
+  const goToCurrent = () => {
+    const d = new Date();
+    setDisplayMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+    setSelectedDate(formatDateLocal(d));
+  };
+
+  // Keep displayMonth in sync when week/day view changes selectedDate to a different month
+  useEffect(() => {
+    if (calendarView !== 'month') {
+      const d = new Date(selectedDate + 'T00:00:00');
+      setDisplayMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+    }
+  }, [selectedDate, calendarView]);
 
   const {
     tasks,
+    recurringTemplates,
     assignedUsers,
     loading,
     analytics,
@@ -107,6 +158,8 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     toggleTaskCompletion,
     carryForwardTasks,
     deleteTask,
+    stopRecurring,
+    instantiateRecurringForToday,
     formatDateLocal,
   } = useDailyTasks(selectedClientId || null);
 
@@ -225,59 +278,69 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     fetchActivitySummaries();
   }, [selectedClientId]);
 
-  // Get today and yesterday dates
+  // Get today date
   const today = formatDateLocal(new Date());
-  const yesterday = formatDateLocal(new Date(Date.now() - 86400000));
 
-  // Get tasks that have been carried forward (to hide original from yesterday)
+  // Get tasks that have been carried forward (to hide original task)
   const carriedForwardFromIds = useMemo(() => {
     return new Set(tasks.filter(t => t.carried_forward_from).map(t => t.carried_forward_from));
   }, [tasks]);
 
-  // Group tasks by date (with Today and Yesterday pinned at top)
-  const tasksByDate = useMemo(() => {
-    const grouped: Record<string, DailyTask[]> = {};
-    
-    tasks.forEach(task => {
-      // Skip tasks that have been carried forward (don't show in original date)
-      if (carriedForwardFromIds.has(task.id)) return;
-      
-      if (!grouped[task.task_date]) {
-        grouped[task.task_date] = [];
-      }
-      grouped[task.task_date].push(task);
+  // Auto-scroll each section's date list so today is centered when opened
+  const sectionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (loading) return;
+    const id = requestAnimationFrame(() => {
+      sectionsRef.current
+        ?.querySelectorAll<HTMLElement>('[data-today-column="true"]')
+        .forEach(el => el.scrollIntoView({ inline: 'center', block: 'nearest' }));
     });
+    return () => cancelAnimationFrame(id);
+  }, [loading, selectedClientId, displayMonth]);
 
-    // Separate Today, Yesterday, and other dates
-    const todayTasks = grouped[today] || [];
-    const yesterdayTasks = grouped[yesterday] || [];
-    
-    // Get other dates sorted in descending order
-    const otherDates = Object.keys(grouped)
-      .filter(date => date !== today && date !== yesterday)
-      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
-
-    const result: { date: string; tasks: DailyTask[] }[] = [];
-    
-    // Always show Today first (even if empty for UI consistency)
-    if (todayTasks.length > 0) {
-      result.push({ date: today, tasks: todayTasks });
+  // Date columns based on the active calendar view
+  const dateColumns = useMemo(() => {
+    if (calendarView === 'day') {
+      return [selectedDate];
     }
-    
-    // Then Yesterday
-    if (yesterdayTasks.length > 0) {
-      result.push({ date: yesterday, tasks: yesterdayTasks });
+    if (calendarView === 'week') {
+      const anchor = new Date(selectedDate + 'T00:00:00');
+      const day = anchor.getDay();
+      const monday = new Date(anchor);
+      monday.setDate(anchor.getDate() - (day === 0 ? 6 : day - 1));
+      return Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(monday);
+        d.setDate(monday.getDate() + i);
+        return formatDateLocal(d);
+      });
     }
-    
-    // Then other dates
-    otherDates.forEach(date => {
-      if (grouped[date].length > 0) {
-        result.push({ date, tasks: grouped[date] });
-      }
-    });
+    // month view
+    const year = displayMonth.getFullYear();
+    const month = displayMonth.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    return Array.from({ length: daysInMonth }, (_, i) =>
+      formatDateLocal(new Date(year, month, i + 1)),
+    );
+  }, [calendarView, selectedDate, displayMonth, formatDateLocal]);
 
-    return result;
-  }, [tasks, today, yesterday, carriedForwardFromIds]);
+  // Nav label changes per view
+  const navLabel = useMemo(() => {
+    if (calendarView === 'day') {
+      const d = new Date(selectedDate + 'T00:00:00');
+      return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+    }
+    if (calendarView === 'week') {
+      const first = new Date(dateColumns[0] + 'T00:00:00');
+      const last = new Date(dateColumns[6] + 'T00:00:00');
+      const sameMonth = first.getMonth() === last.getMonth();
+      const firstStr = first.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+      const lastStr = last.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+      return sameMonth
+        ? `${first.getDate()} – ${lastStr}`
+        : `${firstStr} – ${lastStr}`;
+    }
+    return displayMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  }, [calendarView, selectedDate, dateColumns, displayMonth]);
 
   // Get assigned user for a category
   const getAssignedUserForCategory = (category: CategoryKey) => {
@@ -286,21 +349,54 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     return assigned?.user_id || user?.id || '';
   };
 
-  const handleAddTask = async (category: CategoryKey) => {
-    const taskText = taskInputs[category].trim();
-    if (!taskText || !selectedClientId || !user) return;
+  // Auto-instantiate recurring tasks for today only, once per client load
+  useEffect(() => {
+    if (!user || recurringTemplates.length === 0) return;
+    instantiateRecurringForToday(recurringTemplates, user.id);
+  }, [recurringTemplates, selectedClientId]);
 
-    const assignedUserId = getAssignedUserForCategory(category);
-    await addTask(category, taskText, selectedDate, assignedUserId, user.id);
-    setTaskInputs(prev => ({ ...prev, [category]: '' }));
-  };
+  // Add a task; if an employee was @mentioned, assign to them and email them.
+  const submitTask = async (category: CategoryKey, taskText: string, assignee: Employee | null, isRecurring = false) => {
+    if (!taskText.trim() || !selectedClientId || !user) return;
 
-  const handleKeyDown = (e: React.KeyboardEvent, category: CategoryKey) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleAddTask(category);
+    const assignedUserId = assignee?.id || getAssignedUserForCategory(category);
+    await addTask(category, taskText.trim(), selectedDate, assignedUserId, user.id, isRecurring);
+
+    if (assignee?.email) {
+      const clientName = clients.find(c => c.id === selectedClientId)?.display_name;
+      const { data, error } = await supabase.functions.invoke('send-task-email', {
+        body: {
+          to: assignee.email,
+          toName: assignee.full_name,
+          taskDescription: taskText.trim(),
+          taskDate: selectedDate,
+          category,
+          assignedByName: user.email,
+          clientName,
+        },
+      });
+      if (error || (data as { error?: string })?.error) {
+        const msg = (data as { hint?: string; error?: string })?.hint
+          || (data as { error?: string })?.error
+          || error?.message;
+        toast.error(`Task saved, but email failed: ${msg ?? 'unknown error'}`);
+      } else {
+        toast.success(`Task emailed to ${assignee.full_name || assignee.email}`);
+      }
     }
   };
+
+  // Load all employees once for the @mention picker.
+  useEffect(() => {
+    const fetchEmployees = async () => {
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, full_name, email')
+        .order('full_name', { ascending: true });
+      if (data) setEmployees(data as Employee[]);
+    };
+    fetchEmployees();
+  }, []);
 
   const handleCarryForward = async (fromDate: string, category: 'account_manager' | 'performance_marketer' | 'other') => {
     if (!user) return;
@@ -340,330 +436,447 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     return tasks.filter(t => t.task_date === date && !t.is_completed).length;
   };
 
+  const selectedClient = clients.find(c => c.id === selectedClientId);
+  const totalForSelectedDate = getIncompleteCountForDate(selectedDate);
+
   return (
-    <div className="space-y-6">
-      {/* Client Selector */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <Calendar className="h-5 w-5" />
-              Daily Task Management
-            </CardTitle>
-            {selectedClientId && (
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => navigate(`/dashboard/${selectedClientId}`)}
-              >
-                <ExternalLink className="h-4 w-4 mr-2" />
-                Dashboard
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
-              <label className="text-sm font-medium mb-2 block">POD (Optional)</label>
-              <Select value={selectedPodId || "all"} onValueChange={(val) => setSelectedPodId(val === "all" ? "" : val)}>
-                <SelectTrigger>
-                  <SelectValue placeholder="All PODs" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All PODs</SelectItem>
-                  {pods.map(pod => (
-                    <SelectItem key={pod.id} value={pod.id}>
-                      <div className="flex items-center gap-2">
-                        <UsersIcon className="h-3 w-3" />
-                        {pod.name}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <label className="text-sm font-medium mb-2 block">Select Client</label>
-              <Select value={selectedClientId} onValueChange={setSelectedClientId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Choose a client..." />
-                </SelectTrigger>
-                <SelectContent className="max-h-[200px] overflow-y-auto">
-                  {filteredClients.length > 0 ? (
-                    filteredClients.map(client => (
-                      <SelectItem key={client.id} value={client.id}>
-                        {client.display_name}
-                      </SelectItem>
-                    ))
-                  ) : (
-                    <div className="py-4 text-center text-sm text-muted-foreground">
-                      {selectedPodId ? "No clients in this POD" : "No clients available"}
+    <div className="space-y-8 rounded-xl bg-[#f7f9fb] p-0 text-slate-900 dark:bg-background dark:text-foreground">
+      <section className="flex flex-col gap-6 rounded-lg border border-slate-100 bg-white p-5 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card dark:shadow-[0_12px_32px_-20px_rgba(255,255,255,0.25)] lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="mb-1 flex items-center gap-2 text-sm text-slate-400 transition-colors hover:text-slate-700 dark:text-muted-foreground dark:hover:text-foreground"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Back to Dashboard
+          </button>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-foreground">Daily Task Management</h1>
+          <p className="text-sm text-slate-500 dark:text-muted-foreground">
+            Monitor and manage operational POD tasks and deliverables.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="space-y-1.5">
+            <label className="ml-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-muted-foreground">POD Name</label>
+            <Select value={selectedPodId || "all"} onValueChange={(val) => setSelectedPodId(val === "all" ? "" : val)}>
+              <SelectTrigger className="h-11 w-56 rounded-xl border-slate-200 bg-white text-slate-700 shadow-sm focus:ring-yellow-400 dark:border-border dark:bg-background dark:text-foreground">
+                <SelectValue placeholder="All PODs" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All PODs</SelectItem>
+                {pods.map(pod => (
+                  <SelectItem key={pod.id} value={pod.id}>
+                    <div className="flex items-center gap-2">
+                      <UsersIcon className="h-3 w-3" />
+                      {pod.name}
                     </div>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <label className="text-sm font-medium mb-2 block">Task Date</label>
-              <Input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="w-full"
-              />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {selectedClientId && (
-        <>
-          {/* Analytics Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Card className="py-0">
-              <CardContent className="p-3">
-                <div className="text-lg font-bold">{analytics.totalTasks}</div>
-                <div className="text-xs text-muted-foreground">Total Tasks</div>
-              </CardContent>
-            </Card>
-            <Card className="py-0">
-              <CardContent className="p-3">
-                <div className="text-lg font-bold text-primary">{analytics.completedTasks}</div>
-                <div className="text-xs text-muted-foreground">Completed</div>
-              </CardContent>
-            </Card>
-            <Card className="cursor-pointer hover:bg-muted/50 transition-colors group py-0">
-              <CardContent className="p-3">
-                <div className="flex items-center gap-1">
-                  <div className={`text-lg font-bold ${analytics.carryForwardRate > 30 ? 'text-destructive' : 'text-amber-500'}`}>
-                    {analytics.carryForwardRate.toFixed(1)}%
-                  </div>
-                  {analytics.carryForwardRate > 30 && <TrendingDown className="h-4 w-4 text-destructive" />}
-                </div>
-                <div className="text-xs text-muted-foreground">Carryforward Rate</div>
-                <div className="mt-1 pt-1 border-t border-border/50 space-y-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <div className="flex justify-between text-[10px]">
-                    <span className="text-blue-400">AM:</span>
-                    <span className={analytics.byDepartment.account_manager.carryForwardRate > 30 ? 'text-destructive' : ''}>
-                      {analytics.byDepartment.account_manager.carryForwardRate.toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[10px]">
-                    <span className="text-purple-400">PM:</span>
-                    <span className={analytics.byDepartment.performance_marketer.carryForwardRate > 30 ? 'text-destructive' : ''}>
-                      {analytics.byDepartment.performance_marketer.carryForwardRate.toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[10px]">
-                    <span className="text-muted-foreground">Other:</span>
-                    <span className={analytics.byDepartment.other.carryForwardRate > 30 ? 'text-destructive' : ''}>
-                      {analytics.byDepartment.other.carryForwardRate.toFixed(1)}%
-                    </span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-            <Card className={`py-0 ${analytics.notDeliveringProperly ? 'border-destructive' : ''}`}>
-              <CardContent className="p-3">
-                <div className="flex items-center gap-1">
-                  {analytics.notDeliveringProperly ? (
-                    <>
-                      <AlertTriangle className="h-4 w-4 text-destructive" />
-                      <span className="text-destructive font-medium text-sm">Action Needed</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 text-primary" />
-                      <span className="text-primary font-medium text-sm">On Track</span>
-                    </>
-                  )}
-                </div>
-                <div className="text-xs text-muted-foreground">Delivery Status</div>
-              </CardContent>
-            </Card>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          {/* Marketing Scope Summary */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Spend & Leads Summary */}
-            <Card className="border-primary/30 bg-primary/5">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <DollarSign className="h-4 w-4 text-primary" />
-                  Performance Summary (This Month)
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-background rounded-lg p-3 text-center">
-                    <p className="text-sm text-muted-foreground">Total Spent</p>
-                    <p className="text-xl font-bold">₹{scopeSummary.totalSpent.toLocaleString('en-IN')}</p>
+          <div className="space-y-1.5">
+            <label className="ml-1 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-muted-foreground">Client</label>
+            <Select value={selectedClientId} onValueChange={setSelectedClientId}>
+              <SelectTrigger className="h-11 w-64 rounded-xl border-slate-200 bg-white text-slate-700 shadow-sm focus:ring-yellow-400 dark:border-border dark:bg-background dark:text-foreground">
+                <SelectValue placeholder="Choose a client..." />
+              </SelectTrigger>
+              <SelectContent className="max-h-[220px] overflow-y-auto">
+                {filteredClients.length > 0 ? (
+                  filteredClients.map(client => (
+                    <SelectItem key={client.id} value={client.id}>
+                      {client.display_name}
+                    </SelectItem>
+                  ))
+                ) : (
+                  <div className="py-4 text-center text-sm text-muted-foreground">
+                    {selectedPodId ? "No clients in this POD" : "No clients available"}
                   </div>
-                  <div className="bg-background rounded-lg p-3 text-center">
-                    <p className="text-sm text-muted-foreground">Total Leads</p>
-                    <p className="text-xl font-bold">{scopeSummary.totalLeads}</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
 
-            {/* Marketing Activities Summary */}
-            <Card className="border-purple-500/30 bg-purple-500/5">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Target className="h-4 w-4 text-purple-500" />
-                  Marketing Activities (This Month)
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
+          {selectedClientId && (
+            <Button
+              className="h-11 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 dark:bg-primary dark:text-primary-foreground dark:hover:bg-primary/90"
+              onClick={() => navigate(`/dashboard/${selectedClientId}`)}
+            >
+              <ExternalLink className="mr-2 h-4 w-4" />
+              Dashboard View
+            </Button>
+          )}
+
+        </div>
+      </section>
+
+      <>
+          <section className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+            <div className="group relative overflow-hidden rounded-xl border border-slate-100 bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
+              <ClipboardIcon className="absolute right-4 top-4 h-12 w-12 text-slate-900/10 transition-opacity group-hover:text-slate-900/20 dark:text-white/10 dark:group-hover:text-white/20" />
+              <p className="text-sm font-medium text-slate-500 dark:text-muted-foreground">Total Tasks</p>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-bold text-slate-900 dark:text-foreground">{analytics.totalTasks}</span>
+                <span className="text-xs font-medium text-slate-400 dark:text-muted-foreground">Current Month</span>
+              </div>
+            </div>
+
+            <div className="group relative overflow-hidden rounded-xl border border-slate-100 bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
+              <CheckCircle2 className="absolute right-4 top-4 h-12 w-12 text-slate-900/10 transition-opacity group-hover:text-slate-900/20 dark:text-white/10 dark:group-hover:text-white/20" />
+              <p className="text-sm font-medium text-slate-500 dark:text-muted-foreground">Completed</p>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-bold text-slate-900 dark:text-foreground">{analytics.completedTasks}</span>
+                <span className="text-xs font-medium text-emerald-500 dark:text-emerald-400">
+                  {analytics.totalTasks ? Math.round((analytics.completedTasks / analytics.totalTasks) * 100) : 0}% done
+                </span>
+              </div>
+            </div>
+
+            <div className="group relative overflow-hidden rounded-xl border border-slate-100 bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
+              {analytics.carryForwardRate > 30 ? (
+                <TrendingDown className="absolute right-4 top-4 h-12 w-12 text-red-500/10 transition-opacity group-hover:text-red-500/20" />
+              ) : (
+                <TrendingUp className="absolute right-4 top-4 h-12 w-12 text-slate-900/10 transition-opacity group-hover:text-slate-900/20 dark:text-white/10 dark:group-hover:text-white/20" />
+              )}
+              <p className="text-sm font-medium text-slate-500 dark:text-muted-foreground">Carryforward Rate</p>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className={cn('text-3xl font-bold', analytics.carryForwardRate > 30 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-foreground')}>
+                  {analytics.carryForwardRate.toFixed(1)}%
+                </span>
+                <span className="text-xs font-medium text-amber-500 dark:text-amber-400">Target &lt; 5%</span>
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-[10px] text-slate-500 dark:border-border dark:text-muted-foreground">
+                <span>AM {analytics.byDepartment.account_manager.carryForwardRate.toFixed(0)}%</span>
+                <span>PM {analytics.byDepartment.performance_marketer.carryForwardRate.toFixed(0)}%</span>
+                <span>Other {analytics.byDepartment.other.carryForwardRate.toFixed(0)}%</span>
+              </div>
+            </div>
+
+            <div className={cn(
+              'flex flex-col justify-between rounded-xl border bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:bg-card',
+              analytics.notDeliveringProperly ? 'border-red-200 dark:border-red-500/50' : 'border-slate-100 dark:border-border',
+            )}>
+              <div>
+                <p className="text-sm font-medium text-slate-500 dark:text-muted-foreground">Delivery Status</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="relative flex h-3 w-3">
+                    {!analytics.notDeliveringProperly && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />}
+                    <span className={cn('relative inline-flex h-3 w-3 rounded-full', analytics.notDeliveringProperly ? 'bg-red-500' : 'bg-emerald-500')} />
+                  </span>
+                  <span className={cn('text-xl font-bold', analytics.notDeliveringProperly ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-foreground')}>
+                    {analytics.notDeliveringProperly ? 'Action Needed' : 'On Track'}
+                  </span>
+                </div>
+              </div>
+              <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-muted">
+                <div className={cn('h-full', analytics.notDeliveringProperly ? 'w-2/5 bg-red-500' : 'w-4/5 bg-emerald-500')} />
+              </div>
+            </div>
+          </section>
+
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
+              <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-6 py-4 dark:border-border dark:bg-muted/30">
+                <h3 className="flex items-center gap-2 font-semibold text-slate-700 dark:text-foreground">
+                  <span className="text-yellow-500 dark:text-primary">●</span>
+                  Performance Summary
+                  <span className="ml-1 text-sm font-normal text-slate-400 dark:text-muted-foreground">(This Month)</span>
+                </h3>
+                {selectedClientId && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/${selectedClientId}`)}
+                    className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    View Details
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-4 dark:border-border dark:bg-background">
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-muted-foreground">Total Spent</p>
+                  <p className="mt-1 text-xl font-bold text-slate-900 dark:text-foreground">₹{scopeSummary.totalSpent.toLocaleString('en-IN')}</p>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-4 dark:border-border dark:bg-background">
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-muted-foreground">Total Leads</p>
+                  <p className="mt-1 text-xl font-bold text-slate-900 dark:text-foreground">{scopeSummary.totalLeads}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
+              <div className="border-b border-slate-100 bg-slate-50/70 px-6 py-4 dark:border-border dark:bg-muted/30">
+                <h3 className="flex items-center gap-2 font-semibold text-slate-700 dark:text-foreground">
+                  <span className="text-purple-500">●</span>
+                  Marketing Activities
+                  <span className="ml-1 text-sm font-normal text-slate-400 dark:text-muted-foreground">(This Month)</span>
+                </h3>
+              </div>
+              <div className="p-6">
                 {activitySummaries.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {activitySummaries.map((activity, idx) => (
-                      <Badge 
-                        key={idx} 
-                        variant="outline" 
-                        className={`${activity.done >= activity.total ? 'bg-green-500/10 border-green-500/50 text-green-600' : 'bg-background'}`}
+                      <Badge
+                        key={idx}
+                        variant="outline"
+                        className={cn(
+                          'rounded-md border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 dark:border-border dark:bg-background dark:text-foreground',
+                          activity.done >= activity.total && 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300',
+                        )}
                       >
                         {activity.name}: {activity.done}/{activity.total}
                       </Badge>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">No activities configured</p>
+                  <div className="flex min-h-[104px] flex-col items-center justify-center text-center">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-50 dark:bg-muted">
+                      <Target className="h-6 w-6 text-slate-300 dark:text-muted-foreground" />
+                    </div>
+                    <p className="text-sm text-slate-500 dark:text-muted-foreground">No activities configured for this period.</p>
+                  </div>
                 )}
-              </CardContent>
-            </Card>
-          </div>
+              </div>
+            </div>
+          </section>
 
-          {/* Three Category Boxes Side by Side */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {(Object.entries(CATEGORY_CONFIG) as [CategoryKey, typeof CATEGORY_CONFIG.account_manager][]).map(([category, config]) => {
-              const categoryTasks = tasks.filter(t => t.category === category);
-              const pendingTasks = categoryTasks.filter(t => !t.is_completed);
-              const completedTasks = categoryTasks.filter(t => t.is_completed);
-              
-              return (
-                <Card key={category} className={`${config.color} border`}>
-                  <CardHeader className={`pb-3 ${config.headerColor} rounded-t-lg`}>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                      <config.icon className="h-4 w-4" />
-                      {config.label}
-                      <Badge variant="outline" className="ml-auto text-xs">
-                        {pendingTasks.length} pending
-                      </Badge>
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="pt-4">
-                    {/* Task Input */}
-                    {!isReadOnly && (
-                      <div className="mb-4">
-                        <Input
-                          placeholder="Type task & press Enter..."
-                          value={taskInputs[category]}
-                          onChange={(e) => setTaskInputs(prev => ({ ...prev, [category]: e.target.value }))}
-                          onKeyDown={(e) => handleKeyDown(e, category)}
-                          className="bg-background"
-                        />
+          <section className="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-4 dark:border-border">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex rounded-md shadow-sm">
+                  {(['month', 'week', 'day'] as const).map((view, i, arr) => (
+                    <button
+                      key={view}
+                      type="button"
+                      onClick={() => setCalendarView(view)}
+                      className={cn(
+                        'px-3 py-1.5 text-xs font-semibold capitalize transition-colors border border-slate-200 dark:border-border',
+                        i > 0 && 'border-l-0',
+                        i === 0 && 'rounded-l-md',
+                        i === arr.length - 1 && 'rounded-r-md',
+                        calendarView === view
+                          ? 'bg-slate-900 text-white dark:bg-primary dark:text-primary-foreground'
+                          : 'bg-white text-slate-500 hover:bg-slate-50 dark:bg-background dark:text-muted-foreground dark:hover:bg-muted',
+                      )}
+                    >
+                      {view.charAt(0).toUpperCase() + view.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md text-slate-600 hover:bg-slate-100 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground" onClick={goToPrev}>
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={goToCurrent}
+                    className="min-w-[140px] text-center text-sm font-bold text-slate-700 dark:text-foreground"
+                    title="Jump to today"
+                  >
+                    {navLabel}
+                  </button>
+                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md text-slate-600 hover:bg-slate-100 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground" onClick={goToNext}>
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex items-center">
+                <span className="text-xs text-slate-400 dark:text-muted-foreground">
+                  Click a date to add to it · <button type="button" onClick={() => setSelectedDate(today)} className="font-bold text-slate-900 dark:text-primary">Today</button>
+                </span>
+              </div>
+            </div>
+
+            <div className="p-0">
+              {loading ? (
+                <div className="py-10 text-center text-sm text-slate-500 dark:text-muted-foreground">Loading...</div>
+              ) : (
+                <ScrollArea className="w-full whitespace-nowrap">
+                  <div ref={sectionsRef} className="min-w-max">
+                    <div className="flex border-b border-slate-100 bg-slate-50 dark:border-border dark:bg-muted/40">
+                      <div className="sticky left-0 z-20 w-60 shrink-0 border-r border-slate-100 bg-slate-50 p-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:border-border dark:bg-muted dark:text-muted-foreground">
+                        Tasks
                       </div>
-                    )}
+                      {dateColumns.map(date => {
+                        const d = new Date(date + 'T00:00:00');
+                        const isSelected = date === selectedDate;
+                        const isToday = date === today;
+                        const count = tasks.filter(t => t.task_date === date && !carriedForwardFromIds.has(t.id)).length;
+                        return (
+                          <button
+                            key={date}
+                            type="button"
+                            data-today-column={isToday ? 'true' : undefined}
+                            onClick={() => !isReadOnly && setSelectedDate(date)}
+                            className={cn(
+                              'relative w-56 shrink-0 border-r border-slate-100 p-3 text-center transition-colors dark:border-border',
+                              !isReadOnly && 'cursor-pointer hover:bg-slate-100 dark:hover:bg-muted',
+                              isSelected ? 'bg-blue-50/60 dark:bg-primary/20' : isToday ? 'bg-blue-50/30 dark:bg-blue-500/10' : '',
+                            )}
+                          >
+                            <div className={cn('text-[10px] font-bold uppercase text-slate-400 dark:text-muted-foreground', isToday && 'text-blue-600 dark:text-blue-300')}>
+                              {d.toLocaleDateString('en-IN', { weekday: 'short' })}
+                            </div>
+                            <div className={cn(
+                              'text-sm font-bold leading-none text-slate-700 dark:text-foreground',
+                              isToday && 'text-blue-600 dark:text-blue-300',
+                            )}>
+                              {d.getDate()}
+                              {isSelected && <span className="ml-1 text-blue-600 dark:text-primary">●</span>}
+                            </div>
+                            {count > 0 && (
+                              <span className="absolute right-2 top-2 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-slate-900 px-1 text-[9px] font-bold text-white dark:bg-primary dark:text-primary-foreground">
+                                {count}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                    {/* Tasks List */}
-                    <ScrollArea className="h-[350px] pr-2">
-                      {loading ? (
-                        <div className="text-center py-4 text-muted-foreground text-sm">Loading...</div>
-                      ) : tasksByDate.length === 0 ? (
-                        <div className="text-center py-4 text-muted-foreground text-sm">
-                          No tasks yet
-                        </div>
-                      ) : (
-                        <div className="space-y-4">
-                          {tasksByDate.map(({ date, tasks: dateTasks }) => {
-                            const categoryTasksForDate = dateTasks.filter(t => t.category === category);
-                            if (categoryTasksForDate.length === 0) return null;
+                    {(Object.entries(CATEGORY_CONFIG) as [CategoryKey, typeof CATEGORY_CONFIG.account_manager][]).map(
+                      ([category, config]) => {
+                        const pendingCount = tasks.filter(t => t.category === category && !t.is_completed).length;
+                        return (
+                          <div key={category} className="flex border-b border-slate-100 last:border-b-0 dark:border-border">
+                            <div className="sticky left-0 z-10 w-60 shrink-0 space-y-3 border-r border-slate-100 bg-white p-4 dark:border-border dark:bg-card">
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="flex min-w-0 items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-foreground">
+                                  <config.icon className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-muted-foreground" />
+                                  <span className="truncate">{config.label}</span>
+                                </span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:bg-muted dark:text-muted-foreground">
+                                  {pendingCount}
+                                </span>
+                              </div>
+                              {!selectedClientId && (
+                                <p className="text-[11px] font-medium text-slate-400 dark:text-muted-foreground">Select a client to add tasks.</p>
+                              )}
+                            </div>
 
-                            const incompleteCount = getIncompleteCountForCategoryAndDate(category, date);
-                            const isNotToday = date !== today;
-
-                            return (
-                              <div key={date} className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <span className={`text-xs font-medium ${
-                                    date === today ? 'text-primary' : 
-                                    date === yesterday ? 'text-amber-500' : 
-                                    'text-muted-foreground'
-                                  }`}>
-                                    {formatDisplayDate(date)}
-                                    {date === today && ' 📌'}
-                                    {date === yesterday && ' 📌'}
-                                  </span>
-                                  {!isReadOnly && isNotToday && incompleteCount > 0 && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => handleCarryForward(date, category)}
-                                      className="h-6 text-xs px-2"
-                                    >
-                                      <ArrowRight className="h-3 w-3 mr-1" />
-                                      Carry ({incompleteCount})
-                                    </Button>
+                            {dateColumns.map(date => {
+                              const cellItems = tasks.filter(
+                                t => t.category === category && t.task_date === date && !carriedForwardFromIds.has(t.id),
+                              );
+                              const incompleteCount = getIncompleteCountForCategoryAndDate(category, date);
+                              const isSelected = date === selectedDate;
+                              return (
+                                <div
+                                  key={date}
+                                  className={cn(
+                                    'w-56 shrink-0 border-r border-slate-100 p-2 align-top whitespace-normal transition-colors hover:bg-slate-50 dark:border-border dark:hover:bg-muted/40',
+                                    isSelected && 'bg-blue-50/30 dark:bg-primary/10',
+                                  )}
+                                >
+                                  {!isReadOnly && date !== today && incompleteCount > 0 && (
+                                    <div className="flex justify-end mb-1">
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleCarryForward(date, category)}
+                                        className="h-5 px-1.5 text-[10px] text-slate-500 hover:text-slate-900 dark:text-muted-foreground dark:hover:text-foreground"
+                                        title="Carry incomplete tasks to today"
+                                      >
+                                        <ArrowRight className="h-3 w-3 mr-0.5" />
+                                        Carry ({incompleteCount})
+                                      </Button>
+                                    </div>
+                                  )}
+                                  {cellItems.length === 0 && !isSelected && (
+                                    <span className="text-[11px] text-slate-300 dark:text-muted-foreground/50">—</span>
+                                  )}
+                                  {cellItems.length > 0 && (
+                                    <div className="space-y-1">
+                                      {cellItems.map(task => (
+                                        <div
+                                          key={task.id}
+                                          className={cn(
+                                            'group flex items-start gap-1.5 rounded-md p-1.5 transition-colors',
+                                            task.is_completed ? 'bg-slate-50 dark:bg-muted/40' : 'border border-slate-100 bg-white hover:bg-slate-50 dark:border-border dark:bg-background dark:hover:bg-muted/60',
+                                          )}
+                                        >
+                                          <Checkbox
+                                            checked={task.is_completed}
+                                            onCheckedChange={checked =>
+                                              !isReadOnly && toggleTaskCompletion(task.id, checked as boolean)
+                                            }
+                                            disabled={isReadOnly}
+                                            className="mt-0.5 h-3.5 w-3.5"
+                                          />
+                                          <div className="flex-1 min-w-0">
+                                            <div className="flex items-center gap-1">
+                                              {task.recurring_task_id && (
+                                                <span title="Recurring daily"><Repeat2 className="h-3 w-3 shrink-0 text-blue-400 dark:text-blue-300" /></span>
+                                              )}
+                                              <p className={cn('break-words text-xs leading-snug text-slate-700 dark:text-foreground', task.is_completed && 'text-slate-400 line-through dark:text-muted-foreground')}>
+                                                {task.task_description}
+                                              </p>
+                                            </div>
+                                            {task.carried_forward_from && (
+                                              <Badge variant="destructive" className="mt-1 h-4 px-1 text-[9px]">Carried</Badge>
+                                            )}
+                                          </div>
+                                          {!isReadOnly && (
+                                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
+                                              {task.recurring_task_id && (
+                                                <Button
+                                                  variant="ghost"
+                                                  size="icon"
+                                                  className="h-5 w-5 text-blue-400 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-100"
+                                                  title="Stop recurring"
+                                                  onClick={() => stopRecurring(task.recurring_task_id!)}
+                                                >
+                                                  <Repeat2 className="h-3 w-3" />
+                                                </Button>
+                                              )}
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-5 w-5 text-slate-400 hover:text-red-600 dark:text-muted-foreground dark:hover:text-red-400"
+                                                onClick={() => deleteTask(task.id)}
+                                              >
+                                                <Trash2 className="h-3 w-3" />
+                                              </Button>
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {isSelected && !isReadOnly && selectedClientId && (
+                                    <div className="mt-1.5">
+                                      <TaskMentionInput
+                                        employees={employees}
+                                        placeholder={`Add task… @name`}
+                                        onSubmit={(text, assignee, isRecurring) => submitTask(category, text, assignee, isRecurring)}
+                                      />
+                                    </div>
                                   )}
                                 </div>
-                                <div className="space-y-1">
-                                  {categoryTasksForDate.map(task => (
-                                    <div
-                                      key={task.id}
-                                      className={`flex items-start gap-2 p-2 rounded-md transition-colors ${
-                                        task.is_completed 
-                                          ? 'bg-muted/50' 
-                                          : 'bg-background hover:bg-muted/30'
-                                      }`}
-                                    >
-                                      <Checkbox
-                                        checked={task.is_completed}
-                                        onCheckedChange={(checked) => 
-                                          !isReadOnly && toggleTaskCompletion(task.id, checked as boolean)
-                                        }
-                                        disabled={isReadOnly}
-                                        className="mt-0.5"
-                                      />
-                                      <div className="flex-1 min-w-0">
-                                        <p className={`text-sm ${task.is_completed ? 'line-through text-muted-foreground' : ''}`}>
-                                          {task.task_description}
-                                        </p>
-                                        {task.carried_forward_from && (
-                                          <Badge variant="destructive" className="text-xs mt-1 h-5">
-                                            Carried Forward
-                                          </Badge>
-                                        )}
-                                      </div>
-                                      {!isReadOnly && (
-                                        <Button
-                                          variant="ghost"
-                                          size="icon"
-                                          className="h-6 w-6 text-muted-foreground hover:text-destructive shrink-0"
-                                          onClick={() => deleteTask(task.id)}
-                                        >
-                                          <Trash2 className="h-3 w-3" />
-                                        </Button>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                                <Separator className="mt-2" />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </ScrollArea>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      },
+                    )}
+                  </div>
+                  <ScrollBar orientation="horizontal" />
+                </ScrollArea>
+              )}
+            </div>
+            <div className="bg-slate-50 p-6 text-center dark:bg-muted/30">
+              <p className="text-sm italic text-slate-400 dark:text-muted-foreground">
+                {selectedClient
+                  ? `${selectedClient.display_name}: ${totalForSelectedDate} incomplete task${totalForSelectedDate === 1 ? '' : 's'} on ${formatDisplayDate(selectedDate)}.`
+                  : 'Select a client to manage daily tasks.'}
+              </p>
+            </div>
+          </section>
         </>
-      )}
     </div>
   );
 };
