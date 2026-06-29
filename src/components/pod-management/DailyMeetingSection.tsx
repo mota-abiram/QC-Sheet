@@ -372,7 +372,9 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
 
     if (assignee?.email) {
       const clientName = clients.find(c => c.id === selectedClientId)?.display_name;
+      const { data: { session } } = await supabase.auth.getSession();
       const { data, error } = await supabase.functions.invoke('send-task-email', {
+        headers: session ? { Authorization: `Bearer ${session.access_token}` } : {},
         body: {
           to: assignee.email,
           toName: assignee.full_name,
@@ -384,7 +386,8 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
         },
       });
       if (error || (data as { error?: string })?.error) {
-        const msg = (data as { hint?: string; error?: string })?.hint
+        const msg = (data as { hint?: string; error?: string; details?: string })?.hint
+          || (data as { details?: string })?.details
           || (data as { error?: string })?.error
           || error?.message;
         toast.error(`Task saved, but email failed: ${msg ?? 'unknown error'}`);

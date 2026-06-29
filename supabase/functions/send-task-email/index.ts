@@ -91,7 +91,7 @@ serve(async (req) => {
       const errText = await resendRes.text();
       return new Response(
         JSON.stringify({ error: "Resend send failed", details: errText }),
-        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
