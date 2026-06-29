@@ -139,12 +139,6 @@ export const useClientActivityTypes = (clientId: string | undefined) => {
       return;
     }
 
-    if (currentClientId.startsWith('mock-')) {
-      setClientActivityTypes([]);
-      setLoading(false);
-      return;
-    }
-
     if (showLoading) {
       setLoading(true);
     }

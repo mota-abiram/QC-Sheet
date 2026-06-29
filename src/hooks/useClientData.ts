@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Client, ClientScope, DailyPerformance, MarketingActivity } from '@/types/dashboard';
-import { MOCK_CLIENTS } from '@/utils/mockData';
 
 export interface ClientStatus {
   id: string;
@@ -19,7 +18,6 @@ export interface ClientStatus {
   marketingPerformance: number; // percentage
   marketingProduced: number;
   marketingTarget: number;
-  impressions?: number;
   accountManagerNames: string[];
   performanceTeamNames: string[];
   podId: string | null;
@@ -99,21 +97,7 @@ export const useClientData = () => {
       })
     );
 
-    const mockClientsData = MOCK_CLIENTS.map(mc => ({
-      id: mc.id,
-      name: mc.name,
-      displayName: mc.displayName,
-      accountManagerId: undefined,
-      performanceMarketerId: undefined,
-      clientType: mc.clientType as any,
-      enabledActivities: { fbInsta: true, linkedinBlogs: true, whatsappBlast: true, emailMarketing: true, website: true, youtube: true, adroll: true },
-      defaultContentTargets: {},
-      scope: {} as ClientScope,
-      dailyPerformance: [] as DailyPerformance[],
-      marketingActivities: {} as Record<string, MarketingActivity>,
-    }));
-
-    setClients([...clientsWithData, ...mockClientsData]);
+    setClients(clientsWithData);
     setLoading(false);
   };
 
@@ -305,41 +289,7 @@ export const useClientData = () => {
       })
     );
 
-    const currentDay = new Date().getDate();
-    const mockStatuses: ClientStatus[] = MOCK_CLIENTS.map((mc, index) => {
-      const dailyBudget = mc.totalScope / 30;
-      const expectedSpend = dailyBudget * currentDay;
-      const budgetDiff = mc.spend - expectedSpend;
-      
-      const dailyLeadsTarget = (mc.leads || 0) / 30;
-      const expectedLeads = dailyLeadsTarget * currentDay;
-      const leadDiff = (mc.leads || 0) - expectedLeads;
-
-      return {
-        id: mc.id,
-        name: mc.name,
-        displayName: mc.displayName,
-        rating: Math.floor(Math.random() * 2) + 8, // 8 or 9
-        budgetStatus: budgetDiff > 0 ? 'Scale Down' : 'Scale Up',
-        leadStatus: leadDiff > 0 ? 'Scale Up' : 'Scale Down',
-        budgetDifference: budgetDiff,
-        leadDifference: leadDiff,
-        totalScope: mc.totalScope,
-        projectedSpend: mc.spend,
-        targetLeads: mc.leads || 0,
-        projectedLeads: mc.leads || 0,
-        marketingPerformance: 100,
-        marketingProduced: 12,
-        marketingTarget: 12,
-        impressions: mc.impressions || 0,
-        accountManagerNames: ['Prashamsa'],
-        performanceTeamNames: [index % 2 === 0 ? 'Shashank' : 'Joyita'],
-        podId: 'sigma',
-        podName: 'Sigma',
-      };
-    });
-
-    return [...statuses, ...mockStatuses];
+    return statuses;
   };
 
   useEffect(() => {
@@ -443,8 +393,6 @@ export const useClientData = () => {
   };
 
   const updateClient = async (clientId: string, client: any) => {
-    if (clientId.startsWith('mock-')) return;
-    const { scope, dailyPerformance, marketingActivities, enabledActivities, ...clientDataToUpdate } = client;
     const updateData: any = {
       name: client.name,
       display_name: client.displayName,
@@ -510,10 +458,6 @@ export const useClientData = () => {
   };
 
   const deleteClient = async (clientId: string) => {
-    if (clientId.startsWith('mock-')) {
-      setClients(prev => prev.filter(c => c.id !== clientId));
-      return;
-    }
     const { error } = await supabase
       .from('clients')
       .delete()

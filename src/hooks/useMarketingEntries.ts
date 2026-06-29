@@ -29,12 +29,6 @@ export const useMarketingEntries = (
       return;
     }
 
-    if (clientId.startsWith('mock-')) {
-      setEntries({});
-      setLoading(false);
-      return;
-    }
-
     if (showLoading) {
       setLoading(true);
     }
