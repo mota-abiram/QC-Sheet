@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { ClientScope, DailyPerformance, MarketingActivity, ContentTargets } from '@/types/dashboard';
+import { MOCK_CLIENTS } from '@/utils/mockData';
 
 export const useMonthlyData = (clientId: string | undefined, month: number, year: number) => {
   // All useState hooks first
@@ -24,6 +25,98 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
     // Only show loading on initial load, not on realtime updates
     if (showLoading && isInitialLoadRef.current) {
       setLoading(true);
+    }
+
+    if (clientId.startsWith('mock-')) {
+      const mockClient = MOCK_CLIENTS.find(c => c.id === clientId);
+      if (mockClient) {
+        setScope({
+          totalScope: mockClient.totalScope,
+          dailyBudget: mockClient.totalScope / 30,
+          googleBudget: mockClient.totalScope * (mockClient.googleBudgetPct / 100),
+          googleBudgetPercentage: mockClient.googleBudgetPct,
+          googleLeads: Math.round((mockClient.leads || 0) * (mockClient.googleBudgetPct / 100)),
+          googleCPL: 0,
+          metaBudget: mockClient.totalScope * (mockClient.metaBudgetPct / 100),
+          metaBudgetPercentage: mockClient.metaBudgetPct,
+          metaLeads: Math.round((mockClient.leads || 0) * (mockClient.metaBudgetPct / 100)),
+          metaCPL: 0,
+          averageCPL: 0,
+          target: mockClient.totalScope,
+          clientChurning: 0,
+          valueAdd: 0,
+          clientRating: 5,
+          contentTargets: {},
+          siteVisitTarget: 0,
+          costPerSiteVisitTarget: 0,
+        });
+
+        const gPct = mockClient.googleBudgetPct / 100;
+        const mPct = mockClient.metaBudgetPct / 100;
+        const totalGSpend = mockClient.spend * gPct;
+        const totalMSpend = mockClient.spend * mPct;
+        const totalGLeads = Math.round((mockClient.leads || 0) * gPct);
+        const totalMLeads = Math.round((mockClient.leads || 0) * mPct);
+
+        const currentDay = new Date().getDate();
+        const daysElapsed = currentDay;
+        
+        const dailyGSpend = totalGSpend / daysElapsed;
+        const dailyMSpend = totalMSpend / daysElapsed;
+        const dailyGLeads = totalGLeads / daysElapsed;
+        const dailyMLeads = totalMLeads / daysElapsed;
+
+        const dailyPerformances = [];
+        let runningGSpend = 0;
+        let runningMSpend = 0;
+        let runningGLeads = 0;
+        let runningMLeads = 0;
+
+        // Generate realistic daily variance
+        const dailyWeights = Array.from({ length: daysElapsed }, () => 0.7 + Math.random() * 0.6);
+        const totalWeight = dailyWeights.reduce((a, b) => a + b, 0);
+        let accumulatedWeight = 0;
+
+        for (let i = 0; i < daysElapsed; i++) {
+          accumulatedWeight += dailyWeights[i];
+          const progress = accumulatedWeight / totalWeight;
+
+          const targetGSpend = progress * totalGSpend;
+          const targetMSpend = progress * totalMSpend;
+          const targetGLeads = Math.round(progress * totalGLeads);
+          const targetMLeads = Math.round(progress * totalMLeads);
+          
+          const gSpend = targetGSpend - runningGSpend;
+          const mSpend = targetMSpend - runningMSpend;
+          const gLeadsInt = targetGLeads - runningGLeads;
+          const mLeadsInt = targetMLeads - runningMLeads;
+
+          runningGSpend += gSpend;
+          runningMSpend += mSpend;
+          runningGLeads += gLeadsInt;
+          runningMLeads += mLeadsInt;
+
+          // Format date as YYYY-MM-DD
+          const d = new Date(year, month - 1, i + 1);
+          const dateStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+          dailyPerformances.push({
+            date: dateStr,
+            googleSpend: gSpend,
+            googleLeads: gLeadsInt,
+            googleCPL: gLeadsInt > 0 ? gSpend / gLeadsInt : 0,
+            metaSpend: mSpend,
+            metaLeads: mLeadsInt,
+            metaCPL: mLeadsInt > 0 ? mSpend / mLeadsInt : 0,
+            averageCPL: (gLeadsInt + mLeadsInt) > 0 ? (gSpend + mSpend) / (gLeadsInt + mLeadsInt) : 0,
+          });
+        }
+
+        setDailyPerformance(dailyPerformances);
+        setMarketingActivities({});
+        setLoading(false);
+      }
+      return;
     }
 
     // Fetch scope for the month

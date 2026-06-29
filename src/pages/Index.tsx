@@ -444,7 +444,7 @@ const Index = () => {
                   if (Math.abs(diff) < 100) return { text: "₹0", color: "text-success" };
                   // Positive = over budget (bad), Negative = under budget (good)
                   if (diff > 0) return { text: `+${formatCurrency(diff)}`, color: "text-destructive" };
-                  return { text: `-${formatCurrency(diff)}`, color: "text-success" };
+                  return { text: `-${formatCurrency(diff)}`, color: "text-warning" };
                 };
 
                 const getLeadDisplay = () => {
@@ -576,12 +576,21 @@ const Index = () => {
                                     </span>
                                   </div>
 
-                                  <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
-                                    <span className="text-sm font-medium text-muted-foreground">Leads</span>
-                                    <span className={cn("text-sm font-bold", leadDisplay.color)}>
-                                      {leadDisplay.text}
-                                    </span>
-                                  </div>
+                                  {(status.impressions || 0) > 0 ? (
+                                    <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
+                                      <span className="text-sm font-medium text-muted-foreground">Impressions</span>
+                                      <span className="text-sm font-bold text-warning">
+                                        {new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(status.impressions || 0)}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
+                                      <span className="text-sm font-medium text-muted-foreground">Leads</span>
+                                      <span className={cn("text-sm font-bold", leadDisplay.color)}>
+                                        {leadDisplay.text}
+                                      </span>
+                                    </div>
+                                  )}
 
                                   <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
                                     <span className="text-sm font-medium text-muted-foreground">Content</span>
