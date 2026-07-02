@@ -20,6 +20,7 @@ import {
   ChevronRight,
   ClipboardList as ClipboardIcon,
   Repeat2,
+  Mail,
 } from 'lucide-react';
 import { useDailyTasks } from '@/hooks/useDailyTasks';
 import { useAuth } from '@/hooks/useAuth';
@@ -86,12 +87,13 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
   const [scopeSummary, setScopeSummary] = useState<ScopeSummary>({ totalSpent: 0, totalLeads: 0 });
   const [activitySummaries, setActivitySummaries] = useState<MarketingActivitySummary[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [assigneeByCategory, setAssigneeByCategory] = useState<Record<CategoryKey, Employee | null>>({
-    account_manager: null,
-    performance_marketer: null,
-    other: null,
+  const [assigneeByCategory, setAssigneeByCategory] = useState<Record<CategoryKey, Employee[]>>({
+    account_manager: [],
+    performance_marketer: [],
+    other: [],
   });
   const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>('month');
+  const [sendingReport, setSendingReport] = useState(false);
   const [selectedDate, setSelectedDate] = useState(() => {
     const d = new Date();
     const year = d.getFullYear();
@@ -363,37 +365,67 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
   }, [recurringTemplates, selectedClientId]);
 
   // Add a task. Assignee comes from the left-column AssigneePicker for that category.
-  const submitTask = async (category: CategoryKey, taskText: string, isRecurring = false) => {
+  const submitTask = async (category: CategoryKey, taskText: string, isRecurring = false, taskDate = selectedDate) => {
     if (!taskText.trim() || !selectedClientId || !user) return;
 
-    const assignee = assigneeByCategory[category];
-    const assignedUserId = assignee?.id || getAssignedUserForCategory(category);
-    await addTask(category, taskText.trim(), selectedDate, assignedUserId, user.id, isRecurring);
+    const assignees = assigneeByCategory[category];
+    const assignedUserId = assignees[0]?.id || getAssignedUserForCategory(category);
+    await addTask(category, taskText.trim(), taskDate, assignedUserId, user.id, isRecurring);
+  };
 
-    if (assignee?.email) {
-      const clientName = clients.find(c => c.id === selectedClientId)?.display_name;
+  const sendReport = async () => {
+    const recipients: (Employee & { categoryKey: CategoryKey })[] = (
+      ['account_manager', 'performance_marketer', 'other'] as CategoryKey[]
+    ).flatMap(cat =>
+      assigneeByCategory[cat].map(emp => ({ ...emp, categoryKey: cat }))
+    ).filter(r => r.email);
+
+    if (recipients.length === 0) {
+      toast.error('No assignees with email addresses selected.');
+      return;
+    }
+
+    setSendingReport(true);
+    try {
       const { data: { session } } = await supabase.auth.getSession();
+      const { data: freshTasks, error: fetchError } = await supabase
+        .from('daily_tasks')
+        .select('*')
+        .eq('client_id', selectedClientId)
+        .eq('task_date', selectedDate);
+      console.log('[sendReport] date:', selectedDate, 'client:', selectedClientId, 'tasks:', freshTasks, 'error:', fetchError);
+      const clientName = clients.find(c => c.id === selectedClientId)?.display_name ?? '';
+
+      const reportRecipients = recipients.map(r => ({
+        name: r.full_name ?? r.email,
+        email: r.email,
+        role: r.categoryKey,
+        tasks: (freshTasks ?? [])
+          .filter((t: { category: string }) => t.category === r.categoryKey)
+          .map((t: { is_completed: boolean; task_description: string }) => `${t.is_completed ? '✓ ' : ''}${t.task_description}`),
+      }));
+
       const { data, error } = await supabase.functions.invoke('send-task-email', {
         headers: session ? { Authorization: `Bearer ${session.access_token}` } : {},
         body: {
-          to: assignee.email,
-          toName: assignee.full_name,
-          taskDescription: taskText.trim(),
-          taskDate: selectedDate,
-          category,
-          assignedByName: user.email,
+          type: 'report',
           clientName,
+          date: selectedDate,
+          recipients: reportRecipients,
+          sentByName: user?.email,
         },
       });
+
       if (error || (data as { error?: string })?.error) {
-        const msg = (data as { hint?: string; error?: string; details?: string })?.hint
-          || (data as { details?: string })?.details
+        const msg = (data as { details?: string; error?: string })?.details
           || (data as { error?: string })?.error
           || error?.message;
-        toast.error(`Task saved, but email failed: ${msg ?? 'unknown error'}`);
+        toast.error(`Failed to send report: ${msg ?? 'unknown error'}`);
       } else {
-        toast.success(`Task emailed to ${assignee.full_name || assignee.email}`);
+        toast.success(`Report sent to ${recipients.map(r => r.full_name || r.email).join(' & ')}`);
       }
+    } finally {
+      setSendingReport(false);
     }
   };
 
@@ -411,6 +443,25 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     };
     fetchEmployees();
   }, []);
+
+  // Auto-populate assignees when client changes based on their client_assignments + user_roles
+  useEffect(() => {
+    if (!assignedUsers || assignedUsers.length === 0) {
+      setAssigneeByCategory({ account_manager: [], performance_marketer: [], other: [] });
+      return;
+    }
+    const ams = assignedUsers.filter(u => u.role === 'account_manager').map(u => ({
+      id: u.user_id, full_name: u.profile?.full_name ?? null, email: u.profile?.email ?? '', role: 'account_manager',
+    }));
+    const pms = assignedUsers.filter(u => u.role === 'performance_marketer').map(u => ({
+      id: u.user_id, full_name: u.profile?.full_name ?? null, email: u.profile?.email ?? '', role: 'performance_team',
+    }));
+    setAssigneeByCategory(prev => ({
+      ...prev,
+      account_manager: ams,
+      performance_marketer: pms,
+    }));
+  }, [assignedUsers]);
 
   const handleCarryForward = async (fromDate: string, category: 'account_manager' | 'performance_marketer' | 'other') => {
     if (!user) return;
@@ -657,63 +708,74 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] dark:border-border dark:bg-card">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-4 dark:border-border">
+          <section className="overflow-hidden rounded-[10px] border border-slate-200 bg-white shadow-md dark:border-border dark:bg-card">
+            {/* Navigation header */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white p-4 dark:border-border dark:bg-card">
               <div className="flex flex-wrap items-center gap-4">
-                <div className="flex rounded-md shadow-sm">
-                  {(['month', 'week', 'day'] as const).map((view, i, arr) => (
+                {/* View switcher */}
+                <div className="inline-flex p-1 bg-slate-100 rounded-lg dark:bg-muted">
+                  {(['month', 'week', 'day'] as const).map((view) => (
                     <button
                       key={view}
                       type="button"
                       onClick={() => setCalendarView(view)}
                       className={cn(
-                        'px-3 py-1.5 text-xs font-semibold capitalize transition-colors border border-slate-200 dark:border-border',
-                        i > 0 && 'border-l-0',
-                        i === 0 && 'rounded-l-md',
-                        i === arr.length - 1 && 'rounded-r-md',
+                        'px-4 py-1.5 text-sm font-medium capitalize rounded-md transition-colors',
                         calendarView === view
-                          ? 'bg-slate-900 text-white dark:bg-primary dark:text-primary-foreground'
-                          : 'bg-white text-slate-500 hover:bg-slate-50 dark:bg-background dark:text-muted-foreground dark:hover:bg-muted',
+                          ? 'bg-white shadow-sm font-semibold text-slate-900 dark:bg-background dark:text-foreground'
+                          : 'text-slate-500 hover:text-slate-700 dark:text-muted-foreground dark:hover:text-foreground',
                       )}
                     >
                       {view.charAt(0).toUpperCase() + view.slice(1)}
                     </button>
                   ))}
                 </div>
+                {/* Date navigation */}
                 <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md text-slate-600 hover:bg-slate-100 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground" onClick={goToPrev}>
-                    <ChevronLeft className="h-4 w-4" />
-                  </Button>
+                  <button
+                    type="button"
+                    onClick={goToPrev}
+                    className="p-1.5 rounded-full hover:bg-slate-100 transition-colors dark:hover:bg-muted"
+                  >
+                    <ChevronLeft className="h-5 w-5 text-slate-600 dark:text-muted-foreground" />
+                  </button>
                   <button
                     type="button"
                     onClick={goToCurrent}
-                    className="min-w-[140px] text-center text-sm font-bold text-slate-700 dark:text-foreground"
+                    className="min-w-[150px] text-center text-xl font-bold tracking-tight text-slate-800 dark:text-foreground"
                     title="Jump to today"
                   >
                     {navLabel}
                   </button>
-                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md text-slate-600 hover:bg-slate-100 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground" onClick={goToNext}>
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
+                  <button
+                    type="button"
+                    onClick={goToNext}
+                    className="p-1.5 rounded-full hover:bg-slate-100 transition-colors dark:hover:bg-muted"
+                  >
+                    <ChevronRight className="h-5 w-5 text-slate-600 dark:text-muted-foreground" />
+                  </button>
                 </div>
               </div>
-
-              <div className="flex items-center">
-                <span className="text-xs text-slate-400 dark:text-muted-foreground">
-                  Click a date to add to it · <button type="button" onClick={() => setSelectedDate(today)} className="font-bold text-slate-900 dark:text-primary">Today</button>
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(today)}
+                className="text-sm font-semibold text-slate-900 px-4 py-2 hover:bg-slate-50 rounded-lg transition-colors dark:text-foreground dark:hover:bg-muted"
+              >
+                Today
+              </button>
             </div>
 
+            {/* Grid */}
             <div className="p-0">
               {loading ? (
                 <div className="py-10 text-center text-sm text-slate-500 dark:text-muted-foreground">Loading...</div>
               ) : (
                 <ScrollArea className="w-full whitespace-nowrap">
                   <div ref={sectionsRef} className="min-w-max">
-                    <div className="flex border-b border-slate-100 bg-slate-50 dark:border-border dark:bg-muted/40">
-                      <div className="sticky left-0 z-20 w-60 shrink-0 border-r border-slate-100 bg-slate-50 p-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:border-border dark:bg-muted dark:text-muted-foreground">
-                        Tasks
+                    {/* Column headers */}
+                    <div className="flex border-b border-slate-200 bg-slate-50/50 dark:border-border dark:bg-muted/40">
+                      <div className="sticky left-0 z-20 w-[280px] shrink-0 border-r border-slate-200 bg-slate-50/50 p-4 text-xs font-bold uppercase tracking-wider text-slate-400 dark:border-border dark:bg-muted dark:text-muted-foreground">
+                        Tasks / Teams
                       </div>
                       {dateColumns.map(date => {
                         const d = new Date(date + 'T00:00:00');
@@ -727,23 +789,21 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                             data-today-column={isToday ? 'true' : undefined}
                             onClick={() => !isReadOnly && setSelectedDate(date)}
                             className={cn(
-                              'relative w-56 shrink-0 border-r border-slate-100 p-3 text-center transition-colors dark:border-border',
+                              'relative flex-1 min-w-[220px] shrink-0 border-r border-slate-200 p-4 text-center transition-colors last:border-r-0 dark:border-border',
                               !isReadOnly && 'cursor-pointer hover:bg-slate-100 dark:hover:bg-muted',
                               isSelected ? 'bg-blue-50/60 dark:bg-primary/20' : isToday ? 'bg-blue-50/30 dark:bg-blue-500/10' : '',
                             )}
                           >
-                            <div className={cn('text-[10px] font-bold uppercase text-slate-400 dark:text-muted-foreground', isToday && 'text-blue-600 dark:text-blue-300')}>
+                            <span className={cn('block text-xs font-bold uppercase', isToday ? 'text-blue-600 dark:text-blue-300' : 'text-slate-400 dark:text-muted-foreground')}>
                               {d.toLocaleDateString('en-IN', { weekday: 'short' })}
-                            </div>
-                            <div className={cn(
-                              'text-sm font-bold leading-none text-slate-700 dark:text-foreground',
-                              isToday && 'text-blue-600 dark:text-blue-300',
-                            )}>
+                            </span>
+                            <span className={cn('flex items-center justify-center gap-1 text-xl font-extrabold leading-none mt-0.5', isToday ? 'text-blue-600 dark:text-blue-300' : 'text-slate-700 dark:text-foreground')}>
                               {d.getDate()}
-                              {isSelected && <span className="ml-1 text-blue-600 dark:text-primary">●</span>}
-                            </div>
+                              {isToday && <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400" />}
+                              {isSelected && !isToday && <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-muted-foreground" />}
+                            </span>
                             {count > 0 && (
-                              <span className="absolute right-2 top-2 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-slate-900 px-1 text-[9px] font-bold text-white dark:bg-primary dark:text-primary-foreground">
+                              <span className="absolute right-2 top-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-slate-900 px-1 text-[9px] font-bold text-white dark:bg-primary dark:text-primary-foreground">
                                 {count}
                               </span>
                             )}
@@ -752,18 +812,22 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                       })}
                     </div>
 
+                    {/* Category rows */}
                     {(Object.entries(CATEGORY_CONFIG) as [CategoryKey, typeof CATEGORY_CONFIG.account_manager][]).map(
                       ([category, config]) => {
                         const pendingCount = tasks.filter(t => t.category === category && !t.is_completed).length;
                         return (
-                          <div key={category} className="flex border-b border-slate-100 last:border-b-0 dark:border-border">
-                            <div className="sticky left-0 z-10 w-60 shrink-0 space-y-3 border-r border-slate-100 bg-white p-4 dark:border-border dark:bg-card">
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="flex min-w-0 items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-foreground">
-                                  <config.icon className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-muted-foreground" />
-                                  <span className="truncate">{config.label}</span>
-                                </span>
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500 dark:bg-muted dark:text-muted-foreground">
+                          <div key={category} className="flex border-b border-slate-200 last:border-b-0 hover:bg-slate-50/30 transition-colors dark:border-border dark:hover:bg-muted/10">
+                            {/* Sidebar */}
+                            <div className="sticky left-0 z-10 w-[280px] shrink-0 space-y-3 border-r border-slate-200 bg-white p-4 dark:border-border dark:bg-card">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <div className="p-1.5 bg-slate-100 rounded-lg text-slate-500 dark:bg-muted dark:text-muted-foreground">
+                                    <config.icon className="h-4 w-4" />
+                                  </div>
+                                  <span className="text-sm font-bold text-slate-800 dark:text-foreground">{config.label}</span>
+                                </div>
+                                <span className="text-xs font-bold px-2 py-0.5 bg-slate-100 rounded-full text-slate-500 dark:bg-muted dark:text-muted-foreground">
                                   {pendingCount}
                                 </span>
                               </div>
@@ -771,7 +835,8 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                 <AssigneePicker
                                   employees={employees}
                                   value={assigneeByCategory[category]}
-                                  onChange={emp => setAssigneeByCategory(prev => ({ ...prev, [category]: emp }))}
+                                  onChange={emps => setAssigneeByCategory(prev => ({ ...prev, [category]: emps }))}
+                                  max={category === 'account_manager' ? 1 : undefined}
                                 />
                               )}
                               {!selectedClientId && (
@@ -779,22 +844,24 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                               )}
                             </div>
 
+                            {/* Day cells */}
                             {dateColumns.map(date => {
                               const cellItems = tasks.filter(
                                 t => t.category === category && t.task_date === date && !carriedForwardFromIds.has(t.id),
                               );
                               const incompleteCount = getIncompleteCountForCategoryAndDate(category, date);
                               const isSelected = date === selectedDate;
+                              const isToday = date === today;
                               return (
                                 <div
                                   key={date}
                                   className={cn(
-                                    'w-56 shrink-0 border-r border-slate-100 p-2 align-top whitespace-normal transition-colors hover:bg-slate-50 dark:border-border dark:hover:bg-muted/40',
-                                    isSelected && 'bg-blue-50/30 dark:bg-primary/10',
+                                    'flex-1 min-w-[220px] shrink-0 border-r border-slate-200 p-3 align-top whitespace-normal transition-colors last:border-r-0 dark:border-border',
+                                    isSelected ? 'bg-blue-50/10 dark:bg-primary/10' : isToday ? 'bg-blue-50/10 dark:bg-blue-500/5' : '',
                                   )}
                                 >
                                   {!isReadOnly && date !== today && incompleteCount > 0 && (
-                                    <div className="flex justify-end mb-1">
+                                    <div className="flex justify-end mb-1.5">
                                       <Button
                                         variant="ghost"
                                         size="sm"
@@ -807,17 +874,19 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                       </Button>
                                     </div>
                                   )}
-                                  {cellItems.length === 0 && !isSelected && (
-                                    <span className="text-[11px] text-slate-300 dark:text-muted-foreground/50">—</span>
+                                  {cellItems.length === 0 && (
+                                    <span className="text-[11px] text-slate-300 dark:text-muted-foreground/40">—</span>
                                   )}
                                   {cellItems.length > 0 && (
-                                    <div className="space-y-1">
+                                    <div className="space-y-1 mb-2">
                                       {cellItems.map(task => (
                                         <div
                                           key={task.id}
                                           className={cn(
-                                            'group flex items-start gap-1.5 rounded-md p-1.5 transition-colors',
-                                            task.is_completed ? 'bg-slate-50 dark:bg-muted/40' : 'border border-slate-100 bg-white hover:bg-slate-50 dark:border-border dark:bg-background dark:hover:bg-muted/60',
+                                            'group flex items-start gap-1.5 rounded-lg p-1.5 transition-colors',
+                                            task.is_completed
+                                              ? 'bg-slate-50 dark:bg-muted/40'
+                                              : 'border border-slate-200 bg-white shadow-sm hover:bg-slate-50 dark:border-border dark:bg-background dark:hover:bg-muted/60',
                                           )}
                                         >
                                           <Checkbox
@@ -857,7 +926,7 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                               <Button
                                                 variant="ghost"
                                                 size="icon"
-                                                className="h-5 w-5 text-slate-400 hover:text-red-600 dark:text-muted-foreground dark:hover:text-red-400"
+                                                className="h-5 w-5 text-slate-400 hover:text-red-500 dark:text-muted-foreground dark:hover:text-red-400"
                                                 onClick={() => deleteTask(task.id)}
                                               >
                                                 <Trash2 className="h-3 w-3" />
@@ -868,13 +937,11 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                       ))}
                                     </div>
                                   )}
-                                  {isSelected && !isReadOnly && selectedClientId && (
-                                    <div className="mt-1.5">
-                                      <CellTaskInput
-                                        placeholder="Add task…"
-                                        onSubmit={(text, isRecurring) => submitTask(category, text, isRecurring)}
-                                      />
-                                    </div>
+                                  {!isReadOnly && selectedClientId && (
+                                    <CellTaskInput
+                                      placeholder="Add task..."
+                                      onSubmit={(text, isRecurring) => submitTask(category, text, isRecurring, date)}
+                                    />
                                   )}
                                 </div>
                               );
@@ -888,12 +955,28 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                 </ScrollArea>
               )}
             </div>
-            <div className="bg-slate-50 p-6 text-center dark:bg-muted/30">
-              <p className="text-sm italic text-slate-400 dark:text-muted-foreground">
-                {selectedClient
-                  ? `${selectedClient.display_name}: ${totalForSelectedDate} incomplete task${totalForSelectedDate === 1 ? '' : 's'} on ${formatDisplayDate(selectedDate)}.`
-                  : 'Select a client to manage daily tasks.'}
-              </p>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200 dark:border-border">
+              <div className="flex items-center gap-2 text-sm italic text-slate-500 dark:text-muted-foreground">
+                {selectedClient && <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />}
+                <span>
+                  {selectedClient
+                    ? `${selectedClient.display_name}: ${totalForSelectedDate} incomplete task${totalForSelectedDate === 1 ? '' : 's'} on ${formatDisplayDate(selectedDate)}.`
+                    : 'Select a client to manage daily tasks.'}
+                </span>
+              </div>
+              {selectedClientId && !isReadOnly && (
+                <button
+                  type="button"
+                  onClick={sendReport}
+                  disabled={sendingReport}
+                  className="flex items-center gap-2 bg-yellow-400 hover:bg-yellow-500 disabled:opacity-60 text-slate-900 font-bold px-6 py-2.5 rounded-[10px] shadow-lg transition-all transform hover:-translate-y-0.5 active:scale-95"
+                >
+                  <Mail className="h-5 w-5" />
+                  {sendingReport ? 'Sending…' : 'Send Report'}
+                </button>
+              )}
             </div>
           </section>
         </>
