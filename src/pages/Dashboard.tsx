@@ -152,13 +152,14 @@ const Dashboard = () => {
   };
 
   const handleUpdateRating = async (rating: number) => {
-    if (!scope) return;
-    
+    // Fall back to the default (zeroed) scope so the rating can be set even
+    // when no scope row exists yet for the selected month. updateClientScope
+    // will insert a new row in that case.
     const updatedScope = {
-      ...scope,
+      ...clientWithMonthlyData.scope,
       clientRating: rating,
     };
-    
+
     await updateScope(updatedScope);
   };
 

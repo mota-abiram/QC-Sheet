@@ -124,8 +124,8 @@ export const DynamicMarketingActivities = ({
                           total >= cat.targetCount
                             ? "text-green-500"
                             : total >= cat.targetCount * 0.7
-                            ? "text-amber-500"
-                            : "text-red-500"
+                              ? "text-amber-500"
+                              : "text-red-500"
                         }
                       >
                         {total}
