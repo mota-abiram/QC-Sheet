@@ -69,6 +69,8 @@ export interface Client {
   accountManagerId?: string;
   performanceMarketerId?: string;
   googleSheetsUrl?: string;
+  googleAdsCustomerId?: string;
+  metaAdAccountId?: string;
   gaPropertyId?: string;
   clientType?: ClientType;
   enabledActivities: EnabledActivities;

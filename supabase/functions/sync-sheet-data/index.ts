@@ -81,6 +81,41 @@ function parseDate(dateStr: string, format: string): Date | null {
   return null;
 }
 
+// Merge sheet-derived values with whatever's already in daily_performance,
+// honoring writeGoogle/writeMeta so this function never clobbers a side that's
+// owned by sync-google-ads / sync-meta-ads. Mirrors the preserve-the-other-side
+// logic in those two functions.
+function buildDailyRow(
+  existing: { google_spend?: number; google_leads?: number; meta_spend?: number; meta_leads?: number } | null,
+  sheetValues: { googleSpend: number; googleLeads: number; metaSpend: number; metaLeads: number },
+  writeGoogle: boolean,
+  writeMeta: boolean,
+) {
+  const googleSpend = writeGoogle ? sheetValues.googleSpend : existing?.google_spend ?? 0;
+  const googleLeads = writeGoogle ? sheetValues.googleLeads : existing?.google_leads ?? 0;
+  const metaSpend = writeMeta ? sheetValues.metaSpend : existing?.meta_spend ?? 0;
+  const metaLeads = writeMeta ? sheetValues.metaLeads : existing?.meta_leads ?? 0;
+
+  const googleCPL = googleLeads > 0 ? googleSpend / googleLeads : 0;
+  const metaCPL = metaLeads > 0 ? metaSpend / metaLeads : 0;
+  const totalLeads = googleLeads + metaLeads;
+  const totalSpend = googleSpend + metaSpend;
+  const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
+
+  const row: Record<string, number> = { average_cpl: averageCPL };
+  if (writeGoogle) {
+    row.google_spend = googleSpend;
+    row.google_leads = googleLeads;
+    row.google_cpl = googleCPL;
+  }
+  if (writeMeta) {
+    row.meta_spend = metaSpend;
+    row.meta_leads = metaLeads;
+    row.meta_cpl = metaCPL;
+  }
+  return row;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -92,8 +127,21 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
-    const { clientId } = await req.json();
-    
+    const {
+      clientId,
+      writeGoogle = true,
+      writeMeta = true,
+    }: { clientId: string; writeGoogle?: boolean; writeMeta?: boolean } = await req.json();
+
+    // Skip entirely if the caller doesn't want either side written (defensive; the
+    // Dashboard only invokes this when at least one side needs the sheet).
+    if (!writeGoogle && !writeMeta) {
+      return new Response(
+        JSON.stringify({ success: true, message: 'Nothing to sync (both sides handled by APIs)' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Get today's date to limit syncing to current date only
     const today = new Date();
     today.setHours(23, 59, 59, 999); // End of today
@@ -272,12 +320,6 @@ Deno.serve(async (req) => {
           const metaSpend = metaSpendValue === '' || metaSpendValue === undefined ? 0 : parseFloat(metaSpendValue) || 0;
           const metaLeads = metaLeadsValue === '' || metaLeadsValue === undefined ? 0 : parseInt(metaLeadsValue) || 0;
 
-          const googleCPL = googleLeads > 0 ? googleSpend / googleLeads : 0;
-          const metaCPL = metaLeads > 0 ? metaSpend / metaLeads : 0;
-          const totalLeads = googleLeads + metaLeads;
-          const totalSpend = googleSpend + metaSpend;
-          const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
-
           // Skip future dates - only sync up to today
           if (date > today) {
             console.log(`Line ${lineNum}: Skipping future date ${parsedDate}`);
@@ -290,42 +332,29 @@ Deno.serve(async (req) => {
 
           const { data: existing } = await supabaseClient
             .from('daily_performance')
-            .select('id')
+            .select('id, google_spend, google_leads, meta_spend, meta_leads')
             .eq('client_id', clientId)
             .eq('date', parsedDate)
             .eq('month', month)
             .eq('year', year)
             .maybeSingle();
 
+          const row = buildDailyRow(
+            existing,
+            { googleSpend, googleLeads, metaSpend, metaLeads },
+            writeGoogle,
+            writeMeta,
+          );
+
           if (existing) {
             await supabaseClient
               .from('daily_performance')
-              .update({
-                google_spend: googleSpend,
-                google_leads: googleLeads,
-                google_cpl: googleCPL,
-                meta_spend: metaSpend,
-                meta_leads: metaLeads,
-                meta_cpl: metaCPL,
-                average_cpl: averageCPL,
-              })
+              .update(row)
               .eq('id', existing.id);
           } else {
             await supabaseClient
               .from('daily_performance')
-              .insert({
-                client_id: clientId,
-                date: parsedDate,
-                month,
-                year,
-                google_spend: googleSpend,
-                google_leads: googleLeads,
-                google_cpl: googleCPL,
-                meta_spend: metaSpend,
-                meta_leads: metaLeads,
-                meta_cpl: metaCPL,
-                average_cpl: averageCPL,
-              });
+              .insert({ client_id: clientId, date: parsedDate, month, year, ...row });
           }
           syncedCount++;
         } catch (error) {
@@ -374,12 +403,6 @@ Deno.serve(async (req) => {
         const metaSpend = metaSpendValue === '' || metaSpendValue === undefined ? 0 : parseFloat(metaSpendValue) || 0;
         const metaLeads = metaLeadsValue === '' || metaLeadsValue === undefined ? 0 : parseInt(metaLeadsValue) || 0;
 
-        const googleCPL = googleLeads > 0 ? googleSpend / googleLeads : 0;
-        const metaCPL = metaLeads > 0 ? metaSpend / metaLeads : 0;
-        const totalLeads = googleLeads + metaLeads;
-        const totalSpend = googleSpend + metaSpend;
-        const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
-
         // Skip future dates - only sync up to today
         if (date > today) {
           console.log(`Row ${i + 3}: Skipping future date ${parsedDate}`);
@@ -392,42 +415,29 @@ Deno.serve(async (req) => {
 
         const { data: existing } = await supabaseClient
           .from('daily_performance')
-          .select('id')
+          .select('id, google_spend, google_leads, meta_spend, meta_leads')
           .eq('client_id', clientId)
           .eq('date', parsedDate)
           .eq('month', month)
           .eq('year', year)
           .maybeSingle();
 
+        const row = buildDailyRow(
+          existing,
+          { googleSpend, googleLeads, metaSpend, metaLeads },
+          writeGoogle,
+          writeMeta,
+        );
+
         if (existing) {
           await supabaseClient
             .from('daily_performance')
-            .update({
-              google_spend: googleSpend,
-              google_leads: googleLeads,
-              google_cpl: googleCPL,
-              meta_spend: metaSpend,
-              meta_leads: metaLeads,
-              meta_cpl: metaCPL,
-              average_cpl: averageCPL,
-            })
+            .update(row)
             .eq('id', existing.id);
         } else {
           await supabaseClient
             .from('daily_performance')
-            .insert({
-              client_id: clientId,
-              date: parsedDate,
-              month,
-              year,
-              google_spend: googleSpend,
-              google_leads: googleLeads,
-              google_cpl: googleCPL,
-              meta_spend: metaSpend,
-              meta_leads: metaLeads,
-              meta_cpl: metaCPL,
-              average_cpl: averageCPL,
-            });
+            .insert({ client_id: clientId, date: parsedDate, month, year, ...row });
         }
         syncedCount++;
       }

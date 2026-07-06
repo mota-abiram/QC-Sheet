@@ -201,6 +201,48 @@ export type Database = {
           },
         ]
       }
+      meta_ads_settings: {
+        Row: {
+          id: number
+          access_token: string | null
+          connected_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          id?: number
+          access_token?: string | null
+          connected_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: number
+          access_token?: string | null
+          connected_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      google_ads_settings: {
+        Row: {
+          id: number
+          refresh_token: string | null
+          connected_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          id?: number
+          refresh_token?: string | null
+          connected_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: number
+          refresh_token?: string | null
+          connected_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       clients: {
         Row: {
           client_type: string
@@ -209,10 +251,12 @@ export type Database = {
           display_name: string
           enabled_activities: Json | null
           ga_property_id: string | null
+          google_ads_customer_id: string | null
           google_sheets_api_key: string | null
           google_sheets_url: string | null
           id: string
           logo_url: string | null
+          meta_ad_account_id: string | null
           name: string
           poc: string
           sheet_column_mappings: Json | null
@@ -226,10 +270,12 @@ export type Database = {
           display_name: string
           enabled_activities?: Json | null
           ga_property_id?: string | null
+          google_ads_customer_id?: string | null
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
           logo_url?: string | null
+          meta_ad_account_id?: string | null
           name: string
           poc: string
           sheet_column_mappings?: Json | null
@@ -243,10 +289,12 @@ export type Database = {
           display_name?: string
           enabled_activities?: Json | null
           ga_property_id?: string | null
+          google_ads_customer_id?: string | null
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
           logo_url?: string | null
+          meta_ad_account_id?: string | null
           name?: string
           poc?: string
           sheet_column_mappings?: Json | null

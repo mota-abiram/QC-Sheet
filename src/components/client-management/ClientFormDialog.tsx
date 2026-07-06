@@ -49,6 +49,53 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
   const [newActivityName, setNewActivityName] = useState("");
   const [editMappings, setEditMappings] = useState(false);
 
+  // Google Ads MCC child-account picker state.
+  const [adsAccounts, setAdsAccounts] = useState<Array<{ customerId: string; name: string }>>([]);
+  const [adsAccountsLoading, setAdsAccountsLoading] = useState(false);
+  const [adsAccountsError, setAdsAccountsError] = useState<string | null>(null);
+
+  const loadAdsAccounts = async () => {
+    setAdsAccountsLoading(true);
+    setAdsAccountsError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("list-google-ads-accounts");
+      if (error) throw error;
+      if (!data?.success) throw new Error(data?.error || "Failed to load accounts");
+      setAdsAccounts(data.accounts || []);
+    } catch (e: any) {
+      setAdsAccountsError(e?.message || "Failed to load Google Ads accounts");
+    } finally {
+      setAdsAccountsLoading(false);
+    }
+  };
+
+  // Meta Ads ad-account picker state.
+  const [metaAccounts, setMetaAccounts] = useState<Array<{ adAccountId: string; name: string }>>([]);
+  const [metaAccountsLoading, setMetaAccountsLoading] = useState(false);
+  const [metaAccountsError, setMetaAccountsError] = useState<string | null>(null);
+
+  const loadMetaAccounts = async () => {
+    setMetaAccountsLoading(true);
+    setMetaAccountsError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("list-meta-ads-accounts");
+      if (error) throw error;
+      if (!data?.success) throw new Error(data?.error || "Failed to load accounts");
+      setMetaAccounts(data.accounts || []);
+    } catch (e: any) {
+      setMetaAccountsError(e?.message || "Failed to load Meta Ads accounts");
+    } finally {
+      setMetaAccountsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      loadAdsAccounts();
+      loadMetaAccounts();
+    }
+  }, [open]);
+
   const DEFAULT_MAPPINGS = {
     dateColumn: "A",
     dateFormat: "dd/mm/yyyy",
@@ -63,6 +110,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       name: "",
       displayName: "",
       googleSheetsUrl: "",
+      googleAdsCustomerId: "",
+      metaAdAccountId: "",
       gaPropertyId: "",
       googleSheetsApiKey: "",
       clientType: "both",
@@ -204,6 +253,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           name: client.name,
           displayName: client.displayName,
           googleSheetsUrl: client.googleSheetsUrl || "",
+          googleAdsCustomerId: client.googleAdsCustomerId || "",
+          metaAdAccountId: client.metaAdAccountId || "",
           gaPropertyId: client.gaPropertyId || "",
           googleSheetsApiKey: "",
           clientType: (client as any).clientType || "both",
@@ -229,6 +280,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         name: "",
         displayName: "",
         googleSheetsUrl: "",
+        googleAdsCustomerId: "",
+        metaAdAccountId: "",
         gaPropertyId: "",
         googleSheetsApiKey: "",
         clientType: "both",
@@ -271,6 +324,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       accountManagerIds: selectedAccountManagers,
       performanceMarketerIds: selectedPerformanceMarketers,
       googleSheetsUrl: data.googleSheetsUrl,
+      googleAdsCustomerId: data.googleAdsCustomerId?.replace(/-/g, "").trim() || undefined,
+      metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
       gaPropertyId: data.gaPropertyId?.trim() || undefined,
       googleSheetsApiKey: data.googleSheetsApiKey,
       sheetColumnMappings: data.sheetMappings,
@@ -493,8 +548,97 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                 </div>
 
                 <div className="space-y-2 col-span-2">
-                  <Label htmlFor="googleSheetsUrl">Google Sheets URL (Optional)</Label>
+                  <Label htmlFor="googleAdsCustomerId">Google Ads Account (Optional)</Label>
+                  {adsAccountsError ? (
+                    // MCC not connected or list failed — fall back to manual entry.
+                    <>
+                      <Input
+                        id="googleAdsCustomerId"
+                        {...register("googleAdsCustomerId")}
+                        placeholder="e.g. 123-456-7890"
+                        inputMode="numeric"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Couldn't load accounts ({adsAccountsError}). Enter the customer ID manually, or
+                        connect Google Ads from the Clients page first.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Select
+                        value={watch("googleAdsCustomerId") || ""}
+                        onValueChange={(v) => setValue("googleAdsCustomerId", v)}
+                      >
+                        <SelectTrigger>
+                          <SelectValue
+                            placeholder={adsAccountsLoading ? "Loading accounts…" : "Select an ad account"}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {adsAccounts.map((a) => (
+                            <SelectItem key={a.customerId} value={a.customerId}>
+                              {a.name} ({a.customerId})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Pick this client's Google Ads account. Pulls daily spend &amp; leads directly into
+                        the dashboard.
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="metaAdAccountId">Meta Ads Account (Optional)</Label>
+                  {metaAccountsError ? (
+                    <>
+                      <Input
+                        id="metaAdAccountId"
+                        {...register("metaAdAccountId")}
+                        placeholder="e.g. 1234567890"
+                        inputMode="numeric"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Couldn't load accounts ({metaAccountsError}). Enter the ad account ID manually, or
+                        set the Meta system-user token first.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Select
+                        value={watch("metaAdAccountId") || ""}
+                        onValueChange={(v) => setValue("metaAdAccountId", v)}
+                      >
+                        <SelectTrigger>
+                          <SelectValue
+                            placeholder={metaAccountsLoading ? "Loading accounts…" : "Select an ad account"}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {metaAccounts.map((a) => (
+                            <SelectItem key={a.adAccountId} value={a.adAccountId}>
+                              {a.name} ({a.adAccountId})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Pick this client's Meta ad account. Pulls daily spend &amp; leads directly into the
+                        dashboard.
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="googleSheetsUrl">Google Sheets URL (Fallback)</Label>
                   <Input id="googleSheetsUrl" {...register("googleSheetsUrl")} placeholder="" />
+                  <p className="text-xs text-muted-foreground">
+                    Used only when no Google Ads account is selected above. Leave the account unset to sync
+                    this client's spend &amp; leads from a spreadsheet instead.
+                  </p>
                 </div>
 
                 <div className="space-y-2 col-span-2">

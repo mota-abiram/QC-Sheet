@@ -3,6 +3,21 @@ project_id = "jppcjdpwcbveptusjhpl"
 [functions.sync-sheet-data]
 verify_jwt = false
 
+[functions.sync-google-ads]
+verify_jwt = false
+
+[functions.google-ads-oauth]
+verify_jwt = false
+
+[functions.list-google-ads-accounts]
+verify_jwt = false
+
+[functions.sync-meta-ads]
+verify_jwt = false
+
+[functions.list-meta-ads-accounts]
+verify_jwt = false
+
 [functions.manage-users]
 verify_jwt = false
 

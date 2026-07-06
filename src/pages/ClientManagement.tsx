@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Plus, Edit, Trash2, ArrowLeft, Search } from "lucide-react";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { Client } from "@/types/dashboard";
+import { SUPABASE_URL } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 
@@ -33,6 +34,21 @@ const ClientManagement = () => {
     }
   }, [searchParams, clients, getClient, setSearchParams]);
 
+  // Surface the result of the Google Ads OAuth handshake (?googleAds=<status>).
+  useEffect(() => {
+    const status = searchParams.get("googleAds");
+    if (!status) return;
+    if (status === "connected") {
+      toast.success("Google Ads account connected");
+    } else if (status === "no_refresh_token") {
+      toast.error("Google did not return a refresh token. Remove app access at myaccount.google.com and try again.");
+    } else {
+      toast.error("Failed to connect Google Ads account");
+    }
+    searchParams.delete("googleAds");
+    setSearchParams(searchParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
@@ -55,6 +71,12 @@ const ClientManagement = () => {
   const handleAddClient = () => {
     setEditingClient(null);
     setIsDialogOpen(true);
+  };
+
+  // One-time MCC authorization: opens Google's consent screen. On return the
+  // edge function stores the MCC refresh token and redirects to ?googleAds=...
+  const connectGoogleAds = () => {
+    window.location.href = `${SUPABASE_URL}/functions/v1/google-ads-oauth?start=1`;
   };
 
   const handleEditClient = (client: Client) => {
@@ -119,6 +141,11 @@ const ClientManagement = () => {
                 className="pl-9 w-[250px]"
               />
             </div>
+            {isAdmin() && (
+              <Button variant="outline" onClick={connectGoogleAds}>
+                Connect Google Ads
+              </Button>
+            )}
             {isAdmin() && (
               <Button onClick={handleAddClient}>
                 <Plus className="h-4 w-4 mr-2" />

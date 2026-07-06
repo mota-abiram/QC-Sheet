@@ -59,36 +59,67 @@ const Dashboard = () => {
   const refetchRef = useRef(refetch);
   refetchRef.current = refetch;
 
-  // Auto-sync Google Sheets data on load only (removed polling to prevent flickering)
+  // Auto-sync paid data on load only (removed polling to prevent flickering).
+  // Source of truth per client: use Google Ads when an account is selected,
+  // otherwise fall back to the client's Google Sheet.
   useEffect(() => {
-    if (!client?.id || !client?.googleSheetsUrl) return;
-    if (client?.clientType === 'social_media') return; // Skip sheet sync for social-only clients
+    if (!client?.id) return;
+    if (client?.clientType === 'social_media') return; // Skip paid sync for social-only clients
 
-    const syncSheetData = async () => {
+    const hasGoogleAds = !!client.googleAdsCustomerId;
+    const hasMeta = !!client.metaAdAccountId;
+    const hasSheet = !!client.googleSheetsUrl;
+    if (!hasGoogleAds && !hasMeta && !hasSheet) return;
+
+    // Backfill the selected month so the dashboard reflects current data.
+    const startDate = new Date(selectedYear, selectedMonth - 1, 1)
+      .toISOString().split('T')[0];
+    const endDate = new Date().toISOString().split('T')[0];
+
+    const runSync = async () => {
       try {
-        console.log('Starting background sync...');
-        const { data, error } = await supabase.functions.invoke('sync-sheet-data', {
-          body: { clientId: client.id }
-        });
-
-        if (error) {
-          console.error('Sync error:', error);
-          return;
+        if (hasGoogleAds) {
+          const { data, error } = await supabase.functions.invoke('sync-google-ads', {
+            body: { clientId: client.id, startDate, endDate }
+          });
+          if (error) console.error('Google Ads sync error:', error);
+          else console.log('Google Ads data synced:', data);
         }
 
-        if (data?.success) {
-          console.log('Sheet data synced:', data.message);
-          // Refetch data after sync completes
-          setTimeout(() => refetchRef.current(), 2000);
+        if (hasMeta) {
+          const { data, error } = await supabase.functions.invoke('sync-meta-ads', {
+            body: { clientId: client.id, startDate, endDate }
+          });
+          if (error) console.error('Meta Ads sync error:', error);
+          else console.log('Meta Ads data synced:', data);
         }
+
+        // Sheet fallback: fills in whichever side(s) have no ad account
+        // connected. If a client has Google Ads set but no Meta account, only
+        // the meta_* columns are written from the sheet (and vice versa).
+        const needsGoogleFromSheet = !hasGoogleAds && hasSheet;
+        const needsMetaFromSheet = !hasMeta && hasSheet;
+        if (needsGoogleFromSheet || needsMetaFromSheet) {
+          const { data, error } = await supabase.functions.invoke('sync-sheet-data', {
+            body: {
+              clientId: client.id,
+              writeGoogle: needsGoogleFromSheet,
+              writeMeta: needsMetaFromSheet,
+            }
+          });
+          if (error) console.error('Sheet sync error:', error);
+          else console.log('Sheet data synced:', data?.message);
+        }
+
+        setTimeout(() => refetchRef.current(), 2000);
       } catch (error) {
-        console.error('Error syncing sheet data:', error);
+        console.error('Error syncing paid data:', error);
       }
     };
 
-    // Only sync once on mount
-    syncSheetData();
-  }, [client?.id, client?.googleSheetsUrl, client?.clientType]);
+    // Only sync once on mount / month change
+    runSync();
+  }, [client?.id, client?.googleAdsCustomerId, client?.metaAdAccountId, client?.googleSheetsUrl, client?.clientType, selectedMonth, selectedYear]);
 
   // Early returns after all hooks
   if (clientsLoading) {
