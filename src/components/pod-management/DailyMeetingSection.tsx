@@ -417,10 +417,22 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
       });
 
       if (error || (data as { error?: string })?.error) {
-        const msg = (data as { details?: string; error?: string })?.details
-          || (data as { error?: string })?.error
-          || error?.message;
-        toast.error(`Failed to send report: ${msg ?? 'unknown error'}`);
+        // supabase-js discards the response body on a non-2xx status and
+        // replaces it with the generic "Edge Function returned a non-2xx
+        // status code" — the real reason (e.g. "Unauthorized", "No
+        // authorization header") is only readable via error.context, the
+        // raw Response object.
+        let msg = (data as { details?: string; error?: string })?.details
+          || (data as { error?: string })?.error;
+        if (!msg && (error as { context?: Response })?.context) {
+          try {
+            const body = await (error as { context: Response }).context.clone().json();
+            msg = body?.details || body?.error;
+          } catch {
+            // response wasn't JSON — fall through to the generic message
+          }
+        }
+        toast.error(`Failed to send report: ${msg || error?.message || 'unknown error'}`);
       } else {
         toast.success(`Report sent to ${recipients.map(r => r.full_name || r.email).join(' & ')}`);
       }

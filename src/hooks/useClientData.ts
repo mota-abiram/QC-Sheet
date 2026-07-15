@@ -78,7 +78,9 @@ export const useClientData = () => {
           performanceMarketerId,
           googleSheetsUrl: client.google_sheets_url || undefined,
           googleAdsCustomerId: (client as any).google_ads_customer_id || undefined,
+          googleAdsLoginCustomerId: (client as any).google_ads_login_customer_id || undefined,
           metaAdAccountId: (client as any).meta_ad_account_id || undefined,
+          metaTokenIndex: (client as any).meta_token_index ?? undefined,
           gaPropertyId: (client as any).ga_property_id || undefined,
           whatsappGroupId: (client as any).whatsapp_group_id || undefined,
           clientType: ((client as any).client_type as any) || 'both',
@@ -299,16 +301,28 @@ export const useClientData = () => {
   }, []);
 
   const addClient = async (client: any) => {
-    const { data, error } = await supabase
+    // Generate the id up front instead of relying on `.select().single()`
+    // (an INSERT ... RETURNING) to hand it back. A brand-new client has no
+    // pod_clients/client_assignments row yet, so the RETURNING step's
+    // implicit SELECT-policy check (has_client_access) fails for anyone
+    // whose access comes from those links (e.g. pod managers) — even though
+    // the INSERT's own WITH CHECK policy allowed the insert. Knowing the id
+    // beforehand lets us skip RETURNING and create the access link first.
+    const newId = crypto.randomUUID();
+
+    const { error } = await supabase
       .from('clients')
       .insert({
+        id: newId,
         name: client.name,
         display_name: client.displayName,
         poc: '',
         whatsapp_group_id: client.whatsappGroupId || null,
         google_sheets_url: client.googleSheetsUrl || null,
         google_ads_customer_id: client.googleAdsCustomerId || null,
+        google_ads_login_customer_id: client.googleAdsLoginCustomerId || null,
         meta_ad_account_id: client.metaAdAccountId || null,
+        meta_token_index: client.metaTokenIndex ?? null,
         ga_property_id: client.gaPropertyId || null,
         google_sheets_api_key: client.googleSheetsApiKey || null,
         sheet_column_mappings: client.sheetColumnMappings || {},
@@ -316,26 +330,44 @@ export const useClientData = () => {
         default_content_targets: client.defaultContentTargets || {},
         logo_url: client.logoUrl || null,
         client_type: client.clientType || 'both',
-      } as any)
-      .select()
-      .single();
+      } as any);
 
     if (error) {
       console.error('Error adding client:', error);
       throw error;
     }
 
+    // POD managers only have SELECT/UPDATE access to clients inside a pod they
+    // manage, so a client they just created must be linked into their pod
+    // immediately, or they'd lose visibility into it right after creating it.
+    const { data: { user: creator } } = await supabase.auth.getUser();
+    if (creator) {
+      const { data: managedPods } = await supabase
+        .from('pods')
+        .select('id')
+        .eq('manager_user_id', creator.id)
+        .limit(1);
+      if (managedPods && managedPods.length > 0) {
+        await supabase.from('pod_clients').insert({ pod_id: managedPods[0].id, client_id: newId });
+      } else {
+        // A pod_manager who hasn't been assigned a pod yet has no pod to link
+        // into — fall back to a direct assignment so they don't lose
+        // visibility of the client they just created.
+        await supabase.from('client_assignments').insert({ client_id: newId, user_id: creator.id });
+      }
+    }
+
     // Add client assignments
     const assignments = [];
     if (client.accountManagerIds && client.accountManagerIds.length > 0) {
       assignments.push(...client.accountManagerIds.map((id: string) => ({
-        client_id: data.id,
+        client_id: newId,
         user_id: id
       })));
     }
     if (client.performanceMarketerIds && client.performanceMarketerIds.length > 0) {
       assignments.push(...client.performanceMarketerIds.map((id: string) => ({
-        client_id: data.id,
+        client_id: newId,
         user_id: id
       })));
     }
@@ -346,11 +378,11 @@ export const useClientData = () => {
 
     // Handle dynamic marketing activities
     if (client._activities && client._activities.length > 0) {
-      await saveClientActivities(data.id, client._activities);
+      await saveClientActivities(newId, client._activities);
     }
 
     await fetchClients();
-    return data;
+    return { id: newId };
   };
 
   const saveClientActivities = async (clientId: string, activities: Array<{ name: string; target: number }>) => {
@@ -404,7 +436,9 @@ export const useClientData = () => {
       whatsapp_group_id: client.whatsappGroupId || null,
       google_sheets_url: client.googleSheetsUrl || null,
       google_ads_customer_id: client.googleAdsCustomerId || null,
+      google_ads_login_customer_id: client.googleAdsLoginCustomerId || null,
       meta_ad_account_id: client.metaAdAccountId || null,
+      meta_token_index: client.metaTokenIndex ?? null,
       ga_property_id: client.gaPropertyId || null,
       enabled_activities: client.enabledActivities as any,
       logo_url: client.logoUrl || null,
