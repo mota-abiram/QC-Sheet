@@ -1470,6 +1470,11 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                       <div className="grid grid-cols-3 gap-2">
                         <Select value="" onValueChange={v => {
                           const [month, year] = v.split('-').map(Number);
+                          // This list re-filters on every add, which is exactly the
+                          // timing window that makes Radix's hidden native <select>
+                          // remount and fire a spurious empty change event — ignore
+                          // it instead of pushing a NaN/undefined month into state.
+                          if (!month || !year) return;
                           addCompareMonth(month, year);
                         }}>
                           <SelectTrigger>

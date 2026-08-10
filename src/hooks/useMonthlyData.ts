@@ -14,13 +14,20 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
   const isInitialLoadRef = useRef(true);
   const paramsRef = useRef({ clientId, month, year });
   const fetchRef = useRef<((showLoading?: boolean) => Promise<void>) | null>(null);
+  // Guards against an in-flight fetch for a previous client/month/year
+  // resolving after a newer one has already started (e.g. clicking through
+  // clients quickly) and overwriting the current view with stale data.
+  const requestIdRef = useRef(0);
 
   const fetchMonthlyData = useCallback(async (showLoading = true) => {
     if (!clientId) {
       setLoading(false);
       return;
     }
-    
+
+    const requestId = ++requestIdRef.current;
+    const isStale = () => requestId !== requestIdRef.current;
+
     // Only show loading on initial load, not on realtime updates
     if (showLoading && isInitialLoadRef.current) {
       setLoading(true);
@@ -34,6 +41,8 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
       .eq('month', month)
       .eq('year', year)
       .maybeSingle();
+
+    if (isStale()) return;
 
     if (scopeError) {
       console.error('Error fetching scope:', scopeError);
@@ -59,6 +68,8 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
         contentTargets: (scopeData.content_targets as ContentTargets) || {},
         siteVisitTarget: Number(scopeData.site_visit_target) || 0,
         costPerSiteVisitTarget: Number(scopeData.cost_per_site_visit_target) || 0,
+        manualSiteVisits: scopeData.manual_site_visits ?? undefined,
+        hotstarSpend: scopeData.hotstar_spend ?? undefined,
       });
     } else {
       setScope(null);
@@ -72,6 +83,8 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
       .eq('month', month)
       .eq('year', year)
       .order('date', { ascending: true });
+
+    if (isStale()) return;
 
     if (perfError) {
       console.error('Error fetching performance:', perfError);
@@ -99,6 +112,8 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
       .eq('client_id', clientId)
       .eq('month', month)
       .eq('year', year);
+
+    if (isStale()) return;
 
     if (activitiesError) {
       console.error('Error fetching activities:', activitiesError);
@@ -226,6 +241,8 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
           content_targets: updates.contentTargets as any || {},
           site_visit_target: updates.siteVisitTarget || 0,
           cost_per_site_visit_target: updates.costPerSiteVisitTarget || 0,
+          manual_site_visits: updates.manualSiteVisits ?? null,
+          hotstar_spend: updates.hotstarSpend ?? null,
         })
         .eq('id', existing.id);
 
@@ -253,6 +270,8 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
         content_targets: updates.contentTargets as any || {},
         site_visit_target: updates.siteVisitTarget || 0,
         cost_per_site_visit_target: updates.costPerSiteVisitTarget || 0,
+        manual_site_visits: updates.manualSiteVisits ?? null,
+        hotstar_spend: updates.hotstarSpend ?? null,
       }]);
 
       if (error) throw error;

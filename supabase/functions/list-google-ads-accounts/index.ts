@@ -1,18 +1,23 @@
 // ============================================================
 // list-google-ads-accounts Edge Function
 // ============================================================
-// Returns the non-manager child accounts under the connected MCC so the client
-// form can offer a customer-ID picker instead of free text.
+// Returns the non-manager child accounts under every configured MCC (supports
+// multiple manager accounts under the same Google login) so the client form
+// can offer a customer-ID picker instead of free text.
 //
-// Browser-invoked (CORS). Reads the MCC refresh token from google_ads_settings
-// via the service_role key; the token itself is never sent to the browser.
+// Browser-invoked (CORS). Reads the refresh token from google_ads_settings via
+// the service_role key; the token itself is never sent to the browser.
+// Requires a real logged-in user session (see _shared/sync-auth.ts) — this
+// enumerates every connected ad account's name and ID, so it shouldn't be
+// callable by anyone holding just the public anon key.
 //
-// Response: { success: true, accounts: [{ customerId, name }, ...] }
+// Response: { success: true, accounts: [{ customerId, name, loginCustomerId }, ...] }
 // ============================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { getAccessToken, listChildAccounts } from "../_shared/google-ads.ts";
+import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -23,6 +28,9 @@ function json(body: unknown, status = 200): Response {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) return json({ success: false, error: auth.error, accounts: [] }, auth.status);
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,

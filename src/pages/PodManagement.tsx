@@ -36,6 +36,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ArrowLeft, Plus, Pencil, Trash2, Users, Building2, X, Calendar, ClipboardList, Shield, EyeOff } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { usePods, Pod, PodUser, PodClient } from "@/hooks/usePods";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -60,7 +61,7 @@ interface Client {
 const PodManagement = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { isAdmin, isTeamLead, isPodManager, user, managedPodIds } = useAuth();
+  const { isAdmin, isTeamLead, isPodManager, user, managedPodIds, userRoles } = useAuth();
   
   // Get URL parameters for pre-selection
   const tabParam = searchParams.get("tab");
@@ -89,6 +90,7 @@ const PodManagement = () => {
   const [allUsers, setAllUsers] = useState<Profile[]>([]);
   const [allClients, setAllClients] = useState<Client[]>([]);
   const [allPodClientIds, setAllPodClientIds] = useState<string[]>([]);
+  const [allPodUserPairs, setAllPodUserPairs] = useState<{ user_id: string; pod_id: string }[]>([]);
   const [newPodName, setNewPodName] = useState("");
   const [newPodDescription, setNewPodDescription] = useState("");
   const [newPodManagerId, setNewPodManagerId] = useState("");
@@ -119,6 +121,11 @@ const PodManagement = () => {
       .from("pod_clients")
       .select("client_id");
     setAllPodClientIds((allPodClients || []).map((pc) => pc.client_id));
+
+    // Fetch all pod_users pairs so pod managers can be shown only people who
+    // are unassigned or already in one of THEIR pods — never another pod's roster.
+    const { data: podUserPairs } = await supabase.from("pod_users").select("user_id, pod_id");
+    setAllPodUserPairs(podUserPairs || []);
   };
 
   useEffect(() => {
@@ -156,19 +163,18 @@ const PodManagement = () => {
       toast.error("POD name is required");
       return;
     }
-    const pod = await createPod(newPodName, newPodDescription);
-    
-    // Set pod manager if selected
-    if (pod && newPodManagerId) {
-      await supabase
-        .from("pods")
-        .update({ manager_user_id: newPodManagerId })
-        .eq("id", pod.id);
-      
+
+    // Admins may assign any manager; POD managers can only ever be the
+    // manager of a POD they create (RLS enforces this too).
+    const managerToSet = isAdmin() ? newPodManagerId : user?.id;
+
+    const pod = await createPod(newPodName, newPodDescription, managerToSet || undefined);
+
+    if (pod && managerToSet) {
       // Also add manager as pod user if not already
-      await addUserToPod(pod.id, newPodManagerId);
+      await addUserToPod(pod.id, managerToSet);
     }
-    
+
     setNewPodName("");
     setNewPodDescription("");
     setNewPodManagerId("");
@@ -181,9 +187,10 @@ const PodManagement = () => {
       return;
     }
     await updatePod(editingPod.id, newPodName, newPodDescription);
-    
-    // Update manager
-    if (newPodManagerId) {
+
+    // Only admins may reassign a POD's manager to someone else — RLS also
+    // enforces this, but skip the request entirely for POD managers.
+    if (isAdmin() && newPodManagerId) {
       await supabase
         .from("pods")
         .update({ manager_user_id: newPodManagerId })
@@ -237,8 +244,17 @@ const PodManagement = () => {
     setNewPodManagerId((pod as any).manager_user_id || "");
   };
 
+  // Pod managers must never see another pod's roster: only users unassigned
+  // to any pod, or already in one of THEIR OWN pods, are visible to them.
+  const visibleUsers = isAdmin()
+    ? allUsers
+    : allUsers.filter((u) => {
+        const memberships = allPodUserPairs.filter((p) => p.user_id === u.id);
+        return memberships.length === 0 || memberships.some((m) => managedPodIds.includes(m.pod_id));
+      });
+
   // Filter out users already in the pod, and clients already in ANY pod
-  const availableUsers = allUsers.filter(
+  const availableUsers = visibleUsers.filter(
     (u) => !podUsers.some((pu) => pu.user_id === u.id)
   );
   const availableClients = allClients.filter(
@@ -259,13 +275,13 @@ const PodManagement = () => {
   const isReadOnly = !isAdmin() && !isTeamLead() && !isPodManager();
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen app-bg">
       <div className="container mx-auto py-12 px-6">
         <div className="flex items-center gap-4 mb-8">
           <Button variant="ghost" size="icon" onClick={() => navigate("/")}>
             <ArrowLeft className="h-5 w-5" />
           </Button>
-          <Logo />
+          <Logo size="sm" />
           <div>
             <h1 className="text-3xl font-bold">POD Management</h1>
             <p className="text-muted-foreground">
@@ -298,7 +314,7 @@ const PodManagement = () => {
           <Card className="lg:col-span-1">
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>PODs</CardTitle>
-              {isAdmin() && (
+              {(isAdmin() || userRoles.includes('pod_manager')) && (
                 <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
                   <DialogTrigger asChild>
                     <Button size="sm">
@@ -329,21 +345,27 @@ const PodManagement = () => {
                           placeholder="Enter POD description (optional)"
                         />
                       </div>
-                      <div>
-                        <Label htmlFor="manager">POD Manager</Label>
-                        <Select value={newPodManagerId} onValueChange={setNewPodManagerId}>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select a POD manager..." />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {allUsers.map((u) => (
-                              <SelectItem key={u.id} value={u.id}>
-                                {u.full_name || u.email}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
+                      {isAdmin() ? (
+                        <div>
+                          <Label htmlFor="manager">POD Manager</Label>
+                          <Select value={newPodManagerId} onValueChange={setNewPodManagerId}>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select a POD manager..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {allUsers.map((u) => (
+                                <SelectItem key={u.id} value={u.id}>
+                                  {u.full_name || u.email}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          You'll be set as the manager of this POD.
+                        </p>
+                      )}
                     </div>
                     <DialogFooter>
                       <Button variant="outline" onClick={() => setCreateDialogOpen(false)}>
@@ -359,9 +381,7 @@ const PodManagement = () => {
               {loading ? (
                 <LoadingSpinner text="Loading PODs..." size="md" />
               ) : visiblePods.length === 0 ? (
-                <p className="text-muted-foreground text-center py-8">
-                  No PODs yet. Create your first POD.
-                </p>
+                <EmptyState icon={Users} title="No PODs yet" description="Create your first POD to get started." />
               ) : (
                 <ScrollArea className="h-[400px]">
                   <div className="space-y-2">
@@ -404,7 +424,7 @@ const PodManagement = () => {
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>
-                            {isAdmin() && (
+                            {(isAdmin() || isPodManager()) && (
                               <AlertDialog>
                                 <AlertDialogTrigger asChild>
                                   <Button
@@ -473,7 +493,7 @@ const PodManagement = () => {
                         Members ({podUsers.length})
                       </h3>
                     </div>
-                    {isAdmin() && (
+                    {(isAdmin() || isPodManager()) && (
                       <div className="flex gap-2 mb-3">
                         <Select value={selectedUserId} onValueChange={setSelectedUserId}>
                           <SelectTrigger className="flex-1">
@@ -500,7 +520,7 @@ const PodManagement = () => {
                           podUsers.map((pu) => (
                             <div key={pu.id} className="flex items-center justify-between p-2 rounded border">
                               <span className="text-sm">{pu.user?.full_name || pu.user?.email || pu.user_id}</span>
-                              {isAdmin() && (
+                              {(isAdmin() || isPodManager()) && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
@@ -525,7 +545,7 @@ const PodManagement = () => {
                         Clients ({podClients.length})
                       </h3>
                     </div>
-                    {isAdmin() && (
+                    {(isAdmin() || isPodManager()) && (
                       <div className="flex gap-2 mb-3">
                         <Select value={selectedClientId} onValueChange={setSelectedClientId}>
                           <SelectTrigger className="flex-1">
@@ -552,7 +572,7 @@ const PodManagement = () => {
                           podClients.map((pc) => (
                             <div key={pc.id} className="flex items-center justify-between p-2 rounded border">
                               <span className="text-sm">{pc.client?.display_name || pc.client?.name || pc.client_id}</span>
-                              {isAdmin() && (
+                              {(isAdmin() || isPodManager()) && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
@@ -642,21 +662,23 @@ const PodManagement = () => {
                   placeholder="Enter POD description (optional)"
                 />
               </div>
-              <div>
-                <Label htmlFor="edit-manager">POD Manager</Label>
-                <Select value={newPodManagerId} onValueChange={setNewPodManagerId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a POD manager..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {allUsers.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.full_name || u.email}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {isAdmin() && (
+                <div>
+                  <Label htmlFor="edit-manager">POD Manager</Label>
+                  <Select value={newPodManagerId} onValueChange={setNewPodManagerId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select a POD manager..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {allUsers.map((u) => (
+                        <SelectItem key={u.id} value={u.id}>
+                          {u.full_name || u.email}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setEditingPod(null)}>

@@ -17,7 +17,7 @@ interface DownloadReportButtonProps {
   year: number;
 }
 
-const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 const REPORT_SECTIONS = [
   { id: "summary", label: "Monthly Summary (Budget & Leads)" },
@@ -100,14 +100,14 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       try {
         const dmBase64 = await loadImageAsBase64(dmLogoLight);
         doc.addImage(dmBase64, 'PNG', pageW - 55, 6, 45, 18);
-      } catch (_) {}
+      } catch (_) { }
 
       // Client Logo (if available)
       if (clientData?.logo_url) {
         try {
           const clientBase64 = await loadImageAsBase64(clientData.logo_url);
           doc.addImage(clientBase64, 'PNG', 10, 6, 40, 18);
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // Title area

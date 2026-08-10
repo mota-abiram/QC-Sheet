@@ -16,7 +16,10 @@ import {
   PinOff,
   Megaphone,
   Users,
+  Building2,
+  SearchX,
 } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
@@ -42,10 +45,11 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 
 const Index = () => {
   const navigate = useNavigate();
-  const { signOut, isAdmin, isPodManager, user } = useAuth();
+  const { signOut, isAdmin, isPodManager, user, userRoles } = useAuth();
   const { clients, fetchClientStatuses } = useClientData();
   const [clientStatuses, setClientStatuses] = useState<ClientStatus[]>([]);
   const [pods, setPods] = useState<{ id: string; name: string }[]>([]);
+  const canCreateClient = isAdmin() || isPodManager() || userRoles.includes("pod_manager");
 
   // Filter states
   const [filterBudget, setFilterBudget] = useState<string[]>([]);
@@ -178,7 +182,7 @@ const Index = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen app-bg">
       <div className="container mx-auto py-12 px-6">
         <div className="flex justify-end gap-2 mb-6">
           {isAdmin() && (
@@ -199,6 +203,12 @@ const Index = () => {
               </Button>
             </>
           )}
+          {canCreateClient && !isAdmin() && (
+            <Button onClick={() => navigate("/client-management")} variant="outline" size="sm">
+              <Plus className="h-4 w-4 mr-2" />
+              Add New Client
+            </Button>
+          )}
           <Button onClick={handleLogout} variant="outline" size="sm">
             <LogOut className="h-4 w-4 mr-2" />
             Logout
@@ -206,8 +216,8 @@ const Index = () => {
         </div>
 
         <div className="text-center mb-8">
-          <Logo />
-          <h1 className="text-4xl font-bold mb-4 mt-6">Quality Check</h1>
+          <Logo size="lg" />
+          <h1 className="text-5xl font-extrabold mb-4 mt-6 text-gradient">Quality Check</h1>
         </div>
 
         {isAdmin() && (
@@ -406,22 +416,29 @@ const Index = () => {
           </div>
           {clients.length === 0 ? (
             <Card>
-              <CardContent className="py-12 text-center">
-                <p className="text-muted-foreground mb-4">No clients yet. Add your first client to get started.</p>
-                <Button onClick={() => navigate("/client-management")}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add First Client
-                </Button>
-              </CardContent>
+              <EmptyState
+                icon={Building2}
+                title="No clients yet"
+                description="Add your first client to start tracking performance."
+                action={
+                  <Button onClick={() => navigate("/client-management")}>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Add First Client
+                  </Button>
+                }
+              />
             </Card>
           ) : filteredClients.length === 0 ? (
             <Card>
-              <CardContent className="py-12 text-center">
-                <p className="text-muted-foreground mb-4">No clients match the selected filters.</p>
-                <Button variant="outline" onClick={clearFilters}>
-                  Clear Filters
-                </Button>
-              </CardContent>
+              <EmptyState
+                icon={SearchX}
+                title="No clients match the selected filters"
+                action={
+                  <Button variant="outline" onClick={clearFilters}>
+                    Clear Filters
+                  </Button>
+                }
+              />
             </Card>
           ) : (
             <div

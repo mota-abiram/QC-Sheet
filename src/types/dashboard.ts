@@ -27,6 +27,8 @@ export interface ClientScope {
   contentTargets: ContentTargets;
   siteVisitTarget: number;
   costPerSiteVisitTarget: number;
+  manualSiteVisits?: number;
+  hotstarSpend?: number;
 }
 
 export interface DailyPerformance {
@@ -70,7 +72,9 @@ export interface Client {
   performanceMarketerId?: string;
   googleSheetsUrl?: string;
   googleAdsCustomerId?: string;
+  googleAdsLoginCustomerId?: string;
   metaAdAccountId?: string;
+  metaTokenIndex?: number;
   gaPropertyId?: string;
   clientType?: ClientType;
   enabledActivities: EnabledActivities;
@@ -87,6 +91,11 @@ export interface CalculatedMetrics {
   percentLeft: number;
   overUnderSpent: number;
   totalLeads: number;
+  avgDailyLeads: number;
+  targetLeads: number;
+  percentLeadsAchieved: number;
+  totalCPL: number;
+  avgCPL: number;
   projectedSpend: number;
   projectedLeads: number;
   projectedPercentMonthEnd: number;

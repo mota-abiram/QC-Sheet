@@ -58,10 +58,23 @@ export const calculateMetrics = (
   // Average daily leads and projected leads
   const avgDailyLeads = daysElapsed > 0 ? totalLeads / daysElapsed : 0;
   const projectedLeads = Math.round(avgDailyLeads * daysInMonth);
-  
+
   // Projected percentage of budget at month end
   const projectedPercentMonthEnd = scope.totalScope > 0 ? (projectedSpend / scope.totalScope) * 100 : 0;
-  
+
+  // Target leads = the scope's Google + Meta lead targets for the month
+  const targetLeads = scope.googleLeads + scope.metaLeads;
+  const percentLeadsAchieved = targetLeads > 0 ? (totalLeads / targetLeads) * 100 : 0;
+
+  // Total CPL = blended cost per lead across the whole month (spend ÷ leads)
+  const totalCPL = totalLeads > 0 ? amountSpent / totalLeads : 0;
+
+  // Avg CPL = mean of each day's own CPL (shows day-to-day CPL volatility,
+  // as opposed to totalCPL which is a single blended figure)
+  const avgCPL = daysElapsed > 0
+    ? daysWithData.reduce((sum, day) => sum + day.averageCPL, 0) / daysElapsed
+    : 0;
+
   return {
     amountSpent,
     amountLeft,
@@ -69,6 +82,11 @@ export const calculateMetrics = (
     percentLeft,
     overUnderSpent,
     totalLeads,
+    avgDailyLeads,
+    targetLeads,
+    percentLeadsAchieved,
+    totalCPL,
+    avgCPL,
     projectedSpend,
     projectedLeads,
     projectedPercentMonthEnd,

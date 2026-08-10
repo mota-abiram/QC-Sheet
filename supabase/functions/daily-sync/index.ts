@@ -121,6 +121,7 @@ Deno.serve(async (req) => {
       await supabase.from("sync_logs").insert({
         client_id: client.id,
         sync_date: endDate,
+        platform: "ga4",
         status: "success",
         records_synced: metrics.length,
         execution_time_ms: execMs,
@@ -139,6 +140,7 @@ Deno.serve(async (req) => {
       await supabase.from("sync_logs").insert({
         client_id: client.id,
         sync_date: endDate,
+        platform: "ga4",
         status: "failed",
         records_synced: 0,
         error_message: message,

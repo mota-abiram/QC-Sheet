@@ -1,4 +1,5 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.76.1';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { authorizeSyncRequest } from '../_shared/sync-auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -15,15 +16,61 @@ interface SheetColumnMappings {
   metaLeadsColumn?: string;
 }
 
+const MONTH_NAMES: Record<string, number> = {
+  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
+  may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,
+};
+
+// Handles cells like "25 Dec 2024", "Dec 25, 2024" that the mm/dd/yyyy-style
+// configured formats can't express at all.
+function tryMonthNameDate(trimmed: string): Date | null {
+  let day: number, year: number, monthName: string;
+  let m = trimmed.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?,?[\s-]+(\d{2,4})$/);
+  if (m) {
+    day = parseInt(m[1], 10);
+    monthName = m[2];
+    year = parseInt(m[3], 10);
+  } else {
+    m = trimmed.match(/^([A-Za-z]{3,9})\.?[\s-]+(\d{1,2}),?[\s-]+(\d{2,4})$/);
+    if (!m) return null;
+    monthName = m[1];
+    day = parseInt(m[2], 10);
+    year = parseInt(m[3], 10);
+  }
+  const month = MONTH_NAMES[monthName.toLowerCase()];
+  if (month === undefined) return null;
+  if (year < 100) year = year > 50 ? 1900 + year : 2000 + year;
+  if (day < 1 || day > 31 || year < 1970 || year > 2100) return null;
+  const date = new Date(year, month, day);
+  if (date.getFullYear() === year && date.getMonth() === month && date.getDate() === day) return date;
+  return null;
+}
+
 // Parse date based on format - auto-detects separator (/ or -) and auto-corrects yyyy-first
 function parseDate(dateStr: string, format: string): Date | null {
   const trimmed = dateStr.trim();
+
+  const monthNameDate = tryMonthNameDate(trimmed);
+  if (monthNameDate) return monthNameDate;
 
   try {
     let day: number, month: number, year: number;
 
     const separator = trimmed.includes('/') ? '/' : trimmed.includes('-') ? '-' : null;
     if (!separator) {
+      // A bare integer with no separator is almost always a Google Sheets /
+      // Excel date serial number (the CSV export lost the cell's date
+      // formatting), not a real date string. new Date("46204") would
+      // otherwise misinterpret this as the year 46204, silently producing a
+      // bogus far-future date that then gets skipped as "future data" —
+      // converting it properly here is what actually fixes that.
+      if (/^\d+$/.test(trimmed)) {
+        const serial = parseInt(trimmed, 10);
+        // Reject implausible serials (Sheets epoch 1899-12-30; ~73000 ≈ year 2099)
+        if (serial < 1 || serial > 73000) return null;
+        return new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+      }
       const date = new Date(trimmed);
       return isNaN(date.getTime()) ? null : date;
     }
@@ -59,15 +106,26 @@ function parseDate(dateStr: string, format: string): Date | null {
       year = year > 50 ? 1900 + year : 2000 + year;
     }
 
-    // Validate ranges — reject obviously bad parses (day>31, month>11, etc.)
-    if (
-      isNaN(month) || isNaN(day) || isNaN(year) ||
-      month < 0 || month > 11 ||
-      day < 1 || day > 31 ||
-      year < 1970 || year > 2100
-    ) {
+    if (isNaN(month) || isNaN(day) || isNaN(year) || year < 1970 || year > 2100) {
       console.log(`Rejected date "${trimmed}" with format "${format}" → y=${year} m=${month + 1} d=${day}`);
       return null;
+    }
+
+    // The configured format is a per-client setting, but individual cells sometimes
+    // don't match it (e.g. a client pastes one dd/mm row into an otherwise mm/dd
+    // sheet). If month is out of range but swapping day/month would be valid, the
+    // order was almost certainly flipped for this cell — recover instead of
+    // dropping the row.
+    if (month < 0 || month > 11 || day < 1 || day > 31) {
+      const swappedMonth = day - 1;
+      const swappedDay = month + 1;
+      if (swappedMonth >= 0 && swappedMonth <= 11 && swappedDay >= 1 && swappedDay <= 31) {
+        month = swappedMonth;
+        day = swappedDay;
+      } else {
+        console.log(`Rejected date "${trimmed}" with format "${format}" → y=${year} m=${month + 1} d=${day}`);
+        return null;
+      }
     }
 
     const date = new Date(year, month, day);
@@ -79,6 +137,44 @@ function parseDate(dateStr: string, format: string): Date | null {
   }
 
   return null;
+}
+
+// Parse a spend/leads cell that may carry a currency symbol ($, ₹, €...), thousands
+// separators, accounting-style negatives in parentheses, or plain whitespace.
+// Returns 0 for empty/unparseable input rather than NaN, so a bad cell never
+// crashes the sync — it just contributes zero for that day.
+function parseNumber(value: string | undefined): number {
+  if (!value) return 0;
+  const trimmed = value.trim();
+  if (trimmed === '') return 0;
+
+  const isNegative = /^\(.*\)$/.test(trimmed);
+  let cleaned = trimmed.replace(/^\(|\)$/g, '');
+  // Strip currency symbols/codes wrapping the number ("Rs. ", "$", "USD ", " INR") —
+  // done before the charset filter so a stray period in "Rs." doesn't get
+  // mistaken for a decimal point.
+  cleaned = cleaned.replace(/^[^0-9-]+/, '').replace(/[^0-9]+$/, '');
+  cleaned = cleaned.replace(/[^0-9.,-]/g, '');
+  if (cleaned === '') return 0;
+
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+
+  if (lastComma > -1 && lastDot > -1) {
+    // Both separators present — whichever comes last is the decimal point.
+    cleaned = lastComma > lastDot
+      ? cleaned.replace(/\./g, '').replace(',', '.') // "1.200,50" (EU style)
+      : cleaned.replace(/,/g, '');                    // "1,200.50" (US style)
+  } else if (lastComma > -1) {
+    // Only commas: 3-digit groups like "1,200" or "12,345,678" are thousands
+    // separators; anything else ("1200,5") is a decimal comma.
+    cleaned = /^\d{1,3}(,\d{3})+$/.test(cleaned) ? cleaned.replace(/,/g, '') : cleaned.replace(',', '.');
+  }
+  // Only dots, or nothing: already in parseFloat-friendly form.
+
+  const num = parseFloat(cleaned);
+  if (isNaN(num)) return 0;
+  return isNegative ? -num : num;
 }
 
 // Merge sheet-derived values with whatever's already in daily_performance,
@@ -121,17 +217,30 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  try {
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) {
+    return new Response(
+      JSON.stringify({ success: false, error: auth.error }),
+      { status: auth.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
+  }
+
+  const supabaseClient = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+  );
+  // Declared outside the try so the catch block can still log a failure
+  // against the right client if something throws after this point.
+  let clientIdForLog: string | undefined;
+
+  try {
 
     const {
       clientId,
       writeGoogle = true,
       writeMeta = true,
     }: { clientId: string; writeGoogle?: boolean; writeMeta?: boolean } = await req.json();
+    clientIdForLog = clientId;
 
     // Skip entirely if the caller doesn't want either side written (defensive; the
     // Dashboard only invokes this when at least one side needs the sheet).
@@ -153,6 +262,21 @@ Deno.serve(async (req) => {
 
     console.log('Syncing sheet data for client:', clientId);
 
+    // sync_logs.sync_date is normally "the day of data this run covers" for
+    // the other syncs (yesterday); a sheet sync processes many dates at
+    // once, so this instead just marks when the attempt itself ran — enough
+    // for a UI staleness/failure indicator.
+    const todaysDate = new Date().toISOString().split('T')[0];
+    const logSync = (status: 'success' | 'failed', recordsSynced: number, errorMessage?: string) =>
+      supabaseClient.from('sync_logs').insert({
+        client_id: clientId,
+        sync_date: todaysDate,
+        platform: 'sheets',
+        status,
+        records_synced: recordsSynced,
+        error_message: errorMessage ?? null,
+      });
+
     const { data: client, error: clientError } = await supabaseClient
       .from('clients')
       .select('google_sheets_url, google_sheets_api_key, sheet_column_mappings')
@@ -164,6 +288,7 @@ Deno.serve(async (req) => {
     }
 
     if (!client.google_sheets_url) {
+      await logSync('failed', 0, 'No Google Sheets URL configured');
       return new Response(
         JSON.stringify({ success: false, message: 'No Google Sheets URL configured' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -171,8 +296,9 @@ Deno.serve(async (req) => {
     }
 
     const mappings = client.sheet_column_mappings as SheetColumnMappings;
-    
+
     if (!mappings || !mappings.dateColumn) {
+      await logSync('failed', 0, 'Column mappings not configured');
       return new Response(
         JSON.stringify({ success: false, message: 'Column mappings not configured' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -214,10 +340,29 @@ Deno.serve(async (req) => {
 
     let syncedCount = 0;
     let skippedCount = 0;
+    let writeErrors = 0;
     let dataRowNumber = 0; // Track which data row we're on (after headers)
 
-    // For public sheets, use CSV export
-    if (!client.google_sheets_api_key) {
+    // Prefer the Sheets API when a key is configured, but fall back to the
+    // public CSV export if that call fails — the API range is hardcoded to a
+    // tab literally named "Sheet1", so it breaks on renamed tabs (the sheet
+    // URL's gid is ignored by the API path), and keys can expire. The CSV
+    // export honors the gid and needs no key for public sheets.
+    let apiRows: string[][] | null = null;
+    if (client.google_sheets_api_key) {
+      console.log('Using API key');
+      const range = 'Sheet1!A3:Z100'; // Skip first two header rows, limit rows
+      const sheetsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?key=${client.google_sheets_api_key}`;
+      const response = await fetch(sheetsUrl);
+      if (response.ok) {
+        const data = await response.json();
+        apiRows = data.values || [];
+      } else {
+        console.warn(`Sheets API fetch failed (${response.status}) — falling back to public CSV export`);
+      }
+    }
+
+    if (apiRows === null) {
       console.log('Using CSV export - streaming line by line');
       const csvUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
       
@@ -315,10 +460,10 @@ Deno.serve(async (req) => {
           const metaSpendValue = metaSpendColIndex >= 0 ? row[metaSpendColIndex] : '';
           const metaLeadsValue = metaLeadsColIndex >= 0 ? row[metaLeadsColIndex] : '';
 
-          const googleSpend = googleSpendValue === '' || googleSpendValue === undefined ? 0 : parseFloat(googleSpendValue) || 0;
-          const googleLeads = googleLeadsValue === '' || googleLeadsValue === undefined ? 0 : parseInt(googleLeadsValue) || 0;
-          const metaSpend = metaSpendValue === '' || metaSpendValue === undefined ? 0 : parseFloat(metaSpendValue) || 0;
-          const metaLeads = metaLeadsValue === '' || metaLeadsValue === undefined ? 0 : parseInt(metaLeadsValue) || 0;
+          const googleSpend = parseNumber(googleSpendValue);
+          const googleLeads = Math.round(parseNumber(googleLeadsValue));
+          const metaSpend = parseNumber(metaSpendValue);
+          const metaLeads = Math.round(parseNumber(metaLeadsValue));
 
           // Skip future dates - only sync up to today
           if (date > today) {
@@ -339,7 +484,7 @@ Deno.serve(async (req) => {
             .eq('year', year)
             .maybeSingle();
 
-          const row = buildDailyRow(
+          const dailyRow = buildDailyRow(
             existing,
             { googleSpend, googleLeads, metaSpend, metaLeads },
             writeGoogle,
@@ -347,14 +492,24 @@ Deno.serve(async (req) => {
           );
 
           if (existing) {
-            await supabaseClient
+            const { error: writeError } = await supabaseClient
               .from('daily_performance')
-              .update(row)
+              .update(dailyRow)
               .eq('id', existing.id);
+            if (writeError) {
+              console.error(`Update failed for line ${lineNum} (${parsedDate}):`, writeError.message);
+              writeErrors++;
+              return;
+            }
           } else {
-            await supabaseClient
+            const { error: writeError } = await supabaseClient
               .from('daily_performance')
-              .insert({ client_id: clientId, date: parsedDate, month, year, ...row });
+              .insert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow });
+            if (writeError) {
+              console.error(`Insert failed for line ${lineNum} (${parsedDate}):`, writeError.message);
+              writeErrors++;
+              return;
+            }
           }
           syncedCount++;
         } catch (error) {
@@ -363,16 +518,8 @@ Deno.serve(async (req) => {
         }
       }
     } else {
-      // API key path
-      console.log('Using API key');
-      const range = 'Sheet1!A3:Z100'; // Skip first two header rows, limit rows
-      const sheetsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?key=${client.google_sheets_api_key}`;
-
-      const response = await fetch(sheetsUrl);
-      if (!response.ok) throw new Error('Failed to fetch from Sheets API');
-
-      const data = await response.json();
-      const rows = data.values || [];
+      // Rows were already fetched from the Sheets API above.
+      const rows = apiRows;
 
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
@@ -398,10 +545,10 @@ Deno.serve(async (req) => {
         const metaSpendValue = metaSpendColIndex >= 0 ? row[metaSpendColIndex] : '';
         const metaLeadsValue = metaLeadsColIndex >= 0 ? row[metaLeadsColIndex] : '';
 
-        const googleSpend = googleSpendValue === '' || googleSpendValue === undefined ? 0 : parseFloat(googleSpendValue) || 0;
-        const googleLeads = googleLeadsValue === '' || googleLeadsValue === undefined ? 0 : parseInt(googleLeadsValue) || 0;
-        const metaSpend = metaSpendValue === '' || metaSpendValue === undefined ? 0 : parseFloat(metaSpendValue) || 0;
-        const metaLeads = metaLeadsValue === '' || metaLeadsValue === undefined ? 0 : parseInt(metaLeadsValue) || 0;
+        const googleSpend = parseNumber(googleSpendValue);
+        const googleLeads = Math.round(parseNumber(googleLeadsValue));
+        const metaSpend = parseNumber(metaSpendValue);
+        const metaLeads = Math.round(parseNumber(metaLeadsValue));
 
         // Skip future dates - only sync up to today
         if (date > today) {
@@ -422,7 +569,7 @@ Deno.serve(async (req) => {
           .eq('year', year)
           .maybeSingle();
 
-        const row = buildDailyRow(
+        const dailyRow = buildDailyRow(
           existing,
           { googleSpend, googleLeads, metaSpend, metaLeads },
           writeGoogle,
@@ -430,35 +577,65 @@ Deno.serve(async (req) => {
         );
 
         if (existing) {
-          await supabaseClient
+          const { error: writeError } = await supabaseClient
             .from('daily_performance')
-            .update(row)
+            .update(dailyRow)
             .eq('id', existing.id);
+          if (writeError) {
+            console.error(`Update failed for row ${i + 3} (${parsedDate}):`, writeError.message);
+            writeErrors++;
+            continue;
+          }
         } else {
-          await supabaseClient
+          const { error: writeError } = await supabaseClient
             .from('daily_performance')
-            .insert({ client_id: clientId, date: parsedDate, month, year, ...row });
+            .insert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow });
+          if (writeError) {
+            console.error(`Insert failed for row ${i + 3} (${parsedDate}):`, writeError.message);
+            writeErrors++;
+            continue;
+          }
         }
         syncedCount++;
       }
     }
 
-    console.log(`Sync complete: ${syncedCount} synced, ${skippedCount} skipped`);
+    console.log(`Sync complete: ${syncedCount} synced, ${skippedCount} skipped, ${writeErrors} write errors`);
+
+    await logSync(
+      writeErrors === 0 ? 'success' : 'failed',
+      syncedCount,
+      writeErrors > 0 ? `${writeErrors} row(s) failed to write` : undefined,
+    );
 
     return new Response(
-      JSON.stringify({ 
-        success: true, 
-        message: `Synced ${syncedCount} records, skipped ${skippedCount}`,
+      JSON.stringify({
+        success: writeErrors === 0,
+        message: writeErrors === 0
+          ? `Synced ${syncedCount} records, skipped ${skippedCount}`
+          : `Synced ${syncedCount} records, skipped ${skippedCount}, ${writeErrors} row(s) failed to write`,
         syncedCount,
-        skippedCount
+        skippedCount,
+        writeErrors
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
   } catch (error) {
     console.error('Error in sync:', error);
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    if (clientIdForLog) {
+      await supabaseClient.from('sync_logs').insert({
+        client_id: clientIdForLog,
+        sync_date: new Date().toISOString().split('T')[0],
+        platform: 'sheets',
+        status: 'failed',
+        records_synced: 0,
+        error_message: message,
+      });
+    }
     return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
+      JSON.stringify({ error: message }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

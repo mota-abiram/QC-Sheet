@@ -29,3 +29,9 @@ verify_jwt = false
 
 [functions.send-task-email]
 verify_jwt = false
+
+[functions.check-ad-currencies]
+verify_jwt = false
+
+[functions.fetch-meta-creatives]
+verify_jwt = false

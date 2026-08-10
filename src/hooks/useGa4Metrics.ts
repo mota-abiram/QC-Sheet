@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 // Ported from the standalone GA4 dashboard's metricsAPI. Reads daily_metrics
@@ -101,6 +101,9 @@ export const useGa4Metrics = (clientId?: string, preset: Ga4RangePreset = "last3
   const [summary, setSummary] = useState<Ga4Summary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Guards against an in-flight fetch for a previous client/preset resolving
+  // after a newer one has started, overwriting current data with stale data.
+  const requestIdRef = useRef(0);
 
   const fetchMetrics = useCallback(async () => {
     if (!clientId) {
@@ -108,6 +111,7 @@ export const useGa4Metrics = (clientId?: string, preset: Ga4RangePreset = "last3
       setSummary(null);
       return;
     }
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     const { from, to } = getRange(preset);
@@ -120,6 +124,8 @@ export const useGa4Metrics = (clientId?: string, preset: Ga4RangePreset = "last3
       .gte("date", from)
       .lte("date", to)
       .order("date", { ascending: true });
+
+    if (requestId !== requestIdRef.current) return;
 
     if (err) {
       setError(err.message);

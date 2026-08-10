@@ -78,6 +78,10 @@ const CATEGORY_CONFIG = {
 
 type CategoryKey = 'account_manager' | 'performance_marketer' | 'other';
 
+// client_other_default_assignees isn't in the generated Database types yet
+// (same as sync_logs/daily_metrics elsewhere in this codebase).
+const db = supabase as any;
+
 export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients, isReadOnly, preselectedClientId, onClientChange, onPodChange, sharedPodId }: DailyMeetingSectionProps) => {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -456,10 +460,14 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     fetchEmployees();
   }, []);
 
-  // Auto-populate assignees when client changes based on their client_assignments + user_roles
+  // Auto-populate AM/PM assignees when client changes, based on their
+  // client_assignments + user_roles. Deliberately never touches `other` —
+  // that's loaded/persisted separately below via client_other_default_assignees,
+  // since client_assignments classifies rows by the user's GLOBAL role and
+  // would misclassify (or collide with) a same-user "Other" default.
   useEffect(() => {
     if (!assignedUsers || assignedUsers.length === 0) {
-      setAssigneeByCategory({ account_manager: [], performance_marketer: [], other: [] });
+      setAssigneeByCategory(prev => ({ ...prev, account_manager: [], performance_marketer: [] }));
       return;
     }
     const ams = assignedUsers.filter(u => u.role === 'account_manager').map(u => ({
@@ -474,6 +482,51 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
       performance_marketer: pms,
     }));
   }, [assignedUsers]);
+
+  // Load this client's persisted default "Other" assignee(s) — set once via
+  // the picker below, remembered from then on so it doesn't need re-picking
+  // every day. Also clears the field when switching to a client that has no
+  // saved default, so a previous client's selection doesn't leak over.
+  useEffect(() => {
+    if (!selectedClientId) return;
+    let cancelled = false;
+    const loadOtherDefaults = async () => {
+      const { data, error } = await db
+        .from('client_other_default_assignees')
+        .select('user_id')
+        .eq('client_id', selectedClientId);
+      if (cancelled) return;
+      if (error) {
+        console.error('Error loading default Other assignees:', error);
+        return;
+      }
+      const ids = new Set((data ?? []).map(d => d.user_id));
+      const defaults = employees.filter(e => ids.has(e.id));
+      setAssigneeByCategory(prev => ({ ...prev, other: defaults }));
+    };
+    loadOtherDefaults();
+    return () => { cancelled = true; };
+  }, [selectedClientId, employees]);
+
+  // Whatever is currently selected in "Other" becomes the saved default for
+  // this client going forward — replaces the prior saved set, so removing
+  // someone here also stops them defaulting in next time.
+  const persistOtherDefaults = async (clientId: string, emps: Employee[]) => {
+    await db.from('client_other_default_assignees').delete().eq('client_id', clientId);
+    if (emps.length > 0) {
+      const { error } = await db
+        .from('client_other_default_assignees')
+        .insert(emps.map(e => ({ client_id: clientId, user_id: e.id })));
+      if (error) console.error('Error saving default Other assignees:', error);
+    }
+  };
+
+  const handleAssigneeChange = (category: CategoryKey, emps: Employee[]) => {
+    setAssigneeByCategory(prev => ({ ...prev, [category]: emps }));
+    if (category === 'other' && selectedClientId) {
+      persistOtherDefaults(selectedClientId, emps);
+    }
+  };
 
   const handleCarryForward = async (fromDate: string, category: 'account_manager' | 'performance_marketer' | 'other') => {
     if (!user) return;
@@ -847,7 +900,7 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
                                 <AssigneePicker
                                   employees={employees}
                                   value={assigneeByCategory[category]}
-                                  onChange={emps => setAssigneeByCategory(prev => ({ ...prev, [category]: emps }))}
+                                  onChange={emps => handleAssigneeChange(category, emps)}
                                   max={category === 'account_manager' ? 1 : undefined}
                                 />
                               )}

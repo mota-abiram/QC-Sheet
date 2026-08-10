@@ -11,11 +11,15 @@ import { Client } from "@/types/dashboard";
 import { SUPABASE_URL } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { EmptyState } from "@/components/ui/empty-state";
 
 const ClientManagement = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user, loading: authLoading, isAdmin, isPodManager, isAccountManager, isTeamLead, isPerformanceTeam } = useAuth();
+  const { user, loading: authLoading, isAdmin, isPodManager, isAccountManager, isTeamLead, isPerformanceTeam, userRoles } = useAuth();
+  // A user can create clients if they manage a pod already, OR hold the
+  // pod_manager role but haven't been assigned a pod yet (newly onboarded).
+  const canCreateClient = isAdmin() || isPodManager() || userRoles.includes('pod_manager');
   const { clients, addClient, updateClient, deleteClient, getClient } = useClientData();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
@@ -53,12 +57,12 @@ const ClientManagement = () => {
     if (!authLoading) {
       if (!user) {
         navigate('/login');
-      } else if (!isAdmin() && !isPodManager() && !isAccountManager() && !isTeamLead() && !isPerformanceTeam()) {
+      } else if (!canCreateClient && !isAccountManager() && !isTeamLead() && !isPerformanceTeam()) {
         toast.error('Access denied.');
         navigate('/');
       }
     }
-  }, [user, authLoading, isAdmin, isPodManager, isAccountManager, navigate]);
+  }, [user, authLoading, canCreateClient, isAccountManager, isTeamLead, isPerformanceTeam, navigate]);
 
   const filteredClients = useMemo(() => {
     if (!searchQuery.trim()) return clients;
@@ -121,7 +125,7 @@ const ClientManagement = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen app-bg">
       <div className="container mx-auto py-8 px-6">
         <div className="flex items-center justify-between mb-8">
           <div className="flex items-center gap-4">
@@ -146,7 +150,7 @@ const ClientManagement = () => {
                 Connect Google Ads
               </Button>
             )}
-            {isAdmin() && (
+            {canCreateClient && (
               <Button onClick={handleAddClient}>
                 <Plus className="h-4 w-4 mr-2" />
                 Add New Client
@@ -157,10 +161,14 @@ const ClientManagement = () => {
 
         <div className="grid gap-4">
           {filteredClients.length === 0 && searchQuery && (
-            <p className="text-center text-muted-foreground py-8">No clients match your search</p>
+            <EmptyState
+              icon={Search}
+              title="No clients match your search"
+              description={`Nothing found for "${searchQuery}". Try a different name.`}
+            />
           )}
           {filteredClients.map((client) => (
-            <Card key={client.id}>
+            <Card key={client.id} className="transition-shadow duration-200 hover:shadow-md">
               <CardHeader>
                 <div className="flex items-start justify-between">
                   <div>
@@ -174,16 +182,15 @@ const ClientManagement = () => {
                      >
                        View Dashboard
                      </Button>
+                     {/* Anyone who can see this client (RLS-scoped list above) can edit it now. */}
+                     <Button
+                       variant="outline"
+                       size="sm"
+                       onClick={() => handleEditClient(client)}
+                     >
+                       <Edit className="h-4 w-4" />
+                     </Button>
                      {(isAdmin() || isPodManager()) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleEditClient(client)}
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                      )}
-                     {isAdmin() && (
                        <Button
                          variant="destructive"
                          size="sm"

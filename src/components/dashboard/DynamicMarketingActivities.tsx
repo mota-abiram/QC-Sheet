@@ -5,39 +5,22 @@ import { ClientActivityType } from "@/hooks/useActivityTypes";
 interface DynamicMarketingActivitiesProps {
   clientActivityTypes: ClientActivityType[];
   entries: Record<string, Record<string, number>>;
-  dates: string[];
-  onUpdate?: (date: string, activityTypeId: string, count: number) => void;
+  onUpdateMonthly?: (activityTypeId: string, count: number) => void;
   canEdit?: boolean;
 }
 
 export const DynamicMarketingActivities = ({
   clientActivityTypes,
   entries,
-  dates,
-  onUpdate,
+  onUpdateMonthly,
   canEdit = true,
 }: DynamicMarketingActivitiesProps) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const getMonthlyTotal = (activityTypeId: string) =>
+    Object.values(entries).reduce((sum, byActivity) => sum + (byActivity[activityTypeId] || 0), 0);
 
-  // Filter dates to only show up to today
-  const filteredDates = dates.filter(dateStr => {
-    const date = new Date(dateStr);
-    date.setHours(0, 0, 0, 0);
-    return date <= today;
-  });
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-  };
-
-  const handleChange = (date: string, activityTypeId: string, value: string) => {
-    if (!onUpdate) return;
-    onUpdate(date, activityTypeId, parseInt(value) || 0);
+  const handleChange = (activityTypeId: string, value: string) => {
+    if (!onUpdateMonthly) return;
+    onUpdateMonthly(activityTypeId, parseInt(value) || 0);
   };
 
   if (clientActivityTypes.length === 0) {
@@ -73,25 +56,14 @@ export const DynamicMarketingActivities = ({
                 <th className="text-center py-2 px-4 font-medium text-muted-foreground min-w-[80px]">
                   Target
                 </th>
-                {filteredDates.map((date) => (
-                  <th
-                    key={date}
-                    className="text-center py-2 px-4 font-medium text-muted-foreground min-w-[100px]"
-                  >
-                    {formatDate(date)}
-                  </th>
-                ))}
-                <th className="text-center py-2 px-4 font-medium text-muted-foreground min-w-[80px]">
-                  Total
+                <th className="text-center py-2 px-4 font-medium text-muted-foreground min-w-[120px]">
+                  This Month
                 </th>
               </tr>
             </thead>
             <tbody>
               {clientActivityTypes.map((cat) => {
-                const total = filteredDates.reduce((sum, date) => {
-                  return sum + (entries[date]?.[cat.activityTypeId] || 0);
-                }, 0);
-
+                const total = getMonthlyTotal(cat.activityTypeId);
                 return (
                   <tr key={cat.id} className="border-b hover:bg-muted/50">
                     <td className="py-3 px-4 font-medium">
@@ -100,37 +72,29 @@ export const DynamicMarketingActivities = ({
                     <td className="text-center py-3 px-4 text-muted-foreground">
                       {cat.targetCount}
                     </td>
-                    {filteredDates.map((date) => {
-                      const count = entries[date]?.[cat.activityTypeId] || 0;
-                      return (
-                        <td key={date} className="text-center py-3 px-4">
-                          <Input
-                            type="number"
-                            min="0"
-                            value={count}
-                            onChange={(e) =>
-                              handleChange(date, cat.activityTypeId, e.target.value)
-                            }
-                            onWheel={(e) => e.currentTarget.blur()}
-                            className="w-16 mx-auto text-center"
-                            disabled={!canEdit}
-                          />
-                        </td>
-                      );
-                    })}
-                    <td className="text-center py-3 px-4 font-bold">
-                      <span
-                        className={
-                          total >= cat.targetCount
-                            ? "text-green-500"
-                            : total >= cat.targetCount * 0.7
-                              ? "text-amber-500"
-                              : "text-red-500"
-                        }
-                      >
-                        {total}
-                      </span>
-                      <span className="text-muted-foreground">/{cat.targetCount}</span>
+                    <td className="text-center py-3 px-4">
+                      <div className="flex items-center justify-center gap-2">
+                        <Input
+                          type="number"
+                          min="0"
+                          value={total}
+                          onChange={(e) => handleChange(cat.activityTypeId, e.target.value)}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          className="w-20 text-center"
+                          disabled={!canEdit}
+                        />
+                        <span
+                          className={
+                            total >= cat.targetCount
+                              ? "text-green-500"
+                              : total >= cat.targetCount * 0.7
+                                ? "text-amber-500"
+                                : "text-red-500"
+                          }
+                        >
+                          /{cat.targetCount}
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 );

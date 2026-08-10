@@ -32,7 +32,11 @@ export const ClientHeader = ({
 }: ClientHeaderProps) => {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { isAdmin } = useAuth();
+  const { isAdmin, isPerformanceTeam, isTeamLead, isPodManager } = useAuth();
+  // Matches the daily_performance RLS policy (admin, performance_team,
+  // team_lead, or the client's pod manager) — account managers and other
+  // roles with client access can view but can't write performance data.
+  const canAddDailyData = isAdmin() || isPerformanceTeam() || isTeamLead() || isPodManager();
   const [isEditingRating, setIsEditingRating] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [clientSelectorOpen, setClientSelectorOpen] = useState(false);
@@ -112,7 +116,9 @@ export const ClientHeader = ({
             </div>
           </PopoverContent>
         </Popover>
-        {isAdmin() && onEditClient && (
+        {/* If you can view this client's dashboard, has_client_access already
+            grants you edit rights on the client record (RLS-enforced). */}
+        {onEditClient && (
           <Button
             variant="outline"
             size="sm"
@@ -170,14 +176,16 @@ export const ClientHeader = ({
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => navigate(`/daily-data/${client.id}`)}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Add Daily Data
-        </Button>
+        {canAddDailyData && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(`/daily-data/${client.id}`)}
+          >
+            <Plus className="h-4 w-4 mr-2" />
+            Add Daily Data
+          </Button>
+        )}
         <div className="flex items-center gap-2 ml-4">
           <Calendar className="h-4 w-4 text-muted-foreground" />
           <span className="text-sm font-medium">{currentMonth}</span>

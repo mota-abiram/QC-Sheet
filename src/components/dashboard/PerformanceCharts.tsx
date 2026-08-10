@@ -1,5 +1,6 @@
 import { DailyPerformance } from "@/types/dashboard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { chartTooltipStyle, chartLegendStyle } from "./chart-tooltip";
 import {
   LineChart,
   Line,
@@ -114,7 +115,7 @@ export const PerformanceCharts = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <Card>
+      <Card className="transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             Daily Spend Trend
@@ -130,17 +131,13 @@ export const PerformanceCharts = ({
               <XAxis dataKey="date" className="text-xs" />
               <YAxis className="text-xs" />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "var(--radius)",
-                }}
+                contentStyle={chartTooltipStyle}
                 formatter={(value: number, name: string) => {
                   if (value === undefined) return ['-', name];
                   return [`₹${value.toLocaleString()}`, name];
                 }}
               />
-              <Legend />
+              <Legend wrapperStyle={chartLegendStyle} />
               {/* Actual spend lines */}
               <Line
                 type="monotone"
@@ -186,7 +183,7 @@ export const PerformanceCharts = ({
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             Leads Per Day
@@ -202,25 +199,21 @@ export const PerformanceCharts = ({
               <XAxis dataKey="date" className="text-xs" />
               <YAxis className="text-xs" />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "var(--radius)",
-                }}
+                contentStyle={chartTooltipStyle}
               />
-              <Legend />
+              <Legend wrapperStyle={chartLegendStyle} />
               {/* Actual leads */}
-              <Bar dataKey="googleLeads" fill="hsl(var(--chart-1))" name="Google Leads" />
-              <Bar dataKey="metaLeads" fill="hsl(var(--chart-2))" name="Meta Leads" />
+              <Bar dataKey="googleLeads" fill="hsl(var(--chart-1))" name="Google Leads" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="metaLeads" fill="hsl(var(--chart-2))" name="Meta Leads" radius={[4, 4, 0, 0]} />
               {/* Predicted leads (with opacity) */}
-              <Bar dataKey="predictedGoogleLeads" fill="hsl(var(--chart-1) / 0.4)" name="Google (Predicted)" />
-              <Bar dataKey="predictedMetaLeads" fill="hsl(var(--chart-2) / 0.4)" name="Meta (Predicted)" />
+              <Bar dataKey="predictedGoogleLeads" fill="hsl(var(--chart-1) / 0.4)" name="Google (Predicted)" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="predictedMetaLeads" fill="hsl(var(--chart-2) / 0.4)" name="Meta (Predicted)" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </CardContent>
       </Card>
 
-      <Card className="lg:col-span-2">
+      <Card className="lg:col-span-2 transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle>Budget Allocation</CardTitle>
         </CardHeader>
@@ -236,7 +229,7 @@ export const PerformanceCharts = ({
                   `${name}: ${(percent * 100).toFixed(0)}%`
                 }
                 outerRadius={100}
-                fill="#8884d8"
+                fill="hsl(var(--muted))"
                 dataKey="value"
               >
                 {budgetData.map((entry, index) => (
@@ -244,11 +237,7 @@ export const PerformanceCharts = ({
                 ))}
               </Pie>
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "var(--radius)",
-                }}
+                contentStyle={chartTooltipStyle}
               />
             </PieChart>
           </ResponsiveContainer>

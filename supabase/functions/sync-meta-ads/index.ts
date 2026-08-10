@@ -5,20 +5,31 @@
 // average_cpl from the existing google_* values, so it never clobbers Google
 // data that sync-google-ads owns.
 //
-// Token source: meta_ads_settings.access_token, else META_ACCESS_TOKEN secret.
+// Token source: META_ACCESS_TOKEN secret (comma-separated list, one per
+// Business Portfolio), else the single meta_ads_settings.access_token. Each
+// client stores which token index owns its ad account
+// (clients.meta_token_index), set when the account was picked in the UI.
 //
 // Request body (all optional):
 //   { "clientId": "<uuid>", "startDate": "2026-06-01", "endDate": "2026-06-30" }
+//
+// Auth: scheduled calls send Authorization: Bearer <SYNC_SECRET>; browser
+// calls send the logged-in user's session JWT — both verified in
+// _shared/sync-auth.ts. Every run's outcome is also written to sync_logs
+// (platform='meta_ads') so failures survive past pg_net's response-log
+// retention window.
 // ============================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { fetchDailyMetrics } from "../_shared/meta-ads.ts";
+import { configuredTokens, fetchDailyMetrics } from "../_shared/meta-ads.ts";
+import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 
 interface Client {
   id: string;
   name: string;
   meta_ad_account_id: string;
+  meta_token_index: number | null;
 }
 
 function yesterdayISO(): string {
@@ -37,6 +48,9 @@ function json(body: unknown, status = 200): Response {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) return json({ error: auth.error }, auth.status);
+
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -47,21 +61,23 @@ Deno.serve(async (req) => {
   const startDate = opts.startDate ?? yesterdayISO();
   const endDate = opts.endDate ?? yesterdayISO();
 
-  // --- system-user access token (one token for every ad account) ---
+  // --- system-user access token(s), one per Business Portfolio ---
   const { data: settings } = await supabase
     .from("meta_ads_settings")
     .select("access_token")
     .eq("id", 1)
     .maybeSingle();
-  const accessToken = settings?.access_token || Deno.env.get("META_ACCESS_TOKEN");
-  if (!accessToken) {
+  const tokens = configuredTokens().length > 0
+    ? configuredTokens()
+    : (settings?.access_token ? [settings.access_token] : []);
+  if (tokens.length === 0) {
     return json({ error: "Meta Ads is not connected. Set a system-user access token first." }, 400);
   }
 
   // --- which clients? (only those with an ad account id) ---
   let clientQuery = supabase
     .from("clients")
-    .select("id, name, meta_ad_account_id")
+    .select("id, name, meta_ad_account_id, meta_token_index")
     .not("meta_ad_account_id", "is", null);
   if (opts.clientId) clientQuery = clientQuery.eq("id", opts.clientId);
 
@@ -76,6 +92,8 @@ Deno.serve(async (req) => {
   for (const client of clients as Client[]) {
     const startedAt = Date.now();
     try {
+      const tokenIndex = client.meta_token_index ?? 0;
+      const accessToken = tokens[tokenIndex] ?? tokens[0];
       const metrics = await fetchDailyMetrics(
         accessToken,
         client.meta_ad_account_id,
@@ -83,40 +101,26 @@ Deno.serve(async (req) => {
         endDate,
       );
 
+      let writeErrors = 0;
       for (const m of metrics) {
         const date = new Date(m.date + "T00:00:00Z");
         const month = date.getUTCMonth() + 1;
         const year = date.getUTCFullYear();
         const metaSpend = m.spend;
-        const metaLeads = m.leads;
+        // meta_leads is an integer column — round defensively so a fractional
+        // action sum can never fail the write with a type error.
+        const metaLeads = Math.round(m.leads);
         const metaCPL = metaLeads > 0 ? metaSpend / metaLeads : 0;
 
-        // Preserve any existing Google data on this day and recompute average_cpl.
-        const { data: existing } = await supabase
+        // A single upsert, touching only the meta_* columns, instead of a
+        // separate read-then-insert/update. Google's columns on an existing
+        // row are left untouched by upsert (not overwritten with a stale
+        // read), and a DB trigger recomputes average_cpl from the row's
+        // final values — so this is race-free even if a Google sync writes
+        // the same (client_id, date) at the same moment.
+        const { error: writeError } = await supabase
           .from("daily_performance")
-          .select("id, google_spend, google_leads")
-          .eq("client_id", client.id)
-          .eq("date", m.date)
-          .maybeSingle();
-
-        const googleSpend = existing?.google_spend ?? 0;
-        const googleLeads = existing?.google_leads ?? 0;
-        const totalLeads = googleLeads + metaLeads;
-        const totalSpend = googleSpend + metaSpend;
-        const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
-
-        if (existing) {
-          await supabase
-            .from("daily_performance")
-            .update({
-              meta_spend: metaSpend,
-              meta_leads: metaLeads,
-              meta_cpl: metaCPL,
-              average_cpl: averageCPL,
-            })
-            .eq("id", existing.id);
-        } else {
-          await supabase.from("daily_performance").insert({
+          .upsert({
             client_id: client.id,
             date: m.date,
             month,
@@ -124,24 +128,48 @@ Deno.serve(async (req) => {
             meta_spend: metaSpend,
             meta_leads: metaLeads,
             meta_cpl: metaCPL,
-            average_cpl: averageCPL,
-          });
+          }, { onConflict: "client_id,date" });
+        if (writeError) {
+          console.error(`Write failed for ${client.name} ${m.date}:`, writeError.message);
+          writeErrors++;
         }
       }
+
+      const execMs = Date.now() - startedAt;
+      await supabase.from("sync_logs").insert({
+        client_id: client.id,
+        sync_date: endDate,
+        platform: "meta_ads",
+        status: writeErrors === 0 ? "success" : "failed",
+        records_synced: metrics.length - writeErrors,
+        error_message: writeErrors > 0 ? `${writeErrors} row(s) failed to write` : null,
+        execution_time_ms: execMs,
+      });
 
       results.push({
         clientId: client.id,
         name: client.name,
-        success: true,
-        recordsSynced: metrics.length,
-        execMs: Date.now() - startedAt,
+        success: writeErrors === 0,
+        recordsSynced: metrics.length - writeErrors,
+        writeErrors,
+        execMs,
       });
     } catch (e) {
+      const message = (e as Error).message;
+      await supabase.from("sync_logs").insert({
+        client_id: client.id,
+        sync_date: endDate,
+        platform: "meta_ads",
+        status: "failed",
+        records_synced: 0,
+        error_message: message,
+        execution_time_ms: Date.now() - startedAt,
+      });
       results.push({
         clientId: client.id,
         name: client.name,
         success: false,
-        error: (e as Error).message,
+        error: message,
       });
     }
   }

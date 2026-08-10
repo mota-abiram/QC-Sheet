@@ -9,13 +9,25 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { MarketingActivity } from "@/types/dashboard";
+import { useAuth } from "@/hooks/useAuth";
 
 const DailyDataEntry = () => {
   const { clientId } = useParams();
   const navigate = useNavigate();
   const { getClient } = useClientData();
   const { toast } = useToast();
+  const { loading: authLoading, isAdmin, isPerformanceTeam, isTeamLead, isPodManager } = useAuth();
   const client = clientId ? getClient(clientId) : null;
+
+  // Matches the daily_performance RLS policy — account managers and other
+  // roles with client access can view the dashboard but can't write
+  // performance data, so this page isn't for them even if they land on the URL.
+  useEffect(() => {
+    if (!authLoading && !(isAdmin() || isPerformanceTeam() || isTeamLead() || isPodManager())) {
+      toast({ title: "Access denied", description: "You don't have permission to add daily data.", variant: "destructive" });
+      navigate(clientId ? `/dashboard/${clientId}` : "/");
+    }
+  }, [authLoading, isAdmin, isPerformanceTeam, isTeamLead, isPodManager, clientId, navigate, toast]);
 
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split('T')[0],
@@ -63,7 +75,7 @@ const DailyDataEntry = () => {
 
   if (!client) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-screen app-bg flex items-center justify-center">
         <Card>
           <CardHeader>
             <CardTitle>Client Not Found</CardTitle>
@@ -240,7 +252,7 @@ const DailyDataEntry = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen app-bg">
       <div className="container mx-auto py-8 px-6">
         <div className="flex items-center gap-4 mb-8">
           <Button variant="outline" onClick={() => navigate(`/dashboard/${clientId}`)}>

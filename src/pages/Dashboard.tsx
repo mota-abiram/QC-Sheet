@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { MetricCardSkeletonGrid } from "@/components/dashboard/MetricCardSkeleton";
 import { useParams, useNavigate } from "react-router-dom";
 import { useClientData } from "@/hooks/useClientData";
 import { useMonthlyData } from "@/hooks/useMonthlyData";
@@ -24,13 +25,15 @@ import { DownloadReportButton } from "@/components/dashboard/DownloadReportButto
 import { Logo } from "@/components/Logo";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
+import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar, ClipboardList, Settings } from "lucide-react";
+import { Calendar, ClipboardList, Settings, Wallet, RefreshCw } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 
 const Dashboard = () => {
   const { clientId } = useParams();
   const navigate = useNavigate();
-  const { isAdmin, isPerformanceTeam, isAccountManager, isTeamLead, isPodManager } = useAuth();
+  const { isAdmin, isAccountManager, isTeamLead, isPodManager } = useAuth();
   const { getClient, clients, loading: clientsLoading, updateClient, refetch: refetchClients } = useClientData();
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   
@@ -48,83 +51,141 @@ const Dashboard = () => {
 
   // Dynamic marketing activities
   const { clientActivityTypes, loading: activityTypesLoading } = useClientActivityTypes(client?.id);
-  const { entries, updateEntry, getActivityTotals, loading: entriesLoading } = useMarketingEntries(
+  const { entries, updateMonthlyEntry, getActivityTotals, loading: entriesLoading } = useMarketingEntries(
     client?.id,
     selectedMonth,
     selectedYear,
     clientActivityTypes
   );
 
+  // Live "creatives posted this month" count from the connected Meta ad
+  // account — replaces manual entry for the "Social Media Creatives"
+  // activity type when a client has a Meta account connected. Fetched fresh
+  // (not stored) whenever the client or selected month changes.
+  const [metaCreativesCount, setMetaCreativesCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!client?.id || !client?.metaAdAccountId) {
+      setMetaCreativesCount(null);
+      return;
+    }
+    let cancelled = false;
+    supabase.functions
+      .invoke('fetch-meta-creatives', {
+        body: { clientId: client.id, month: selectedMonth, year: selectedYear },
+      })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error || !data?.success) {
+          console.error('Failed to fetch Meta creatives count:', error || data?.error);
+          setMetaCreativesCount(null);
+          return;
+        }
+        setMetaCreativesCount(data.count);
+      });
+    return () => { cancelled = true; };
+  }, [client?.id, client?.metaAdAccountId, selectedMonth, selectedYear]);
+
   // Store refetch in a ref to avoid dependency issues
   const refetchRef = useRef(refetch);
   refetchRef.current = refetch;
 
-  // Auto-sync paid data on load only (removed polling to prevent flickering).
-  // Source of truth per client: use Google Ads when an account is selected,
-  // otherwise fall back to the client's Google Sheet.
-  useEffect(() => {
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  // Sync the ENTIRE selected month (day 1 → today, or the full month for past
+  // months) into daily_performance. Source per platform: the connected ad
+  // account (Google Ads / Meta) when one is selected, else the client's sheet
+  // fills in only that platform's columns via writeGoogle/writeMeta.
+  // Shared by the on-load auto-sync and the manual Sync button.
+  const syncMonthData = useCallback(async (manual = false) => {
     if (!client?.id) return;
-    if (client?.clientType === 'social_media') return; // Skip paid sync for social-only clients
 
     const hasGoogleAds = !!client.googleAdsCustomerId;
     const hasMeta = !!client.metaAdAccountId;
     const hasSheet = !!client.googleSheetsUrl;
-    if (!hasGoogleAds && !hasMeta && !hasSheet) return;
+    if (!hasGoogleAds && !hasMeta && !hasSheet) {
+      if (manual) toast.error('No data source connected — select a Google/Meta ad account or add a sheet in Client Management.');
+      return;
+    }
 
-    // Backfill the selected month so the dashboard reflects current data.
-    const startDate = new Date(selectedYear, selectedMonth - 1, 1)
+    const startDate = new Date(Date.UTC(selectedYear, selectedMonth - 1, 1))
       .toISOString().split('T')[0];
-    const endDate = new Date().toISOString().split('T')[0];
+    // Past months sync through their own last day, not through "today".
+    const monthEnd = new Date(Date.UTC(selectedYear, selectedMonth, 0));
+    const today = new Date();
+    const endDate = (monthEnd.getTime() < today.getTime() ? monthEnd : today)
+      .toISOString().split('T')[0];
 
-    const runSync = async () => {
-      try {
-        if (hasGoogleAds) {
-          const { data, error } = await supabase.functions.invoke('sync-google-ads', {
-            body: { clientId: client.id, startDate, endDate }
-          });
-          if (error) console.error('Google Ads sync error:', error);
-          else console.log('Google Ads data synced:', data);
+    if (manual) setIsSyncing(true);
+    const failures: string[] = [];
+    try {
+      if (hasGoogleAds) {
+        const { data, error } = await supabase.functions.invoke('sync-google-ads', {
+          body: { clientId: client.id, startDate, endDate }
+        });
+        if (error || data?.success === false) {
+          console.error('Google Ads sync error:', error || data);
+          failures.push('Google Ads');
         }
-
-        if (hasMeta) {
-          const { data, error } = await supabase.functions.invoke('sync-meta-ads', {
-            body: { clientId: client.id, startDate, endDate }
-          });
-          if (error) console.error('Meta Ads sync error:', error);
-          else console.log('Meta Ads data synced:', data);
-        }
-
-        // Sheet fallback: fills in whichever side(s) have no ad account
-        // connected. If a client has Google Ads set but no Meta account, only
-        // the meta_* columns are written from the sheet (and vice versa).
-        const needsGoogleFromSheet = !hasGoogleAds && hasSheet;
-        const needsMetaFromSheet = !hasMeta && hasSheet;
-        if (needsGoogleFromSheet || needsMetaFromSheet) {
-          const { data, error } = await supabase.functions.invoke('sync-sheet-data', {
-            body: {
-              clientId: client.id,
-              writeGoogle: needsGoogleFromSheet,
-              writeMeta: needsMetaFromSheet,
-            }
-          });
-          if (error) console.error('Sheet sync error:', error);
-          else console.log('Sheet data synced:', data?.message);
-        }
-
-        setTimeout(() => refetchRef.current(), 2000);
-      } catch (error) {
-        console.error('Error syncing paid data:', error);
       }
-    };
 
-    // Only sync once on mount / month change
-    runSync();
-  }, [client?.id, client?.googleAdsCustomerId, client?.metaAdAccountId, client?.googleSheetsUrl, client?.clientType, selectedMonth, selectedYear]);
+      if (hasMeta) {
+        const { data, error } = await supabase.functions.invoke('sync-meta-ads', {
+          body: { clientId: client.id, startDate, endDate }
+        });
+        if (error || data?.success === false) {
+          console.error('Meta Ads sync error:', error || data);
+          failures.push('Meta Ads');
+        }
+      }
+
+      // Sheet fallback: fills in whichever side(s) have no ad account
+      // connected. If a client has Google Ads set but no Meta account, only
+      // the meta_* columns are written from the sheet (and vice versa).
+      const needsGoogleFromSheet = !hasGoogleAds && hasSheet;
+      const needsMetaFromSheet = !hasMeta && hasSheet;
+      if (needsGoogleFromSheet || needsMetaFromSheet) {
+        const { data, error } = await supabase.functions.invoke('sync-sheet-data', {
+          body: {
+            clientId: client.id,
+            writeGoogle: needsGoogleFromSheet,
+            writeMeta: needsMetaFromSheet,
+          }
+        });
+        // The function returns HTTP 200 with success:false for expected
+        // failures (no sheet URL, no column mappings, rows that failed to
+        // write) — checking only the transport-level `error` missed all of
+        // these and reported "Month synced successfully" regardless.
+        if (error || data?.success === false) {
+          console.error('Sheet sync error:', error || data);
+          failures.push('Sheet');
+        }
+      }
+
+      await refetchRef.current();
+
+      if (manual) {
+        if (failures.length === 0) toast.success('Month synced successfully');
+        else toast.error(`Sync finished with errors: ${failures.join(', ')} failed`);
+      }
+    } catch (error) {
+      console.error('Error syncing paid data:', error);
+      if (manual) toast.error('Sync failed — check the console for details.');
+    } finally {
+      if (manual) setIsSyncing(false);
+    }
+  }, [client?.id, client?.googleAdsCustomerId, client?.metaAdAccountId, client?.googleSheetsUrl, selectedMonth, selectedYear]);
+
+  // Auto-sync on load / month change only (no polling, to prevent flickering).
+  useEffect(() => {
+    if (client?.clientType === 'social_media') return; // Skip paid sync for social-only clients
+    syncMonthData(false);
+  }, [client?.clientType, syncMonthData]);
 
   // Early returns after all hooks
   if (clientsLoading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-screen app-bg flex items-center justify-center">
         <LoadingSpinner text="Loading client data..." size="lg" />
       </div>
     );
@@ -132,7 +193,7 @@ const Dashboard = () => {
   
   if (!client) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-screen app-bg flex items-center justify-center">
         <div className="text-center">
           <h1 className="text-2xl font-bold mb-4">Client Not Found</h1>
           <p className="text-muted-foreground mb-4">The requested client could not be found.</p>
@@ -173,6 +234,13 @@ const Dashboard = () => {
   
   const metrics = calculateMetrics(clientWithMonthlyData, daysInMonth);
 
+  // client_type is a manually-set label and can drift out of sync with
+  // reality (e.g. a "social_media" client later gets a Google/Meta ad account
+  // connected). Show the Performance tables whenever there's an actual paid
+  // data source, regardless of what the type flag says, so spend/leads data
+  // is never silently hidden just because someone forgot to update it.
+  const hasPaidDataSource = !!client?.googleAdsCustomerId || !!client?.metaAdAccountId || dailyPerformance.length > 0;
+
   const handleClientChange = (newClientId: string) => {
     navigate(`/dashboard/${newClientId}`);
   };
@@ -204,17 +272,8 @@ const Dashboard = () => {
     }
   };
 
-  // Generate all dates for the selected month, even if no data exists yet
-  const allDates = Array.from({ length: daysInMonth }, (_, i) => {
-    const day = i + 1;
-    const date = new Date(selectedYear, selectedMonth - 1, day);
-    return date.toISOString().split('T')[0];
-  });
-
-  const dates = allDates;
-
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen app-bg">
       <ClientHeader
         client={client}
         allClients={clients}
@@ -234,13 +293,22 @@ const Dashboard = () => {
       <div className="container mx-auto py-6 space-y-6 px-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold mb-2">{client.displayName}</h1>
+            <h1 className="text-3xl font-extrabold mb-2 text-gradient">{client.displayName}</h1>
             <p className="text-muted-foreground">Quality Check</p>
+            <div className="mt-2">
+              <SyncStatusBar
+                clientId={client.id}
+                config={{
+                  hasGoogleAds: !!client.googleAdsCustomerId,
+                  hasMeta: !!client.metaAdAccountId,
+                  hasGa4: !!client.gaPropertyId,
+                  hasSheet: !!client.googleSheetsUrl,
+                }}
+              />
+            </div>
           </div>
           <div className="flex items-center gap-4">
-            <div className="w-[120px]">
-              <Logo />
-            </div>
+            <Logo size="sm" />
             <Button
               variant="outline"
               onClick={() => navigate(`/pod-management?tab=daily-meetings&clientId=${client.id}`)}
@@ -270,7 +338,6 @@ const Dashboard = () => {
               year={selectedYear}
               onSave={updateScope}
               enabledActivities={client.enabledActivities}
-              canEdit={isAdmin() || isPerformanceTeam() || isTeamLead() || isPodManager()}
             />
           </div>
         </div>
@@ -289,37 +356,46 @@ const Dashboard = () => {
             year={selectedYear}
             onMonthChange={handleMonthChange}
           />
-          {scope && (
-            <DownloadReportButton
-              clientId={client.id}
-              clientName={client.displayName}
-              month={selectedMonth}
-              year={selectedYear}
-            />
-          )}
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => syncMonthData(true)} disabled={isSyncing}>
+              <RefreshCw className={`h-4 w-4 mr-2 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing…' : 'Sync Data'}
+            </Button>
+            {scope && (
+              <DownloadReportButton
+                clientId={client.id}
+                clientName={client.displayName}
+                month={selectedMonth}
+                year={selectedYear}
+              />
+            )}
+          </div>
         </div>
 
         {monthlyLoading ? (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">Loading monthly data...</p>
-          </div>
+          <MetricCardSkeletonGrid />
         ) : !scope ? (
-          <div className="text-center py-12 bg-card rounded-lg border">
-            <p className="text-muted-foreground mb-4">No budget configured for this month</p>
-            <EditScopeDialog
-              scope={null}
-              month={selectedMonth}
-              year={selectedYear}
-              onSave={updateScope}
-              enabledActivities={client.enabledActivities}
-              canEdit={isAdmin() || isPerformanceTeam() || isTeamLead() || isPodManager()}
+          <div className="bg-card rounded-lg border">
+            <EmptyState
+              icon={Wallet}
+              title="No budget configured for this month"
+              description="Set a monthly budget and targets to start tracking performance."
+              action={
+                <EditScopeDialog
+                  scope={null}
+                  month={selectedMonth}
+                  year={selectedYear}
+                  onSave={updateScope}
+                  enabledActivities={client.enabledActivities}
+                />
+              }
             />
           </div>
         ) : (
           <>
-            {client.clientType !== 'social_media' && (
+            {(client.clientType !== 'social_media' || hasPaidDataSource) && (
               <>
-                <MetricsOverview client={clientWithMonthlyData} metrics={metrics} selectedMonth={selectedMonth} selectedYear={selectedYear} />
+                <MetricsOverview client={clientWithMonthlyData} metrics={metrics} selectedMonth={selectedMonth} selectedYear={selectedYear} onUpdateScope={updateScope} />
 
                 <PlatformBreakdown client={clientWithMonthlyData} metrics={metrics} />
 
@@ -341,6 +417,11 @@ const Dashboard = () => {
         )}
           </TabsContent>
           <TabsContent value="marketing" className="space-y-6">
+            <MonthSelector
+              month={selectedMonth}
+              year={selectedYear}
+              onMonthChange={handleMonthChange}
+            />
             {client.clientType !== 'performance' && (
               <div className="space-y-6">
                 <div>
@@ -349,17 +430,36 @@ const Dashboard = () => {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                       {clientActivityTypes.map((cat) => {
                         const totals = getActivityTotals();
-                        const produced = totals[cat.activityTypeId] || 0;
+                        // "Social Media Creatives" is auto-fetched from the connected
+                        // Meta ad account instead of manually entered, when one is set.
+                        const isAutoCreatives = cat.activityType?.name === 'social_media_creatives'
+                          && !!client.metaAdAccountId;
+                        const produced = isAutoCreatives
+                          ? (metaCreativesCount ?? 0)
+                          : (totals[cat.activityTypeId] || 0);
                         const target = cat.targetCount;
                         const percentage = target > 0 ? (produced / target) * 100 : 0;
                         return (
                           <div key={cat.id} className="bg-card rounded-lg p-4 border">
-                            <p className="text-sm text-muted-foreground">{cat.activityType?.displayName}</p>
+                            <p className="text-sm text-muted-foreground">
+                              {cat.activityType?.displayName}
+                              {isAutoCreatives && (
+                                <span className="ml-1 text-[10px] uppercase tracking-wide text-primary/70">
+                                  · from Meta
+                                </span>
+                              )}
+                            </p>
                             <p className="text-2xl font-bold">
-                              <span className={percentage >= 100 ? "text-green-500" : percentage >= 70 ? "text-amber-500" : "text-red-500"}>
-                                {produced}
-                              </span>
-                              <span className="text-muted-foreground">/{target}</span>
+                              {isAutoCreatives && metaCreativesCount === null ? (
+                                <span className="text-muted-foreground text-base">Loading…</span>
+                              ) : (
+                                <>
+                                  <span className={percentage >= 100 ? "text-green-500" : percentage >= 70 ? "text-amber-500" : "text-red-500"}>
+                                    {produced}
+                                  </span>
+                                  <span className="text-muted-foreground">/{target}</span>
+                                </>
+                              )}
                             </p>
                             <p className="text-xs text-muted-foreground">{percentage.toFixed(0)}% complete</p>
                           </div>
@@ -377,8 +477,7 @@ const Dashboard = () => {
             <DynamicMarketingActivities
     clientActivityTypes={clientActivityTypes}
     entries={entries}
-    dates={dates}
-    onUpdate={updateEntry}
+    onUpdateMonthly={updateMonthlyEntry}
     canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
   />
 

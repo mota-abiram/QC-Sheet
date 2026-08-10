@@ -140,6 +140,7 @@ Deno.serve(async (req) => {
     await admin.from("sync_logs").insert({
       client_id: client.id,
       sync_date: endDate,
+      platform: "ga4",
       status: "success",
       records_synced: recordsSynced,
       execution_time_ms: Date.now() - startedAt,
@@ -149,6 +150,7 @@ Deno.serve(async (req) => {
     await admin.from("sync_logs").insert({
       client_id: client.id,
       sync_date: endDate,
+      platform: "ga4",
       status: "failed",
       records_synced: 0,
       error_message: backfillError,

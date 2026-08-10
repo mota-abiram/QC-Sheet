@@ -2,15 +2,21 @@
 // Shared Google Ads API helpers.
 //
 // Auth model: one OAuth2 "app" (client_id/secret + developer token, stored as
-// function secrets) plus a single MCC-level refresh token stored in
+// function secrets) plus an MCC-level refresh token stored in
 // google_ads_settings.refresh_token. We exchange it for a short-lived access
 // token, then run GAQL reports against each child customer.
+//
+// Supports MULTIPLE manager (MCC) accounts under the same Google login —
+// GOOGLE_ADS_LOGIN_CUSTOMER_ID may be a comma-separated list of MCC ids. Each
+// discovered child account is tagged with the MCC it came from; that tag is
+// stored on clients.google_ads_login_customer_id so syncs use the right
+// login-customer-id header.
 //
 // Required function secrets (supabase secrets set ...):
 //   GOOGLE_ADS_CLIENT_ID
 //   GOOGLE_ADS_CLIENT_SECRET
 //   GOOGLE_ADS_DEVELOPER_TOKEN
-//   GOOGLE_ADS_LOGIN_CUSTOMER_ID   (MCC/manager account, digits only)
+//   GOOGLE_ADS_LOGIN_CUSTOMER_ID   (one MCC id, or comma-separated for several)
 // ============================================================
 
 const GOOGLE_ADS_API_VERSION = "v21";
@@ -48,33 +54,43 @@ export async function getAccessToken(refreshToken: string): Promise<string> {
   return json.access_token as string;
 }
 
+/** All configured MCC ids, in order (digits only, no dashes). */
+export function configuredManagerIds(): string[] {
+  const raw = Deno.env.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID") ?? "";
+  return raw
+    .split(",")
+    .map((s) => s.replace(/\D/g, ""))
+    .filter(Boolean);
+}
+
 /** Build the auth/dev-token/MCC headers every Google Ads request needs. */
-function adsHeaders(accessToken: string): Record<string, string> {
+function adsHeaders(accessToken: string, loginCustomerId: string): Record<string, string> {
   const developerToken = Deno.env.get("GOOGLE_ADS_DEVELOPER_TOKEN");
   if (!developerToken) throw new Error("GOOGLE_ADS_DEVELOPER_TOKEN not configured");
-  const loginCustomerId = Deno.env.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID")?.replace(/\D/g, "");
 
-  const headers: Record<string, string> = {
+  return {
     "Content-Type": "application/json",
     Authorization: `Bearer ${accessToken}`,
     "developer-token": developerToken,
+    "login-customer-id": loginCustomerId,
   };
-  if (loginCustomerId) headers["login-customer-id"] = loginCustomerId;
-  return headers;
 }
 
 export interface ChildAccount {
   customerId: string;
   name: string;
+  /** Which configured MCC this account belongs to — store this on the client. */
+  loginCustomerId: string;
 }
 
 /**
- * List the non-manager child accounts under the MCC. Used to populate the
- * per-client customer-ID picker. Runs against the MCC (login-customer-id).
+ * List the non-manager child accounts under every configured MCC. Used to
+ * populate the per-client customer-ID picker; each result is tagged with the
+ * MCC it came from so the right login-customer-id can be reused at sync time.
  */
 export async function listChildAccounts(accessToken: string): Promise<ChildAccount[]> {
-  const managerId = Deno.env.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID")?.replace(/\D/g, "");
-  if (!managerId) throw new Error("GOOGLE_ADS_LOGIN_CUSTOMER_ID not configured");
+  const managerIds = configuredManagerIds();
+  if (managerIds.length === 0) throw new Error("GOOGLE_ADS_LOGIN_CUSTOMER_ID not configured");
 
   const query = `
     SELECT customer_client.id, customer_client.descriptive_name,
@@ -83,36 +99,53 @@ export async function listChildAccounts(accessToken: string): Promise<ChildAccou
     WHERE customer_client.status = 'ENABLED'
   `.trim();
 
-  const res = await fetch(
-    `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}/customers/${managerId}/googleAds:searchStream`,
-    { method: "POST", headers: adsHeaders(accessToken), body: JSON.stringify({ query }) },
-  );
-  if (!res.ok) throw new Error(`Google Ads account list failed (${res.status}): ${await res.text()}`);
-
-  const chunks = await res.json();
   const accounts: ChildAccount[] = [];
-  for (const chunk of chunks as Array<{ results?: unknown[] }>) {
-    for (const row of chunk.results ?? []) {
-      const cc = (row as { customerClient?: { id?: string; descriptiveName?: string; manager?: boolean } })
-        .customerClient;
-      if (!cc?.id || cc.manager) continue; // skip the manager account itself
-      accounts.push({ customerId: cc.id, name: cc.descriptiveName || cc.id });
+  const seen = new Set<string>();
+
+  for (const managerId of managerIds) {
+    const res = await fetch(
+      `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}/customers/${managerId}/googleAds:searchStream`,
+      { method: "POST", headers: adsHeaders(accessToken, managerId), body: JSON.stringify({ query }) },
+    );
+    if (!res.ok) {
+      // Don't let one bad/inaccessible MCC block the others.
+      console.error(`Google Ads account list failed for MCC ${managerId} (${res.status}): ${await res.text()}`);
+      continue;
+    }
+
+    const chunks = await res.json();
+    for (const chunk of chunks as Array<{ results?: unknown[] }>) {
+      for (const row of chunk.results ?? []) {
+        const cc = (row as { customerClient?: { id?: string; descriptiveName?: string; manager?: boolean } })
+          .customerClient;
+        if (!cc?.id || cc.manager || seen.has(cc.id)) continue; // skip managers + dupes across MCCs
+        seen.add(cc.id);
+        accounts.push({ customerId: cc.id, name: cc.descriptiveName || cc.id, loginCustomerId: managerId });
+      }
     }
   }
+
   return accounts.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
  * Pull daily spend + conversions for one customer over an inclusive date range.
  * Uses searchStream so a multi-day window comes back in one request.
+ *
+ * loginCustomerId must be the MCC that manages this customer (stored per
+ * client as google_ads_login_customer_id). Falls back to the first configured
+ * MCC for clients set up before multi-MCC support existed.
  */
 export async function fetchDailyMetrics(
   accessToken: string,
   customerId: string,
   startDate: string,
   endDate: string,
+  loginCustomerId?: string,
 ): Promise<DailyAdsMetric[]> {
   const cleanCustomerId = customerId.replace(/\D/g, "");
+  const managerId = loginCustomerId?.replace(/\D/g, "") || configuredManagerIds()[0];
+  if (!managerId) throw new Error("No Google Ads MCC configured");
 
   const query = `
     SELECT segments.date, metrics.cost_micros, metrics.conversions
@@ -122,7 +155,7 @@ export async function fetchDailyMetrics(
 
   const res = await fetch(
     `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}/customers/${cleanCustomerId}/googleAds:searchStream`,
-    { method: "POST", headers: adsHeaders(accessToken), body: JSON.stringify({ query }) },
+    { method: "POST", headers: adsHeaders(accessToken, managerId), body: JSON.stringify({ query }) },
   );
 
   if (!res.ok) {

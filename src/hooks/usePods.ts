@@ -56,11 +56,15 @@ export const usePods = () => {
     }
   }, []);
 
-  const createPod = async (name: string, description?: string) => {
+  const createPod = async (name: string, description?: string, managerUserId?: string) => {
     try {
+      // Set manager_user_id directly in the INSERT rather than a follow-up
+      // UPDATE. The UPDATE's RLS policy checks manager_user_id against the
+      // row's *current* value, which is still NULL right after insert, so a
+      // non-admin's self-assign silently matched zero rows and never applied.
       const { data, error } = await supabase
         .from("pods")
-        .insert({ name, description })
+        .insert({ name, description, manager_user_id: managerUserId ?? null })
         .select()
         .single();
 

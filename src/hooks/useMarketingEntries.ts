@@ -21,6 +21,9 @@ export const useMarketingEntries = (
   const [entries, setEntries] = useState<Record<string, Record<string, number>>>({});
   const [loading, setLoading] = useState(true);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Guards against an in-flight fetch for a previous client/month/year
+  // resolving after a newer one has started, overwriting current data with stale data.
+  const requestIdRef = useRef(0);
 
   const fetchEntries = useCallback(async (showLoading = true) => {
     if (!clientId) {
@@ -28,6 +31,8 @@ export const useMarketingEntries = (
       setLoading(false);
       return;
     }
+
+    const requestId = ++requestIdRef.current;
 
     if (showLoading) {
       setLoading(true);
@@ -39,6 +44,8 @@ export const useMarketingEntries = (
       .eq('client_id', clientId)
       .eq('month', month)
       .eq('year', year);
+
+    if (requestId !== requestIdRef.current) return;
 
     if (error) {
       console.error('Error fetching marketing entries:', error);
@@ -94,6 +101,71 @@ export const useMarketingEntries = (
       supabase.removeChannel(channel);
     };
   }, [clientId, month, year, fetchEntries]);
+
+  // Entries are stored per-day, but the UI now edits one total per month.
+  // Writing always collapses the month down to a single canonical row (the
+  // 1st of the month) so a client's pre-existing daily entries don't keep
+  // getting added on top of the new monthly figure.
+  const updateMonthlyEntry = async (activityTypeId: string, count: number) => {
+    if (!clientId) return;
+
+    const canonicalDate = `${year}-${String(month).padStart(2, '0')}-01`;
+
+    // Optimistic update: replace this activity's entries for the month with
+    // a single value on the canonical date.
+    setEntries((prev) => {
+      const next: Record<string, Record<string, number>> = {};
+      for (const [date, byActivity] of Object.entries(prev)) {
+        const { [activityTypeId]: _drop, ...rest } = byActivity;
+        if (Object.keys(rest).length > 0) next[date] = rest;
+      }
+      next[canonicalDate] = { ...(next[canonicalDate] || {}), [activityTypeId]: count };
+      return next;
+    });
+
+    const { data: existingRows } = await supabase
+      .from('marketing_activity_entries')
+      .select('id, date')
+      .eq('client_id', clientId)
+      .eq('activity_type_id', activityTypeId)
+      .eq('month', month)
+      .eq('year', year);
+
+    const canonicalRow = existingRows?.find((r) => r.date === canonicalDate);
+    const otherRowIds = (existingRows || [])
+      .filter((r) => r.date !== canonicalDate)
+      .map((r) => r.id);
+
+    if (otherRowIds.length > 0) {
+      await supabase.from('marketing_activity_entries').delete().in('id', otherRowIds);
+    }
+
+    if (canonicalRow) {
+      const { error } = await supabase
+        .from('marketing_activity_entries')
+        .update({ count })
+        .eq('id', canonicalRow.id);
+      if (error) {
+        console.error('Error updating monthly entry:', error);
+        await fetchEntries(false);
+      }
+    } else {
+      const { error } = await supabase
+        .from('marketing_activity_entries')
+        .insert({
+          client_id: clientId,
+          activity_type_id: activityTypeId,
+          date: canonicalDate,
+          month,
+          year,
+          count,
+        });
+      if (error) {
+        console.error('Error inserting monthly entry:', error);
+        await fetchEntries(false);
+      }
+    }
+  };
 
   const updateEntry = async (date: string, activityTypeId: string, count: number) => {
     if (!clientId) return;
@@ -160,6 +232,7 @@ export const useMarketingEntries = (
     entries,
     loading,
     updateEntry,
+    updateMonthlyEntry,
     getActivityTotals,
     refetch: fetchEntries,
   };

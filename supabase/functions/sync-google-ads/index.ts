@@ -15,19 +15,23 @@
 //     "startDate": "2026-06-01",  // backfill window start (else yesterday)
 //     "endDate":   "2026-06-30" } // backfill window end   (else yesterday)
 //
-// Auth: browser calls send the anon/JWT (verify_jwt=false); scheduled calls
-// send  Authorization: Bearer <SYNC_SECRET>. If SYNC_SECRET is set we require
-// it for non-CORS invocations.
+// Auth: scheduled calls send Authorization: Bearer <SYNC_SECRET>; browser
+// calls send the logged-in user's session JWT — both verified in
+// _shared/sync-auth.ts. Every run's outcome is also written to sync_logs
+// (platform='google_ads') so failures survive past pg_net's response-log
+// retention window.
 // ============================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { fetchDailyMetrics, getAccessToken } from "../_shared/google-ads.ts";
+import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 
 interface Client {
   id: string;
   name: string;
   google_ads_customer_id: string;
+  google_ads_login_customer_id: string | null;
 }
 
 function yesterdayISO(): string {
@@ -47,6 +51,9 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) return json({ error: auth.error }, auth.status);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -80,7 +87,7 @@ Deno.serve(async (req) => {
   // --- which clients? (only those with a customer ID set) ---
   let clientQuery = supabase
     .from("clients")
-    .select("id, name, google_ads_customer_id")
+    .select("id, name, google_ads_customer_id, google_ads_login_customer_id")
     .not("google_ads_customer_id", "is", null);
   if (opts.clientId) clientQuery = clientQuery.eq("id", opts.clientId);
 
@@ -100,42 +107,30 @@ Deno.serve(async (req) => {
         client.google_ads_customer_id,
         startDate,
         endDate,
+        client.google_ads_login_customer_id ?? undefined,
       );
 
+      let writeErrors = 0;
       for (const m of metrics) {
         const date = new Date(m.date + "T00:00:00Z");
         const month = date.getUTCMonth() + 1;
         const year = date.getUTCFullYear();
         const googleSpend = m.spend;
-        const googleLeads = m.leads;
+        // Google reports fractional conversions (data-driven attribution) but
+        // google_leads is an integer column — unrounded values make the write
+        // fail with a type error, silently zeroing whole days.
+        const googleLeads = Math.round(m.leads);
         const googleCPL = googleLeads > 0 ? googleSpend / googleLeads : 0;
 
-        // Preserve any existing Meta data on this day and recompute average_cpl.
-        const { data: existing } = await supabase
+        // A single upsert, touching only the google_* columns, instead of a
+        // separate read-then-insert/update. Meta's columns on an existing row
+        // are left untouched by upsert (not overwritten with a stale read),
+        // and a DB trigger recomputes average_cpl from the row's final values
+        // — so this is race-free even if a Meta sync writes the same
+        // (client_id, date) at the same moment.
+        const { error: writeError } = await supabase
           .from("daily_performance")
-          .select("id, meta_spend, meta_leads")
-          .eq("client_id", client.id)
-          .eq("date", m.date)
-          .maybeSingle();
-
-        const metaSpend = existing?.meta_spend ?? 0;
-        const metaLeads = existing?.meta_leads ?? 0;
-        const totalLeads = googleLeads + metaLeads;
-        const totalSpend = googleSpend + metaSpend;
-        const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
-
-        if (existing) {
-          await supabase
-            .from("daily_performance")
-            .update({
-              google_spend: googleSpend,
-              google_leads: googleLeads,
-              google_cpl: googleCPL,
-              average_cpl: averageCPL,
-            })
-            .eq("id", existing.id);
-        } else {
-          await supabase.from("daily_performance").insert({
+          .upsert({
             client_id: client.id,
             date: m.date,
             month,
@@ -143,24 +138,48 @@ Deno.serve(async (req) => {
             google_spend: googleSpend,
             google_leads: googleLeads,
             google_cpl: googleCPL,
-            average_cpl: averageCPL,
-          });
+          }, { onConflict: "client_id,date" });
+        if (writeError) {
+          console.error(`Write failed for ${client.name} ${m.date}:`, writeError.message);
+          writeErrors++;
         }
       }
+
+      const execMs = Date.now() - startedAt;
+      await supabase.from("sync_logs").insert({
+        client_id: client.id,
+        sync_date: endDate,
+        platform: "google_ads",
+        status: writeErrors === 0 ? "success" : "failed",
+        records_synced: metrics.length - writeErrors,
+        error_message: writeErrors > 0 ? `${writeErrors} row(s) failed to write` : null,
+        execution_time_ms: execMs,
+      });
 
       results.push({
         clientId: client.id,
         name: client.name,
-        success: true,
-        recordsSynced: metrics.length,
-        execMs: Date.now() - startedAt,
+        success: writeErrors === 0,
+        recordsSynced: metrics.length - writeErrors,
+        writeErrors,
+        execMs,
       });
     } catch (e) {
+      const message = (e as Error).message;
+      await supabase.from("sync_logs").insert({
+        client_id: client.id,
+        sync_date: endDate,
+        platform: "google_ads",
+        status: "failed",
+        records_synced: 0,
+        error_message: message,
+        execution_time_ms: Date.now() - startedAt,
+      });
       results.push({
         clientId: client.id,
         name: client.name,
         success: false,
-        error: (e as Error).message,
+        error: message,
       });
     }
   }

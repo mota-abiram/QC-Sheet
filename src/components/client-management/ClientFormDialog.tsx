@@ -50,7 +50,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
   const [editMappings, setEditMappings] = useState(false);
 
   // Google Ads MCC child-account picker state.
-  const [adsAccounts, setAdsAccounts] = useState<Array<{ customerId: string; name: string }>>([]);
+  const [adsAccounts, setAdsAccounts] = useState<Array<{ customerId: string; name: string; loginCustomerId: string }>>([]);
   const [adsAccountsLoading, setAdsAccountsLoading] = useState(false);
   const [adsAccountsError, setAdsAccountsError] = useState<string | null>(null);
 
@@ -70,7 +70,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
   };
 
   // Meta Ads ad-account picker state.
-  const [metaAccounts, setMetaAccounts] = useState<Array<{ adAccountId: string; name: string }>>([]);
+  const [metaAccounts, setMetaAccounts] = useState<Array<{ adAccountId: string; name: string; tokenIndex: number }>>([]);
   const [metaAccountsLoading, setMetaAccountsLoading] = useState(false);
   const [metaAccountsError, setMetaAccountsError] = useState<string | null>(null);
 
@@ -111,7 +111,9 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       displayName: "",
       googleSheetsUrl: "",
       googleAdsCustomerId: "",
+      googleAdsLoginCustomerId: "",
       metaAdAccountId: "",
+      metaTokenIndex: undefined,
       gaPropertyId: "",
       googleSheetsApiKey: "",
       clientType: "both",
@@ -254,7 +256,9 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           displayName: client.displayName,
           googleSheetsUrl: client.googleSheetsUrl || "",
           googleAdsCustomerId: client.googleAdsCustomerId || "",
+          googleAdsLoginCustomerId: client.googleAdsLoginCustomerId || "",
           metaAdAccountId: client.metaAdAccountId || "",
+          metaTokenIndex: client.metaTokenIndex,
           gaPropertyId: client.gaPropertyId || "",
           googleSheetsApiKey: "",
           clientType: (client as any).clientType || "both",
@@ -281,7 +285,9 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         displayName: "",
         googleSheetsUrl: "",
         googleAdsCustomerId: "",
+        googleAdsLoginCustomerId: "",
         metaAdAccountId: "",
+        metaTokenIndex: undefined,
         gaPropertyId: "",
         googleSheetsApiKey: "",
         clientType: "both",
@@ -325,7 +331,11 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       performanceMarketerIds: selectedPerformanceMarketers,
       googleSheetsUrl: data.googleSheetsUrl,
       googleAdsCustomerId: data.googleAdsCustomerId?.replace(/-/g, "").trim() || undefined,
+      googleAdsLoginCustomerId: data.googleAdsLoginCustomerId?.replace(/\D/g, "").trim() || undefined,
       metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
+      metaTokenIndex: data.metaTokenIndex === undefined || data.metaTokenIndex === ""
+        ? undefined
+        : Number(data.metaTokenIndex),
       gaPropertyId: data.gaPropertyId?.trim() || undefined,
       googleSheetsApiKey: data.googleSheetsApiKey,
       sheetColumnMappings: data.sheetMappings,
@@ -347,7 +357,6 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
 
     onSave(clientData);
   };
-
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -566,17 +575,48 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                   ) : (
                     <>
                       <Select
-                        value={watch("googleAdsCustomerId") || ""}
-                        onValueChange={(v) => setValue("googleAdsCustomerId", v)}
+                        value={
+                          watch("googleAdsCustomerId")
+                            ? `${watch("googleAdsCustomerId")}|${watch("googleAdsLoginCustomerId") || ""}`
+                            : "__none__"
+                        }
+                        onValueChange={(v) => {
+                          if (v === "__none__") {
+                            setValue("googleAdsCustomerId", "");
+                            setValue("googleAdsLoginCustomerId", "");
+                            return;
+                          }
+                          const [customerId, loginCustomerId] = v.split("|");
+                          // Radix's hidden native <select> (used for HTML form
+                          // compatibility) remounts whenever the set of options
+                          // changes — e.g. when the async account list finishes
+                          // loading right after a real value was just set. That
+                          // remount can fire a spurious change event with an
+                          // empty/unmatched value before the browser has a
+                          // matching <option> to select. Ignore it instead of
+                          // wiping out a value the user (or reset()) just set.
+                          if (!customerId) return;
+                          setValue("googleAdsCustomerId", customerId);
+                          setValue("googleAdsLoginCustomerId", loginCustomerId);
+                        }}
                       >
                         <SelectTrigger>
-                          <SelectValue
-                            placeholder={adsAccountsLoading ? "Loading accounts…" : "Select an ad account"}
-                          />
+                          {/* Deliberately no custom `children` here — passing a
+                              reactively-computed label to SelectValue causes an
+                              intermittent Radix "removeChild" crash when it
+                              recomputes at the same time the option list loads
+                              or the popover closes. Plain placeholder-only mode
+                              relies on Radix's own (slower-to-settle but stable)
+                              label mirroring, which resolves correctly once the
+                              form value and account list have both settled. */}
+                          <SelectValue placeholder={adsAccountsLoading ? "Loading accounts…" : "Select an ad account"} />
                         </SelectTrigger>
                         <SelectContent>
+                          <SelectItem value="__none__">
+                            <span className="text-muted-foreground">None</span>
+                          </SelectItem>
                           {adsAccounts.map((a) => (
-                            <SelectItem key={a.customerId} value={a.customerId}>
+                            <SelectItem key={a.customerId} value={`${a.customerId}|${a.loginCustomerId}`}>
                               {a.name} ({a.customerId})
                             </SelectItem>
                           ))}
@@ -608,17 +648,35 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                   ) : (
                     <>
                       <Select
-                        value={watch("metaAdAccountId") || ""}
-                        onValueChange={(v) => setValue("metaAdAccountId", v)}
+                        value={
+                          watch("metaAdAccountId")
+                            ? `${watch("metaAdAccountId")}|${watch("metaTokenIndex") ?? ""}`
+                            : "__none__"
+                        }
+                        onValueChange={(v) => {
+                          if (v === "__none__") {
+                            setValue("metaAdAccountId", "");
+                            setValue("metaTokenIndex", undefined);
+                            return;
+                          }
+                          const [adAccountId, tokenIndex] = v.split("|");
+                          // See the note on the Google Ads select above: ignore
+                          // spurious empty values from Radix's native-select resync.
+                          if (!adAccountId) return;
+                          setValue("metaAdAccountId", adAccountId);
+                          setValue("metaTokenIndex", tokenIndex === "" ? undefined : Number(tokenIndex));
+                        }}
                       >
                         <SelectTrigger>
-                          <SelectValue
-                            placeholder={metaAccountsLoading ? "Loading accounts…" : "Select an ad account"}
-                          />
+                          {/* See the note on the Google Ads select above. */}
+                          <SelectValue placeholder={metaAccountsLoading ? "Loading accounts…" : "Select an ad account"} />
                         </SelectTrigger>
                         <SelectContent>
+                          <SelectItem value="__none__">
+                            <span className="text-muted-foreground">None</span>
+                          </SelectItem>
                           {metaAccounts.map((a) => (
-                            <SelectItem key={a.adAccountId} value={a.adAccountId}>
+                            <SelectItem key={a.adAccountId} value={`${a.adAccountId}|${a.tokenIndex}`}>
                               {a.name} ({a.adAccountId})
                             </SelectItem>
                           ))}
@@ -722,7 +780,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                             </div>
                             <div className="space-y-2">
                               <Label htmlFor="dateFormat">Date Format</Label>
-                              <Select 
+                              <Select
                                 value={watch("sheetMappings.dateFormat") || "dd/mm/yyyy"}
                                 onValueChange={(value) => setValue("sheetMappings.dateFormat", value)}
                               >

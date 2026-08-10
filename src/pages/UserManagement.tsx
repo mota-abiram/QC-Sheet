@@ -12,6 +12,7 @@ import { ArrowLeft, Loader2, Trash2, Users, Edit, Search } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { EmptyState } from '@/components/ui/empty-state';
 
 interface UserWithRole {
   id: string;
@@ -22,13 +23,15 @@ interface UserWithRole {
 
 const UserManagement = () => {
   const navigate = useNavigate();
-  const { user, isAdmin, loading: authLoading } = useAuth();
+  const { user, isAdmin, isPodManager, managedPodIds, loading: authLoading } = useAuth();
   const [users, setUsers] = useState<UserWithRole[]>([]);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<UserRole>('team_lead');
+  const [podId, setPodId] = useState('');
+  const [managedPods, setManagedPods] = useState<{ id: string; name: string }[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserWithRole | null>(null);
@@ -41,26 +44,50 @@ const UserManagement = () => {
     if (!authLoading) {
       if (!user) {
         navigate('/login');
-      } else if (!isAdmin()) {
-        toast.error('Access denied. Admin only.');
+      } else if (!isAdmin() && !isPodManager()) {
+        toast.error('Access denied.');
         navigate('/');
       } else {
         fetchUsers();
+        if (!isAdmin()) fetchManagedPods();
       }
     }
-  }, [user, authLoading, isAdmin, navigate]);
+  }, [user, authLoading, isAdmin, isPodManager, navigate]);
+
+  const fetchManagedPods = async () => {
+    const { data } = await supabase.from('pods').select('id, name').in('id', managedPodIds);
+    setManagedPods(data || []);
+    if (data && data.length === 1) setPodId(data[0].id);
+  };
 
   const fetchUsers = async () => {
     try {
-      const { data: profilesData, error: profilesError } = await supabase
-        .from('profiles')
-        .select('id, email, full_name');
+      // POD managers only ever see members of the POD(s) they manage — never
+      // another POD's roster.
+      let scopedUserIds: string[] | null = null;
+      if (!isAdmin()) {
+        const { data: memberships, error: membershipsError } = await supabase
+          .from('pod_users')
+          .select('user_id')
+          .in('pod_id', managedPodIds);
+        if (membershipsError) throw membershipsError;
+        scopedUserIds = [...new Set((memberships || []).map((m) => m.user_id))];
+        if (scopedUserIds.length === 0) {
+          setUsers([]);
+          setLoading(false);
+          return;
+        }
+      }
+
+      let profilesQuery = supabase.from('profiles').select('id, email, full_name');
+      if (scopedUserIds) profilesQuery = profilesQuery.in('id', scopedUserIds);
+      const { data: profilesData, error: profilesError } = await profilesQuery;
 
       if (profilesError) throw profilesError;
 
-      const { data: rolesData, error: rolesError } = await supabase
-        .from('user_roles')
-        .select('user_id, role');
+      let rolesQuery = supabase.from('user_roles').select('user_id, role');
+      if (scopedUserIds) rolesQuery = rolesQuery.in('user_id', scopedUserIds);
+      const { data: rolesData, error: rolesError } = await rolesQuery;
 
       if (rolesError) throw rolesError;
 
@@ -91,6 +118,10 @@ const UserManagement = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin() && !podId) {
+      toast.error('Select a POD for this user');
+      return;
+    }
     setIsCreating(true);
 
     try {
@@ -107,6 +138,7 @@ const UserManagement = () => {
             password,
             full_name: fullName,
             role,
+            podId: isAdmin() ? (podId || undefined) : podId,
           },
         },
         headers: {
@@ -121,6 +153,7 @@ const UserManagement = () => {
       setPassword('');
       setFullName('');
       setRole('team_lead');
+      if (managedPods.length > 1) setPodId('');
       fetchUsers();
     } catch (error: any) {
       toast.error(error.message || 'Failed to create user');
@@ -215,7 +248,7 @@ const UserManagement = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background p-6">
+    <div className="min-h-screen app-bg p-6">
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
@@ -285,7 +318,27 @@ const UserManagement = () => {
                     </SelectContent>
                   </Select>
                 </div>
+                {!isAdmin() && managedPods.length > 1 && (
+                  <div className="space-y-2">
+                    <Label htmlFor="pod">POD</Label>
+                    <Select value={podId} onValueChange={setPodId} disabled={isCreating}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select a POD..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {managedPods.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
               </div>
+              {!isAdmin() && managedPods.length === 1 && (
+                <p className="text-xs text-muted-foreground">
+                  This user will be added to your POD: {managedPods[0].name}
+                </p>
+              )}
               <Button type="submit" disabled={isCreating}>
                 {isCreating ? (
                   <>
@@ -321,10 +374,10 @@ const UserManagement = () => {
           <CardContent>
             <div className="space-y-4">
               {filteredUsers.length === 0 && searchQuery && (
-                <p className="text-center text-muted-foreground py-8">No users match your search</p>
+                <EmptyState icon={Search} title="No users match your search" />
               )}
               {filteredUsers.map((u) => (
-                <div key={u.id} className="flex items-center justify-between p-4 border rounded-lg">
+                <div key={u.id} className="flex items-center justify-between p-4 border rounded-lg transition-colors hover:bg-muted/50">
                   <div className="flex-1">
                     <p className="font-medium">{u.full_name || 'No name'}</p>
                     <p className="text-sm text-muted-foreground">{u.email}</p>
@@ -363,7 +416,7 @@ const UserManagement = () => {
                 </div>
               ))}
               {filteredUsers.length === 0 && !searchQuery && (
-                <p className="text-center text-muted-foreground py-8">No users found</p>
+                <EmptyState icon={Users} title="No users found" />
               )}
             </div>
           </CardContent>

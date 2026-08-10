@@ -2,128 +2,149 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+/* ============================================================
+   Design system — "Modern SaaS" refresh
+   All colors are HSL. Yellow stays the hero accent; the rest of
+   the palette moves from flat grayscale to a softly-tinted,
+   depth-driven look (Linear/Stripe-style): warm off-white light
+   mode, rich blue-black dark mode, glassy elevation, Inter type.
+   ============================================================ */
 
 @layer base {
   :root {
     /* Brand Colors */
-    --brand-green: 145 74% 47%;
-    --brand-blue: 191 95% 44%;
-    --brand-orange: 26 85% 50%;
-    --brand-purple: 273 33% 45%;
+    --brand-green: 145 74% 42%;
+    --brand-blue: 199 89% 48%;
+    --brand-orange: 24 94% 53%;
+    --brand-purple: 262 60% 58%;
     --brand-yellow: 46 100% 47%;
 
-    /* White background for light mode */
-    --background: 0 0% 100%;
-    --foreground: 0 0% 10%;
+    /* Warm off-white canvas instead of flat white */
+    --background: 45 30% 98%;
+    --foreground: 240 10% 8%;
 
-    --card: 0 0% 98%;
-    --card-foreground: 0 0% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 8%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 10%;
+    --popover-foreground: 240 10% 8%;
 
     --primary: 46 100% 47%;
-    --primary-foreground: 0 0% 0%;
-    
+    --primary-foreground: 240 10% 8%;
+
     --highlight: 46 100% 85%;
-    --highlight-foreground: 0 0% 0%;
+    --highlight-foreground: 240 10% 8%;
 
-    --secondary: 0 0% 96%;
-    --secondary-foreground: 0 0% 10%;
+    --secondary: 45 20% 94%;
+    --secondary-foreground: 240 8% 20%;
 
-    --muted: 0 0% 94%;
-    --muted-foreground: 0 0% 45%;
+    --muted: 45 15% 93%;
+    --muted-foreground: 240 5% 42%;
 
-    --accent: 46 100% 90%;
-    --accent-foreground: 0 0% 10%;
+    --accent: 46 100% 91%;
+    --accent-foreground: 240 10% 8%;
 
-    --destructive: 0 84% 60%;
+    --destructive: 0 78% 55%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 145 74% 47%;
+    --success: 152 65% 40%;
     --success-foreground: 0 0% 100%;
 
-    --warning: 26 85% 50%;
+    --warning: 26 90% 48%;
     --warning-foreground: 0 0% 100%;
 
-    --border: 0 0% 90%;
-    --input: 0 0% 90%;
+    --border: 45 12% 88%;
+    --input: 45 12% 86%;
     --ring: 46 100% 47%;
 
-    --radius: 0.5rem;
-    
-    --chart-1: 145 74% 47%;
-    --chart-2: 191 95% 44%;
-    --chart-3: 26 85% 50%;
-    --chart-4: 273 33% 45%;
+    --radius: 0.75rem;
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --radius-xl: 1.25rem;
+
+    /* Elevation — layered, soft, slightly warm */
+    --shadow-sm: 0 1px 2px 0 hsl(240 10% 8% / 0.04), 0 1px 1px -1px hsl(240 10% 8% / 0.03);
+    --shadow-md: 0 6px 16px -4px hsl(240 10% 8% / 0.08), 0 2px 6px -2px hsl(240 10% 8% / 0.05);
+    --shadow-lg: 0 16px 40px -8px hsl(240 10% 8% / 0.14), 0 4px 12px -4px hsl(240 10% 8% / 0.06);
+    --shadow-glow: 0 0 0 1px hsl(var(--primary) / 0.25), 0 4px 24px -4px hsl(var(--primary) / 0.25);
+
+    --chart-1: 145 74% 42%;
+    --chart-2: 199 89% 48%;
+    --chart-3: 24 94% 53%;
+    --chart-4: 262 60% 58%;
     --chart-5: 46 100% 47%;
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 0 0% 10%;
-    --sidebar-primary: 145 74% 47%;
+    --sidebar-background: 45 30% 98%;
+    --sidebar-foreground: 240 10% 8%;
+    --sidebar-primary: 145 74% 42%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 0 0% 94%;
-    --sidebar-accent-foreground: 0 0% 10%;
-    --sidebar-border: 0 0% 90%;
-    --sidebar-ring: 145 74% 47%;
+    --sidebar-accent: 45 15% 93%;
+    --sidebar-accent-foreground: 240 10% 8%;
+    --sidebar-border: 45 12% 88%;
+    --sidebar-ring: 145 74% 42%;
   }
 
   .dark {
-    /* Black background for dark mode */
-    --background: 0 0% 0%;
-    --foreground: 0 0% 95%;
+    /* Rich blue-black instead of pure black — lets elevation read */
+    --background: 240 10% 5%;
+    --foreground: 40 20% 95%;
 
-    --card: 0 0% 8%;
-    --card-foreground: 0 0% 95%;
+    --card: 240 8% 8%;
+    --card-foreground: 40 20% 95%;
 
-    --popover: 0 0% 8%;
-    --popover-foreground: 0 0% 95%;
+    --popover: 240 8% 9%;
+    --popover-foreground: 40 20% 95%;
 
-    --primary: 46 100% 47%;
-    --primary-foreground: 0 0% 0%;
-    
-    --highlight: 46 100% 75%;
-    --highlight-foreground: 0 0% 0%;
+    --primary: 46 100% 50%;
+    --primary-foreground: 240 10% 5%;
 
-    --secondary: 0 0% 15%;
-    --secondary-foreground: 0 0% 95%;
+    --highlight: 46 100% 70%;
+    --highlight-foreground: 240 10% 5%;
 
-    --muted: 0 0% 15%;
-    --muted-foreground: 0 0% 65%;
+    --secondary: 240 6% 13%;
+    --secondary-foreground: 40 15% 90%;
 
-    --accent: 46 100% 25%;
-    --accent-foreground: 0 0% 95%;
+    --muted: 240 6% 13%;
+    --muted-foreground: 240 5% 62%;
 
-    --destructive: 0 63% 40%;
+    --accent: 46 80% 20%;
+    --accent-foreground: 46 100% 88%;
+
+    --destructive: 0 70% 50%;
     --destructive-foreground: 0 0% 100%;
-    
-    --success: 145 74% 47%;
-    --success-foreground: 0 0% 0%;
 
-    --warning: 26 85% 50%;
-    --warning-foreground: 0 0% 0%;
+    --success: 152 60% 45%;
+    --success-foreground: 240 10% 5%;
 
-    --border: 0 0% 20%;
-    --input: 0 0% 20%;
-    --ring: 46 100% 47%;
-    
-    --chart-1: 145 74% 47%;
-    --chart-2: 191 95% 44%;
-    --chart-3: 26 85% 50%;
-    --chart-4: 273 33% 45%;
-    --chart-5: 46 100% 47%;
+    --warning: 26 90% 55%;
+    --warning-foreground: 240 10% 5%;
 
-    --sidebar-background: 0 0% 5%;
-    --sidebar-foreground: 0 0% 95%;
-    --sidebar-primary: 145 74% 47%;
-    --sidebar-primary-foreground: 0 0% 0%;
-    --sidebar-accent: 0 0% 12%;
-    --sidebar-accent-foreground: 0 0% 95%;
-    --sidebar-border: 0 0% 20%;
-    --sidebar-ring: 145 74% 47%;
+    --border: 240 6% 16%;
+    --input: 240 6% 18%;
+    --ring: 46 100% 50%;
+
+    /* Elevation — black shadows vanish on near-black, so depth comes
+       from a faint light ring + a yellow-tinted glow at higher levels */
+    --shadow-sm: 0 0 0 1px hsl(0 0% 100% / 0.05);
+    --shadow-md: 0 6px 20px -6px hsl(240 20% 2% / 0.7), 0 0 0 1px hsl(0 0% 100% / 0.07);
+    --shadow-lg: 0 20px 48px -12px hsl(240 20% 2% / 0.8), 0 0 0 1px hsl(0 0% 100% / 0.09);
+    --shadow-glow: 0 0 0 1px hsl(var(--primary) / 0.35), 0 4px 28px -4px hsl(var(--primary) / 0.3);
+
+    --chart-1: 145 70% 50%;
+    --chart-2: 199 89% 55%;
+    --chart-3: 24 94% 58%;
+    --chart-4: 262 65% 66%;
+    --chart-5: 46 100% 52%;
+
+    --sidebar-background: 240 10% 4%;
+    --sidebar-foreground: 40 20% 95%;
+    --sidebar-primary: 145 70% 50%;
+    --sidebar-primary-foreground: 240 10% 5%;
+    --sidebar-accent: 240 6% 11%;
+    --sidebar-accent-foreground: 40 20% 95%;
+    --sidebar-border: 240 6% 16%;
+    --sidebar-ring: 145 70% 50%;
   }
 }
 
@@ -133,6 +154,54 @@ All colors MUST be HSL.
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
   }
+
+  h1, h2, h3, h4 {
+    @apply tracking-tight;
+  }
+}
+
+/* Custom surface utilities — intentionally OUTSIDE @layer so Tailwind's
+   content scanner can never tree-shake the complex selectors (.dark .app-bg). */
+
+/* Ambient page canvas — subtle yellow aurora glow, replaces flat
+   bg-background on page roots so every screen has gentle depth. */
+.app-bg {
+  background-color: hsl(var(--background));
+  background-image:
+    radial-gradient(900px circle at 12% -8%, hsl(var(--primary) / 0.07), transparent 55%),
+    radial-gradient(1100px circle at 92% 115%, hsl(var(--primary) / 0.05), transparent 55%);
+  background-attachment: fixed;
+}
+.dark .app-bg {
+  background-image:
+    radial-gradient(900px circle at 12% -8%, hsl(var(--primary) / 0.09), transparent 55%),
+    radial-gradient(1100px circle at 92% 115%, hsl(262 60% 58% / 0.06), transparent 55%);
+}
+
+/* Glassy surface for hero/summary panels */
+.glass {
+  background-color: hsl(var(--card) / 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid hsl(var(--border) / 0.7);
+}
+
+/* Gradient headline text */
+.text-gradient {
+  background-image: linear-gradient(
+    120deg,
+    hsl(var(--foreground)) 30%,
+    hsl(var(--primary)) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.shadow-glow {
+  box-shadow: var(--shadow-glow);
 }

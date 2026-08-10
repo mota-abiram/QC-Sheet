@@ -1,5 +1,6 @@
 import { MarketingActivity, EnabledActivities } from "@/types/dashboard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { chartTooltipStyle, chartLegendStyle } from "./chart-tooltip";
 import {
   LineChart,
   Line,
@@ -67,7 +68,7 @@ export const MarketingActivitiesCharts = ({
 
   return (
     <div className="space-y-6">
-      <Card>
+      <Card className="transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle>Daily Activities Trend</CardTitle>
         </CardHeader>
@@ -78,13 +79,9 @@ export const MarketingActivitiesCharts = ({
               <XAxis dataKey="date" className="text-xs" />
               <YAxis className="text-xs" />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "var(--radius)",
-                }}
+                contentStyle={chartTooltipStyle}
               />
-              <Legend />
+              <Legend wrapperStyle={chartLegendStyle} />
               {enabledActivityKeys.map((key, index) => (
                 <Line
                   key={key}
@@ -100,7 +97,7 @@ export const MarketingActivitiesCharts = ({
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle>Activities Comparison</CardTitle>
         </CardHeader>
@@ -111,15 +108,11 @@ export const MarketingActivitiesCharts = ({
               <XAxis dataKey="name" className="text-xs" />
               <YAxis className="text-xs" />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "var(--radius)",
-                }}
+                contentStyle={chartTooltipStyle}
               />
-              <Bar dataKey="value" name="Total Activities">
+              <Bar dataKey="value" name="Total Activities" radius={[4, 4, 0, 0]}>
                 {totalsByActivity.map((entry, index) => (
-                  <Bar key={`bar-${index}`} dataKey="value" fill={entry.color} />
+                  <Bar key={`bar-${index}`} dataKey="value" fill={entry.color} radius={[4, 4, 0, 0]} />
                 ))}
               </Bar>
             </BarChart>

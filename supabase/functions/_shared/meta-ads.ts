@@ -1,9 +1,11 @@
 // ============================================================
 // Shared Meta (Facebook) Marketing API helpers.
 //
-// Auth model: one Business-Manager system-user access token (long-lived),
-// stored in meta_ads_settings.access_token or the META_ACCESS_TOKEN secret.
-// The token is used directly — no per-request exchange.
+// Auth model: one Business-Manager system-user access token (long-lived) per
+// Business Portfolio, stored as a comma-separated list in the META_ACCESS_TOKEN
+// secret (or a single token in meta_ads_settings.access_token). Each discovered
+// ad account is tagged with the index of the token that found it; that index
+// is stored on clients.meta_token_index so syncs use the right token.
 // ============================================================
 
 const META_API_VERSION = "v21.0";
@@ -26,11 +28,19 @@ export interface DailyAdsMetric {
 export interface MetaAccount {
   adAccountId: string; // digits only
   name: string;
+  /** Index into the configured token list this account belongs to. */
+  tokenIndex: number;
 }
 
-/** List the ad accounts the token can access (for the client-form picker). */
-export async function listAdAccounts(accessToken: string): Promise<MetaAccount[]> {
-  const accounts: MetaAccount[] = [];
+/** All configured system-user tokens, in order. */
+export function configuredTokens(): string[] {
+  const raw = Deno.env.get("META_ACCESS_TOKEN") ?? "";
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+/** List the ad accounts one token can access. */
+async function listAccountsForToken(accessToken: string): Promise<Array<{ adAccountId: string; name: string }>> {
+  const accounts: Array<{ adAccountId: string; name: string }> = [];
   let url =
     `${GRAPH}/me/adaccounts?fields=account_id,name&limit=200` +
     `&access_token=${encodeURIComponent(accessToken)}`;
@@ -46,6 +56,31 @@ export async function listAdAccounts(accessToken: string): Promise<MetaAccount[]
       if (a.account_id) accounts.push({ adAccountId: String(a.account_id), name: a.name || a.account_id });
     }
     url = json.paging?.next ?? "";
+  }
+  return accounts;
+}
+
+/**
+ * List ad accounts across every configured Business Portfolio token. Each
+ * result is tagged with the token index that found it, so the right token can
+ * be reused at sync time.
+ */
+export async function listAllAdAccounts(tokens: string[]): Promise<MetaAccount[]> {
+  const accounts: MetaAccount[] = [];
+  const seen = new Set<string>();
+
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
+    try {
+      const found = await listAccountsForToken(tokens[tokenIndex]);
+      for (const a of found) {
+        if (seen.has(a.adAccountId)) continue; // same account visible via >1 token
+        seen.add(a.adAccountId);
+        accounts.push({ ...a, tokenIndex });
+      }
+    } catch (e) {
+      // Don't let one bad/expired token block the rest.
+      console.error(`Meta account list failed for token #${tokenIndex}: ${(e as Error).message}`);
+    }
   }
 
   return accounts.sort((a, b) => a.name.localeCompare(b.name));
@@ -104,4 +139,52 @@ export async function fetchDailyMetrics(
   }
 
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Count distinct ad creatives newly used within [since, until] (inclusive,
+ * YYYY-MM-DD) in one ad account — used to report "creatives posted this
+ * month" without relying on manual entry.
+ *
+ * Meta's /adcreatives edge does not reliably return created_time (verified:
+ * every row comes back with it simply absent, even when requested), so a
+ * creative's own object can't be used to date it. /ads does reliably carry
+ * created_time, and each ad links to exactly one creative — so we paginate
+ * ads instead, keep only those created in the window, and count the distinct
+ * creative ids among them (an ad account can run several ads off the same
+ * creative; we want the creative count, not the ad count).
+ */
+export async function countAdCreatives(
+  accessToken: string,
+  adAccountId: string,
+  since: string,
+  until: string,
+): Promise<number> {
+  const cleanId = adAccountId.replace(/\D/g, "");
+  const sinceTime = new Date(since + "T00:00:00Z").getTime();
+  const untilTime = new Date(until + "T23:59:59Z").getTime();
+
+  let url =
+    `${GRAPH}/act_${cleanId}/ads?fields=created_time,creative{id}&limit=500` +
+    `&access_token=${encodeURIComponent(accessToken)}`;
+
+  const creativeIds = new Set<string>();
+  for (let guard = 0; guard < 50 && url; guard++) {
+    const res = await fetch(url);
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(`Meta ads fetch failed (${res.status}): ${JSON.stringify(json.error ?? json)}`);
+    }
+    for (const row of json.data ?? []) {
+      const createdTime = row.created_time ? new Date(row.created_time).getTime() : NaN;
+      const creativeId = row.creative?.id;
+      if (!creativeId || isNaN(createdTime)) continue;
+      if (createdTime >= sinceTime && createdTime <= untilTime) {
+        creativeIds.add(creativeId);
+      }
+    }
+    url = json.paging?.next ?? "";
+  }
+
+  return creativeIds.size;
 }

@@ -35,7 +35,7 @@ export const PlatformBreakdown = ({ client, metrics }: PlatformBreakdownProps) =
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <Card>
+      <Card className="border-l-4 border-l-brand-blue transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
             <span>Google Ads</span>
@@ -84,7 +84,7 @@ export const PlatformBreakdown = ({ client, metrics }: PlatformBreakdownProps) =
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="border-l-4 border-l-brand-purple transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
             <span>Meta Ads</span>

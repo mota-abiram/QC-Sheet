@@ -1,5 +1,6 @@
 import { ClientScope, DailyPerformance } from "@/types/dashboard";
 import { formatCurrency } from "@/utils/calculations";
+import { shareToWhatsApp } from "@/utils/whatsapp";
 import {
   Table,
   TableBody,
@@ -10,9 +11,10 @@ import {
 } from "@/components/ui/table";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, Share2 } from "lucide-react";
+import { Check, ChevronDown, Copy, Share2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 
 interface PerformanceTableProps {
   dailyPerformance: DailyPerformance[];
@@ -22,6 +24,7 @@ interface PerformanceTableProps {
 
 export const PerformanceTable = ({ dailyPerformance, clientName, scope }: PerformanceTableProps) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [copiedDate, setCopiedDate] = useState<string | null>(null);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
@@ -49,7 +52,9 @@ export const PerformanceTable = ({ dailyPerformance, clientName, scope }: Perfor
     return day.googleSpend > 0 || day.googleLeads > 0 || day.metaSpend > 0 || day.metaLeads > 0;
   };
 
-  const handleShare = (day: DailyPerformance) => {
+  // Shared by both the WhatsApp share and the copy-to-clipboard buttons so the
+  // pasted text is byte-identical to what the share link would prefill.
+  const buildMessage = (day: DailyPerformance) => {
     const dayDate = new Date(day.date);
     dayDate.setHours(0, 0, 0, 0);
 
@@ -89,19 +94,34 @@ export const PerformanceTable = ({ dailyPerformance, clientName, scope }: Perfor
     message += `Total Leads: ${cumulative.leads} / ${scope ? scope.target : "—"}\n`;
     message += `Avg CPL: ${formatCurrency(day.averageCPL)}`;
 
-    const encodedMessage = encodeURIComponent(message);
-    window.open(`https://wa.me/?text=${encodedMessage}`, '_blank');
+    return message;
+  };
+
+  const handleShare = (day: DailyPerformance) => {
+    shareToWhatsApp(buildMessage(day));
+  };
+
+  const handleCopy = async (day: DailyPerformance) => {
+    const message = buildMessage(day);
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopiedDate(day.date);
+      setTimeout(() => setCopiedDate((current) => (current === day.date ? null : current)), 2000);
+      toast.success("Report copied — paste it into WhatsApp");
+    } catch {
+      toast.error("Couldn't copy the report. Check clipboard permissions.");
+    }
   };
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <Card>
+      <Card className="transition-shadow duration-200 hover:shadow-md">
         <CardHeader>
-          <CollapsibleTrigger className="w-full">
+          <CollapsibleTrigger className="w-full group">
             <div className="flex items-center justify-between">
-              <CardTitle>Daily Performance</CardTitle>
+              <CardTitle className="transition-colors group-hover:text-primary">Daily Performance</CardTitle>
               <ChevronDown
-                className={`h-5 w-5 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+                className={`h-5 w-5 transition-transform duration-200 text-muted-foreground group-hover:text-primary ${isOpen ? 'rotate-180' : ''}`}
               />
             </div>
           </CollapsibleTrigger>
@@ -160,14 +180,28 @@ export const PerformanceTable = ({ dailyPerformance, clientName, scope }: Perfor
                       </TableCell>
                       <TableCell className="text-right">
                         {hasData(day) && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleShare(day)}
-                            title="Share on WhatsApp"
-                          >
-                            <Share2 className="h-4 w-4" />
-                          </Button>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleCopy(day)}
+                              title="Copy report text"
+                            >
+                              {copiedDate === day.date ? (
+                                <Check className="h-4 w-4 text-success" />
+                              ) : (
+                                <Copy className="h-4 w-4" />
+                              )}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleShare(day)}
+                              title="Share on WhatsApp"
+                            >
+                              <Share2 className="h-4 w-4" />
+                            </Button>
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>
