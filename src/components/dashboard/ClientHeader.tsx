@@ -6,12 +6,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Calendar, Plus, Home, Star, ChevronDown, Edit, Search } from "lucide-react";
+import { Calendar, Plus, Home, Star, ChevronDown, Edit, Search, Bell, AlertTriangle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { useState, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { useFundsRunway } from "@/hooks/useFundsRunway";
 
 interface ClientHeaderProps {
   client: Client;
@@ -37,6 +38,7 @@ export const ClientHeader = ({
   // team_lead, or the client's pod manager) — account managers and other
   // roles with client access can view but can't write performance data.
   const canAddDailyData = isAdmin() || isPerformanceTeam() || isTeamLead() || isPodManager();
+  const runway = useFundsRunway(client.googleAdsCustomerId, client.metaAdAccountId);
   const [isEditingRating, setIsEditingRating] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [clientSelectorOpen, setClientSelectorOpen] = useState(false);
@@ -176,6 +178,34 @@ export const ClientHeader = ({
         </div>
       </div>
       <div className="flex items-center gap-2">
+        {/* Turns red when the client's ad funds are nearly out, so the low
+            balance is visible without opening the budget tracker. */}
+        <Button
+          variant={runway?.isLow ? "destructive" : "outline"}
+          size="sm"
+          className={cn(runway?.isLow && "animate-pulse")}
+          title={
+            runway?.isLow
+              ? `Low funds: ${runway.minDaysRemaining} day${
+                  runway.minDaysRemaining === 1 ? "" : "s"
+                } of budget remaining`
+              : "Open the budget tracker"
+          }
+          onClick={() =>
+            window.open(
+              "https://budget-tracker-95f4e.web.app/",
+              "_blank",
+              "noopener,noreferrer"
+            )
+          }
+        >
+          {runway?.isLow ? (
+            <AlertTriangle className="h-4 w-4 mr-2" />
+          ) : (
+            <Bell className="h-4 w-4 mr-2" />
+          )}
+          {runway?.isLow ? `${runway.minDaysRemaining}d funds left` : "Alert"}
+        </Button>
         {canAddDailyData && (
           <Button
             variant="outline"
