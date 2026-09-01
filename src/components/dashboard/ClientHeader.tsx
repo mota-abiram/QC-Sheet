@@ -12,7 +12,44 @@ import { cn } from "@/lib/utils";
 import { useState, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { useFundsRunway } from "@/hooks/useFundsRunway";
+import { useFundsRunway, PlatformFunds } from "@/hooks/useFundsRunway";
+
+const BUDGET_TRACKER_URL = "https://budget-tracker-95f4e.web.app/";
+
+// Neutral unless that platform is genuinely low: an unmatched client, an
+// unreachable feed or a platform the client doesn't run all leave the button
+// quiet rather than showing a misleading all-clear.
+const FundsAlertButton = ({
+  label,
+  funds,
+}: {
+  label: string;
+  funds: PlatformFunds | null | undefined;
+}) => {
+  const isLow = funds?.isLow ?? false;
+  const days = funds?.daysRemaining;
+
+  return (
+    <Button
+      variant={isLow ? "destructive" : "outline"}
+      size="sm"
+      className={cn(isLow && "animate-pulse")}
+      title={
+        isLow
+          ? `${label}: ${days} day${days === 1 ? "" : "s"} of funds remaining`
+          : `${label} funds — open the budget tracker`
+      }
+      onClick={() => window.open(BUDGET_TRACKER_URL, "_blank", "noopener,noreferrer")}
+    >
+      {isLow ? (
+        <AlertTriangle className="h-4 w-4 mr-2" />
+      ) : (
+        <Bell className="h-4 w-4 mr-2" />
+      )}
+      {isLow ? `${label} ${days}d` : label}
+    </Button>
+  );
+};
 
 interface ClientHeaderProps {
   client: Client;
@@ -38,7 +75,12 @@ export const ClientHeader = ({
   // team_lead, or the client's pod manager) — account managers and other
   // roles with client access can view but can't write performance data.
   const canAddDailyData = isAdmin() || isPerformanceTeam() || isTeamLead() || isPodManager();
-  const runway = useFundsRunway(client.googleAdsCustomerId, client.metaAdAccountId);
+  const runway = useFundsRunway(
+    client.googleAdsCustomerId,
+    client.metaAdAccountId,
+    client.name,
+    client.displayName
+  );
   const [isEditingRating, setIsEditingRating] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [clientSelectorOpen, setClientSelectorOpen] = useState(false);
@@ -178,34 +220,11 @@ export const ClientHeader = ({
         </div>
       </div>
       <div className="flex items-center gap-2">
-        {/* Turns red when the client's ad funds are nearly out, so the low
-            balance is visible without opening the budget tracker. */}
-        <Button
-          variant={runway?.isLow ? "destructive" : "outline"}
-          size="sm"
-          className={cn(runway?.isLow && "animate-pulse")}
-          title={
-            runway?.isLow
-              ? `Low funds: ${runway.minDaysRemaining} day${
-                  runway.minDaysRemaining === 1 ? "" : "s"
-                } of budget remaining`
-              : "Open the budget tracker"
-          }
-          onClick={() =>
-            window.open(
-              "https://budget-tracker-95f4e.web.app/",
-              "_blank",
-              "noopener,noreferrer"
-            )
-          }
-        >
-          {runway?.isLow ? (
-            <AlertTriangle className="h-4 w-4 mr-2" />
-          ) : (
-            <Bell className="h-4 w-4 mr-2" />
-          )}
-          {runway?.isLow ? `${runway.minDaysRemaining}d funds left` : "Alert"}
-        </Button>
+        {/* One button per ad platform, each turning red when that platform's
+            funds are nearly out, so the low balance is visible without opening
+            the budget tracker. */}
+        <FundsAlertButton label="Google" funds={runway?.google} />
+        <FundsAlertButton label="Meta" funds={runway?.meta} />
         {canAddDailyData && (
           <Button
             variant="outline"

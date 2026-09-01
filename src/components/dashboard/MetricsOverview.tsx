@@ -27,6 +27,12 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const [siteVisitsInput, setSiteVisitsInput] = useState("");
   const [savingSiteVisits, setSavingSiteVisits] = useState(false);
 
+  // Positive % has no API source either — the team enters it from the client's
+  // own feedback on lead quality.
+  const [isEditingPositive, setIsEditingPositive] = useState(false);
+  const [positiveInput, setPositiveInput] = useState("");
+  const [savingPositive, setSavingPositive] = useState(false);
+
   useEffect(() => {
     const fetchSiteVisits = async () => {
       if (!client.id) return;
@@ -66,6 +72,27 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       setIsEditingSiteVisits(false);
     } finally {
       setSavingSiteVisits(false);
+    }
+  };
+
+  const positivePercentage = client.scope.positivePercentage ?? null;
+
+  const startEditingPositive = () => {
+    setPositiveInput(positivePercentage !== null ? String(positivePercentage) : "");
+    setIsEditingPositive(true);
+  };
+
+  const savePositive = async () => {
+    if (!onUpdateScope) return;
+    const parsed = positiveInput.trim() === "" ? undefined : Number(positiveInput);
+    if (parsed !== undefined && (isNaN(parsed) || parsed < 0 || parsed > 100)) return;
+
+    setSavingPositive(true);
+    try {
+      await onUpdateScope({ ...client.scope, positivePercentage: parsed });
+      setIsEditingPositive(false);
+    } finally {
+      setSavingPositive(false);
     }
   };
 
@@ -109,15 +136,24 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const budgetDiffVariant: Variant = budgetDifference > 0 ? "destructive" : budgetDifference < 0 ? "warning" : "default";
   const budgetDiffLabel = budgetDifference > 0 ? "Underspent" : budgetDifference < 0 ? "Overspent" : "On track";
 
-  // Lead Over/Under = Actual-to-date − MTD Target.
-  const leadDifference = metrics.avgDailyLeads * daysTillYesterday - leadMTDTarget;
+  // Lead Over/Under = Actual-to-date − MTD Target. Use the same actual figure
+  // the "Lead MTD" card shows — metrics.avgDailyLeads is leads ÷ *days with
+  // data*, so rescaling it by calendar days elapsed inflates the actual
+  // whenever some days have no entries yet.
+  const leadDifference = metrics.totalLeads - leadMTDTarget;
   const leadDiffVariant: Variant = leadDifference < 0 ? "destructive" : leadDifference > 0 ? "success" : "default";
   const leadDiffLabel = leadDifference < 0 ? "Under Target" : leadDifference > 0 ? "Over Target" : "On track";
 
-  // CPL Over/Under = MTD actual CPL vs MTD Target CPL. Lower is good (cheaper leads).
-  const cplDiff = cplMTDTarget !== null && cplMTD !== null ? cplMTD - cplMTDTarget : null;
-  const cplDiffVariant: Variant = cplDiff === null ? "default" : cplDiff > 0 ? "destructive" : cplDiff < 0 ? "success" : "default";
-  const cplDiffLabel = cplDiff === null ? "—" : cplDiff > 0 ? "Over Target" : cplDiff < 0 ? "Under Target" : "On track";
+  // CPL MTD is judged directly against CPL MTD Target: at or under target is
+  // good (green), over target is bad (red). Lower CPL = cheaper leads.
+  const cplMTDVariant: Variant =
+    cplMTDTarget === null || cplMTD === null ? "default" : cplMTD <= cplMTDTarget ? "success" : "destructive";
+  const cplMTDLabel =
+    cplMTDTarget === null || cplMTD === null
+      ? "Spend ÷ Leads"
+      : cplMTD <= cplMTDTarget
+        ? "At or under target"
+        : "Over target";
 
   // Site Visits Over/Under = Actual − MTD Target. More visits than target is good.
   const svDiff = svMTDTarget !== null && totalSiteVisits !== null ? totalSiteVisits - svMTDTarget : null;
@@ -181,6 +217,61 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     </Card>
   );
 
+  const positivePercentageCard = (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-medium text-muted-foreground flex items-center justify-between">
+          Positive %
+          {onUpdateScope && !isEditingPositive && (
+            <button
+              type="button"
+              onClick={startEditingPositive}
+              className="text-muted-foreground hover:text-foreground"
+              aria-label="Edit positive percentage"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {isEditingPositive ? (
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              autoFocus
+              value={positiveInput}
+              onChange={(e) => setPositiveInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") savePositive();
+                if (e.key === "Escape") setIsEditingPositive(false);
+              }}
+              className="h-9"
+              disabled={savingPositive}
+            />
+            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={savePositive} disabled={savingPositive}>
+              <Check className="h-4 w-4" />
+            </Button>
+            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={() => setIsEditingPositive(false)} disabled={savingPositive}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="text-2xl font-bold text-foreground">
+              {positivePercentage !== null ? `${positivePercentage}%` : "—"}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {positivePercentage !== null ? "Manually entered" : "Not entered yet"}
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
       {/* Row 1 — Target */}
@@ -232,7 +323,12 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       {/* Row 3 — MTD (actual) */}
       <MetricCard title="Budget MTD" value={formatCurrency(metrics.amountSpent)} subtitle="Amount Spent" />
       <MetricCard title="Lead MTD" value={metrics.totalLeads.toLocaleString()} subtitle="Leads generated" />
-      <MetricCard title="CPL MTD" value={cplMTD !== null ? formatCurrency(cplMTD) : "—"} subtitle="Spend ÷ Leads" />
+      <MetricCard
+        title="CPL MTD"
+        value={cplMTD !== null ? formatCurrency(cplMTD) : "—"}
+        subtitle={cplMTDLabel}
+        variant={cplMTDVariant}
+      />
       {siteVisitsMTDCard}
       <MetricCard
         title="CPSV MTD"
@@ -253,12 +349,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
         subtitle={metrics.targetLeads > 0 ? `${leadDiffLabel} · ${daysTillYesterday} days elapsed` : "No target set"}
         variant={metrics.targetLeads > 0 ? leadDiffVariant : undefined}
       />
-      <MetricCard
-        title="CPL Over / Under"
-        value={cplDiff !== null ? formatCurrency(Math.abs(cplDiff)) : "—"}
-        subtitle={cplDiff !== null ? cplDiffLabel : "No target set"}
-        variant={cplDiff !== null ? cplDiffVariant : undefined}
-      />
+      {positivePercentageCard}
       <MetricCard
         title="Site Visits Over / Under"
         value={svDiff !== null ? Math.round(Math.abs(svDiff)) : "—"}

@@ -24,6 +24,8 @@ interface PlatformRunway {
 interface RunwayClient {
   googleAdsCustomerId: string | null;
   metaAdAccountIds: string[];
+  /** SHA-256 of the lowercased, alphanumeric-only client name. */
+  nameHash: string | null;
   platforms: Partial<Record<"google" | "meta", PlatformRunway>>;
   minDaysRemaining: number | null;
 }
@@ -62,24 +64,67 @@ const digits = (value?: string | null) => {
   return only.length > 0 ? only : null;
 };
 
-export interface FundsRunway {
-  /** Lowest runway across the client's prepaid Google/Meta accounts. */
-  minDaysRemaining: number | null;
+/**
+ * Fallback join key for Sheets-fed clients, which store no ad account ID at
+ * all. Must stay byte-identical to nameHash() in the funds tracker's
+ * runwayStatus.ts: lowercase, drop everything non-alphanumeric, SHA-256, hex.
+ */
+const hashName = async (name?: string | null): Promise<string | null> => {
+  const normalised = (name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!normalised) return null;
+  // crypto.subtle needs a secure context; http:// on a LAN IP has none.
+  if (!globalThis.crypto?.subtle) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalised));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+};
+
+export interface PlatformFunds extends PlatformRunway {
   isLow: boolean;
-  google: PlatformRunway | null;
-  meta: PlatformRunway | null;
+}
+
+export interface FundsRunway {
+  google: PlatformFunds | null;
+  meta: PlatformFunds | null;
   /** False when no budget-tracker client matches this client's ad accounts. */
   matched: boolean;
 }
 
 /**
- * Runway for one trackr client, matched to the budget tracker on ad account ID.
- * Returns null while loading, on failure, or when the feed has no match — every
- * one of those means "no alert", so the button just stays neutral.
+ * Postpaid accounts bill against an unlimited budget order, so they report zero
+ * days forever and must never alert.
+ */
+const toPlatformFunds = (platform?: PlatformRunway | null): PlatformFunds | null => {
+  if (!platform) return null;
+  return {
+    ...platform,
+    isLow:
+      platform.accountType !== "postpaid" &&
+      platform.daysRemaining !== null &&
+      platform.daysRemaining < LOW_FUNDS_DAYS,
+  };
+};
+
+/** Worst runway wins, so an ambiguous match never hides a low balance. */
+const worstOf = (candidates: RunwayClient[]): RunwayClient | undefined =>
+  candidates.length > 0
+    ? candidates.reduce((worst, c) =>
+        (c.minDaysRemaining ?? Infinity) < (worst.minDaysRemaining ?? Infinity) ? c : worst
+      )
+    : undefined;
+
+/**
+ * Runway for one trackr client, matched to the budget tracker on ad account ID,
+ * falling back to a hash of the client name. Returns null while loading, on
+ * failure, or when the feed has no match — every one of those means "no alert",
+ * so the button just stays neutral.
  */
 export const useFundsRunway = (
   googleAdsCustomerId?: string,
-  metaAdAccountId?: string
+  metaAdAccountId?: string,
+  name?: string,
+  displayName?: string
 ): FundsRunway | null => {
   const [runway, setRunway] = useState<FundsRunway | null>(null);
 
@@ -87,53 +132,42 @@ export const useFundsRunway = (
     const google = digits(googleAdsCustomerId);
     const meta = digits(metaAdAccountId);
 
-    if (!google && !meta) {
+    if (!google && !meta && !name && !displayName) {
       setRunway(null);
       return;
     }
 
     let cancelled = false;
 
-    fetchRunway()
-      .then((data) => {
+    Promise.all([fetchRunway(), hashName(name), hashName(displayName)])
+      .then(([data, hashedName, hashedDisplayName]) => {
         if (cancelled) return;
 
         // Google customer IDs are one-to-one with a funds-tracker client, but
         // one Meta ad account is often shared by several of them, so a Meta
-        // match can be ambiguous. Prefer the Google match; fall back to Meta
-        // and take the worst runway among the accounts sharing it, which is
-        // the safe direction to err for an alert.
+        // match can be ambiguous. Name hashes can collide across a client's
+        // several projects too. Prefer the Google match, then Meta, then name.
         const byGoogle = google
           ? data.clients.find((c) => c.googleAdsCustomerId === google)
           : undefined;
         const byMeta = meta
           ? data.clients.filter((c) => c.metaAdAccountIds.includes(meta))
           : [];
+        const hashes = [hashedName, hashedDisplayName].filter(Boolean);
+        const byName = data.clients.filter(
+          (c) => c.nameHash && hashes.includes(c.nameHash)
+        );
 
-        const match =
-          byGoogle ??
-          (byMeta.length > 0
-            ? byMeta.reduce((worst, c) =>
-                (c.minDaysRemaining ?? Infinity) < (worst.minDaysRemaining ?? Infinity) ? c : worst
-              )
-            : undefined);
+        const match = byGoogle ?? worstOf(byMeta) ?? worstOf(byName);
 
         if (!match) {
-          setRunway({
-            minDaysRemaining: null,
-            isLow: false,
-            google: null,
-            meta: null,
-            matched: false,
-          });
+          setRunway({ google: null, meta: null, matched: false });
           return;
         }
 
         setRunway({
-          minDaysRemaining: match.minDaysRemaining,
-          isLow: match.minDaysRemaining !== null && match.minDaysRemaining < LOW_FUNDS_DAYS,
-          google: match.platforms.google ?? null,
-          meta: match.platforms.meta ?? null,
+          google: toPlatformFunds(match.platforms.google),
+          meta: toPlatformFunds(match.platforms.meta),
           matched: true,
         });
       })
@@ -146,7 +180,7 @@ export const useFundsRunway = (
     return () => {
       cancelled = true;
     };
-  }, [googleAdsCustomerId, metaAdAccountId]);
+  }, [googleAdsCustomerId, metaAdAccountId, name, displayName]);
 
   return runway;
 };

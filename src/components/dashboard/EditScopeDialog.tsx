@@ -42,7 +42,14 @@ export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities,
 
   useEffect(() => {
     if (scope) {
-      setFormData(scope);
+      const googleLeads = scope.googleCPL > 0 ? Math.round(scope.googleBudget / scope.googleCPL) : 0;
+      const metaLeads = scope.metaCPL > 0 ? Math.round(scope.metaBudget / scope.metaCPL) : 0;
+      setFormData({
+        ...scope,
+        googleLeads,
+        metaLeads,
+        target: googleLeads + metaLeads,
+      });
     }
   }, [scope]);
 
