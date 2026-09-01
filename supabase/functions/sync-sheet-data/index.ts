@@ -475,13 +475,17 @@ Deno.serve(async (req) => {
           const month = date.getMonth() + 1;
           const year = date.getFullYear();
 
+          // Look up by (client_id, date) only — that's daily_performance's
+          // UNIQUE constraint. Including month/year here made a row whose
+          // month column disagreed with its own date invisible to this query:
+          // the lookup missed, the insert below then hit the unique constraint
+          // and failed, so such a row could never be corrected. month/year are
+          // re-derived from the date on write instead.
           const { data: existing } = await supabaseClient
             .from('daily_performance')
             .select('id, google_spend, google_leads, meta_spend, meta_leads')
             .eq('client_id', clientId)
             .eq('date', parsedDate)
-            .eq('month', month)
-            .eq('year', year)
             .maybeSingle();
 
           const dailyRow = buildDailyRow(
@@ -494,7 +498,7 @@ Deno.serve(async (req) => {
           if (existing) {
             const { error: writeError } = await supabaseClient
               .from('daily_performance')
-              .update(dailyRow)
+              .update({ month, year, ...dailyRow })
               .eq('id', existing.id);
             if (writeError) {
               console.error(`Update failed for line ${lineNum} (${parsedDate}):`, writeError.message);
@@ -504,9 +508,9 @@ Deno.serve(async (req) => {
           } else {
             const { error: writeError } = await supabaseClient
               .from('daily_performance')
-              .insert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow });
+              .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
             if (writeError) {
-              console.error(`Insert failed for line ${lineNum} (${parsedDate}):`, writeError.message);
+              console.error(`Write failed for line ${lineNum} (${parsedDate}):`, writeError.message);
               writeErrors++;
               return;
             }
@@ -565,8 +569,6 @@ Deno.serve(async (req) => {
           .select('id, google_spend, google_leads, meta_spend, meta_leads')
           .eq('client_id', clientId)
           .eq('date', parsedDate)
-          .eq('month', month)
-          .eq('year', year)
           .maybeSingle();
 
         const dailyRow = buildDailyRow(
@@ -579,7 +581,7 @@ Deno.serve(async (req) => {
         if (existing) {
           const { error: writeError } = await supabaseClient
             .from('daily_performance')
-            .update(dailyRow)
+            .update({ month, year, ...dailyRow })
             .eq('id', existing.id);
           if (writeError) {
             console.error(`Update failed for row ${i + 3} (${parsedDate}):`, writeError.message);
@@ -589,9 +591,9 @@ Deno.serve(async (req) => {
         } else {
           const { error: writeError } = await supabaseClient
             .from('daily_performance')
-            .insert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow });
+            .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
           if (writeError) {
-            console.error(`Insert failed for row ${i + 3} (${parsedDate}):`, writeError.message);
+            console.error(`Write failed for row ${i + 3} (${parsedDate}):`, writeError.message);
             writeErrors++;
             continue;
           }
