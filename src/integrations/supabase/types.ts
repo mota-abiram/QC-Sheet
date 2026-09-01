@@ -129,6 +129,7 @@ export type Database = {
           hotstar_spend: number | null
           id: string
           manual_site_visits: number | null
+          positive_percentage: number | null
           meta_budget: number
           meta_budget_percentage: number
           meta_cpl: number
@@ -157,6 +158,7 @@ export type Database = {
           hotstar_spend?: number | null
           id?: string
           manual_site_visits?: number | null
+          positive_percentage?: number | null
           meta_budget?: number
           meta_budget_percentage?: number
           meta_cpl?: number
@@ -185,6 +187,7 @@ export type Database = {
           hotstar_spend?: number | null
           id?: string
           manual_site_visits?: number | null
+          positive_percentage?: number | null
           meta_budget?: number
           meta_budget_percentage?: number
           meta_cpl?: number
@@ -915,6 +918,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      carry_forward_client_scopes: {
+        Args: {
+          p_client_id?: string | null
+          p_month?: number | null
+          p_year?: number | null
+        }
+        Returns: number
+      }
       has_client_access: {
         Args: { _client_id: string; _user_id: string }
         Returns: boolean

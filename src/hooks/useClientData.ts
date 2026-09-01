@@ -111,6 +111,19 @@ export const useClientData = () => {
     const currentYear = now.getFullYear();
     const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
 
+    // Make sure every client has this month's budget before reading scopes:
+    // budgets carry forward from the previous month unless someone has already
+    // changed them. This is idempotent and a no-op once the nightly job (or an
+    // earlier visit) has already filled the month in.
+    const { error: carryError } = await supabase.rpc('carry_forward_client_scopes', {
+      p_month: currentMonth,
+      p_year: currentYear,
+    });
+
+    if (carryError) {
+      console.error('Error carrying budgets forward:', carryError);
+    }
+
     const { data: clientsData, error } = await supabase
       .from('clients')
       .select('*')

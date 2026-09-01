@@ -2,6 +2,16 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { ClientScope, DailyPerformance, MarketingActivity, ContentTargets } from '@/types/dashboard';
 
+// Budgets carry forward, so a month that has no scope row of its own inherits
+// the previous month's budget/targets. Past months are left alone — an empty
+// month that has already gone by is history, not a month waiting to be filled.
+const isPastMonth = (month: number, year: number) => {
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+  return year < currentYear || (year === currentYear && month < currentMonth);
+};
+
 export const useMonthlyData = (clientId: string | undefined, month: number, year: number) => {
   // All useState hooks first
   const [scope, setScope] = useState<ClientScope | null>(null);
@@ -34,18 +44,44 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
     }
 
     // Fetch scope for the month
-    const { data: scopeData, error: scopeError } = await supabase
-      .from('client_scopes')
-      .select('*')
-      .eq('client_id', clientId)
-      .eq('month', month)
-      .eq('year', year)
-      .maybeSingle();
+    const fetchScopeRow = async () => {
+      const { data, error } = await supabase
+        .from('client_scopes')
+        .select('*')
+        .eq('client_id', clientId)
+        .eq('month', month)
+        .eq('year', year)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Error fetching scope:', error);
+      }
+
+      return data;
+    };
+
+    let scopeData = await fetchScopeRow();
 
     if (isStale()) return;
 
-    if (scopeError) {
-      console.error('Error fetching scope:', scopeError);
+    // No scope of its own yet: carry the previous month's budget forward. A
+    // nightly job does this for every client, but doing it here too means a
+    // dashboard opened before that job runs (or a client whose previous month
+    // was filled in late) still shows the carried budget right away.
+    if (!scopeData && !isPastMonth(month, year)) {
+      const { error: carryError } = await supabase.rpc('carry_forward_client_scopes', {
+        p_month: month,
+        p_year: year,
+        p_client_id: clientId,
+      });
+
+      if (carryError) {
+        console.error('Error carrying budget forward:', carryError);
+      } else {
+        scopeData = await fetchScopeRow();
+      }
+
+      if (isStale()) return;
     }
 
     if (scopeData) {
@@ -70,6 +106,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
         costPerSiteVisitTarget: Number(scopeData.cost_per_site_visit_target) || 0,
         manualSiteVisits: scopeData.manual_site_visits ?? undefined,
         hotstarSpend: scopeData.hotstar_spend ?? undefined,
+        positivePercentage: scopeData.positive_percentage ?? undefined,
       });
     } else {
       setScope(null);
@@ -243,6 +280,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
           cost_per_site_visit_target: updates.costPerSiteVisitTarget || 0,
           manual_site_visits: updates.manualSiteVisits ?? null,
           hotstar_spend: updates.hotstarSpend ?? null,
+          positive_percentage: updates.positivePercentage ?? null,
         })
         .eq('id', existing.id);
 
@@ -272,6 +310,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
         cost_per_site_visit_target: updates.costPerSiteVisitTarget || 0,
         manual_site_visits: updates.manualSiteVisits ?? null,
         hotstar_spend: updates.hotstarSpend ?? null,
+        positive_percentage: updates.positivePercentage ?? null,
       }]);
 
       if (error) throw error;
