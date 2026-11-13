@@ -130,52 +130,58 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const cpsvDiffLabel = cpsvDiff === null ? "—" : cpsvDiff > 0 ? "Over Target" : cpsvDiff < 0 ? "Under Target" : "On track";
 
   const siteVisitsMTDCard = (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground flex items-center justify-between">
-          Site Visits MTD
-          {onUpdateScope && !isEditingSiteVisits && (
-            <button
-              type="button"
-              onClick={startEditingSiteVisits}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label="Edit site visits"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {isEditingSiteVisits ? (
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              min={0}
-              autoFocus
-              value={siteVisitsInput}
-              onChange={(e) => setSiteVisitsInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") saveSiteVisits();
-                if (e.key === "Escape") setIsEditingSiteVisits(false);
-              }}
-              className="h-9"
-              disabled={savingSiteVisits}
-            />
-            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={saveSiteVisits} disabled={savingSiteVisits}>
-              <Check className="h-4 w-4" />
-            </Button>
-            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={() => setIsEditingSiteVisits(false)} disabled={savingSiteVisits}>
-              <X className="h-4 w-4" />
-            </Button>
+    <Card className="rounded-card border border-hairline bg-white shadow-level1 transition-all duration-200 hover:shadow-level2 hover:-translate-y-0.5">
+      <CardContent className="p-5 flex flex-col justify-between h-full">
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-neutralx-secondary">
+              Site Visits MTD
+            </span>
+            {onUpdateScope && !isEditingSiteVisits && (
+              <button
+                type="button"
+                onClick={startEditingSiteVisits}
+                className="w-7 h-7 rounded-full bg-hover flex items-center justify-center text-neutralx-secondary hover:text-ink transition-colors"
+                aria-label="Edit site visits"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            )}
           </div>
-        ) : (
-          <>
-            <div className="text-2xl font-bold text-foreground">{totalSiteVisits ?? "—"}</div>
-            <p className="text-xs text-muted-foreground mt-1">
+          {isEditingSiteVisits ? (
+            <div className="flex items-center gap-2 mt-1">
+              <Input
+                type="number"
+                min={0}
+                autoFocus
+                value={siteVisitsInput}
+                onChange={(e) => setSiteVisitsInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") saveSiteVisits();
+                  if (e.key === "Escape") setIsEditingSiteVisits(false);
+                }}
+                className="h-8 text-sm"
+                disabled={savingSiteVisits}
+              />
+              <Button size="icon" variant="ghost" className="h-8 w-8 rounded-full shrink-0" onClick={saveSiteVisits} disabled={savingSiteVisits}>
+                <Check className="h-3.5 w-3.5 text-success" />
+              </Button>
+              <Button size="icon" variant="ghost" className="h-8 w-8 rounded-full shrink-0" onClick={() => setIsEditingSiteVisits(false)} disabled={savingSiteVisits}>
+                <X className="h-3.5 w-3.5 text-danger" />
+              </Button>
+            </div>
+          ) : (
+            <div className="text-2xl sm:text-3xl font-extrabold tracking-tight font-display text-ink tnum">
+              {totalSiteVisits ?? "—"}
+            </div>
+          )}
+        </div>
+        {!isEditingSiteVisits && (
+          <div className="mt-3 pt-2.5 border-t border-hairline/60">
+            <p className="text-xs text-neutralx-secondary font-medium leading-relaxed">
               {client.scope.manualSiteVisits !== undefined ? "Manually entered" : "From weekly meetings"}
             </p>
-          </>
+          </div>
         )}
       </CardContent>
     </Card>

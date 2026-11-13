@@ -115,91 +115,103 @@ export const PerformanceTable = ({ dailyPerformance, clientName, scope }: Perfor
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <Card className="transition-shadow duration-200 hover:shadow-md">
-        <CardHeader>
+      <Card className="rounded-card border border-hairline bg-white shadow-level1 transition-shadow duration-200 hover:shadow-level2">
+        <CardHeader className="p-5 cursor-pointer">
           <CollapsibleTrigger className="w-full group">
             <div className="flex items-center justify-between">
-              <CardTitle className="transition-colors group-hover:text-primary">Daily Performance</CardTitle>
-              <ChevronDown
-                className={`h-5 w-5 transition-transform duration-200 text-muted-foreground group-hover:text-primary ${isOpen ? 'rotate-180' : ''}`}
-              />
+              <div className="flex items-center gap-2.5">
+                <span className="w-2 h-2 rounded-full bg-gold" />
+                <CardTitle className="font-display font-bold text-base text-ink transition-colors group-hover:text-gold-deep">
+                  Daily Performance Log
+                </CardTitle>
+                <span className="text-xs text-neutralx-secondary font-medium">
+                  ({filteredPerformance.length} days recorded)
+                </span>
+              </div>
+              <div className="w-8 h-8 rounded-full bg-hover flex items-center justify-center text-neutralx-secondary group-hover:text-ink transition-all">
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+                />
+              </div>
             </div>
           </CollapsibleTrigger>
         </CardHeader>
         <CollapsibleContent>
-          <CardContent>
-            <div className="overflow-x-auto">
+          <CardContent className="p-0 border-t border-hairline">
+            <div className="overflow-x-auto scroll-x">
               <Table>
                 <TableHeader>
-                  <TableRow>
-                    <TableHead className="min-w-[180px]">Date</TableHead>
-                    <TableHead className="text-right">Google Spend</TableHead>
-                    <TableHead className="text-right">Google Leads</TableHead>
-                    <TableHead className="text-right">Google CPL</TableHead>
-                    <TableHead className="text-right">Meta Spend</TableHead>
-                    <TableHead className="text-right">Meta Leads</TableHead>
-                    <TableHead className="text-right">Meta CPL</TableHead>
-                    <TableHead className="text-right">Total Spend</TableHead>
-                    <TableHead className="text-right">Total Leads</TableHead>
-                    <TableHead className="text-right">Avg CPL</TableHead>
-                    <TableHead className="text-right">Action</TableHead>
+                  <TableRow className="border-b border-hairline bg-white">
+                    <TableHead className="th-brand min-w-[160px]">Date</TableHead>
+                    <TableHead className="th-brand text-right">Google Spend</TableHead>
+                    <TableHead className="th-brand text-right">Google Leads</TableHead>
+                    <TableHead className="th-brand text-right">Google CPL</TableHead>
+                    <TableHead className="th-brand text-right">Meta Spend</TableHead>
+                    <TableHead className="th-brand text-right">Meta Leads</TableHead>
+                    <TableHead className="th-brand text-right">Meta CPL</TableHead>
+                    <TableHead className="th-brand text-right">Total Spend</TableHead>
+                    <TableHead className="th-brand text-right">Total Leads</TableHead>
+                    <TableHead className="th-brand text-right">Avg CPL</TableHead>
+                    <TableHead className="th-brand text-right w-24">Action</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredPerformance.map((day) => (
-                    <TableRow key={day.date}>
-                      <TableCell className="font-medium">
+                    <TableRow key={day.date} className="row-brand">
+                      <TableCell className="td-brand font-semibold text-ink">
                         {formatDate(day.date)}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right">
                         {hasData(day) ? formatCurrency(day.googleSpend) : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right font-medium">
                         {hasData(day) ? day.googleLeads : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right text-neutralx-secondary">
                         {hasData(day) ? formatCurrency(day.googleCPL) : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right">
                         {hasData(day) ? formatCurrency(day.metaSpend) : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right font-medium">
                         {hasData(day) ? day.metaLeads : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right text-neutralx-secondary">
                         {hasData(day) ? formatCurrency(day.metaCPL) : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right font-bold text-ink">
                         {hasData(day) ? formatCurrency(day.googleSpend + day.metaSpend) : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right font-bold text-ink">
                         {hasData(day) ? day.googleLeads + day.metaLeads : "—"}
                       </TableCell>
-                      <TableCell className="text-right font-semibold">
+                      <TableCell className="td-brand text-right font-bold text-gold-deep">
                         {hasData(day) ? formatCurrency(day.averageCPL) : "—"}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="td-brand text-right">
                         {hasData(day) && (
                           <div className="flex items-center justify-end gap-1">
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="icon"
+                              className="w-7 h-7 rounded-full hover:bg-hover"
                               onClick={() => handleCopy(day)}
                               title="Copy report text"
                             >
                               {copiedDate === day.date ? (
-                                <Check className="h-4 w-4 text-success" />
+                                <Check className="h-3.5 w-3.5 text-success" />
                               ) : (
-                                <Copy className="h-4 w-4" />
+                                <Copy className="h-3.5 w-3.5 text-neutralx-secondary hover:text-ink" />
                               )}
                             </Button>
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="icon"
+                              className="w-7 h-7 rounded-full hover:bg-hover text-neutralx-secondary hover:text-success"
                               onClick={() => handleShare(day)}
                               title="Share on WhatsApp"
                             >
-                              <Share2 className="h-4 w-4" />
+                              <Share2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
                         )}

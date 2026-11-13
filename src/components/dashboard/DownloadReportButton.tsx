@@ -100,14 +100,18 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       try {
         const dmBase64 = await loadImageAsBase64(dmLogoLight);
         doc.addImage(dmBase64, 'PNG', pageW - 55, 6, 45, 18);
-      } catch (_) { }
+      } catch (err) {
+        console.warn('Could not load DM logo for PDF export:', err);
+      }
 
       // Client Logo (if available)
       if (clientData?.logo_url) {
         try {
           const clientBase64 = await loadImageAsBase64(clientData.logo_url);
           doc.addImage(clientBase64, 'PNG', 10, 6, 40, 18);
-        } catch (_) { }
+        } catch (err) {
+          console.warn('Could not load client logo for PDF export:', err);
+        }
       }
 
       // Title area

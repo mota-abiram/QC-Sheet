@@ -2,60 +2,51 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ============================================================
-   Design system — "Modern SaaS" refresh
-   All colors are HSL. Yellow stays the hero accent; the rest of
-   the palette moves from flat grayscale to a softly-tinted,
-   depth-driven look (Linear/Stripe-style): warm off-white light
-   mode, rich blue-black dark mode, glassy elevation, Inter type.
-   ============================================================ */
-
 @layer base {
   :root {
-    /* Brand Colors */
-    --brand-green: 145 74% 42%;
-    --brand-blue: 199 89% 48%;
-    --brand-orange: 24 94% 53%;
-    --brand-purple: 262 60% 58%;
-    --brand-yellow: 46 100% 47%;
+    --rail: 264px;
+    --rail-collapsed: 76px;
 
-    /* Warm off-white canvas instead of flat white */
-    --background: 45 30% 98%;
-    --foreground: 240 10% 8%;
+    /* MOJO QC Brand Palette - Light Editorial Canvas */
+    --canvas: #F5F4EF;
+    --background: 45 18% 95%; /* #F5F4EF */
+    --foreground: 260 8% 7%;  /* #111013 Deep Charcoal Ink */
 
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 8%;
+    --card: 0 0% 100%;        /* #FFFFFF */
+    --card-foreground: 260 8% 7%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 8%;
+    --popover-foreground: 260 8% 7%;
 
-    --primary: 46 100% 47%;
-    --primary-foreground: 240 10% 8%;
+    --primary: 47 100% 47%;    /* #F0BC00 Signature Mojo Gold */
+    --primary-foreground: 260 8% 7%; /* Dark text on Gold */
 
-    --highlight: 46 100% 85%;
-    --highlight-foreground: 240 10% 8%;
+    --highlight: 52 98% 67%;   /* #FEEA59 Gold Bright */
+    --highlight-foreground: 260 8% 7%;
 
-    --secondary: 45 20% 94%;
-    --secondary-foreground: 240 8% 20%;
+    --secondary: 45 14% 93%;   /* #F0EFEA Warm Hover */
+    --secondary-foreground: 260 8% 7%;
 
-    --muted: 45 15% 93%;
-    --muted-foreground: 240 5% 42%;
+    --muted: 45 14% 93%;       /* #F0EFEA */
+    --muted-foreground: 250 3% 43%; /* #6B6A70 Neutral Secondary */
 
-    --accent: 46 100% 91%;
-    --accent-foreground: 240 10% 8%;
+    --accent: 45 100% 92%;     /* #FFF4D6 Gold Tint */
+    --accent-foreground: 260 8% 7%;
 
-    --destructive: 0 78% 55%;
+    --destructive: 0 68% 54%;  /* #D93D3D */
     --destructive-foreground: 0 0% 100%;
 
-    --success: 152 65% 40%;
+    --success: 146 67% 37%;    /* #1F9D55 */
     --success-foreground: 0 0% 100%;
 
-    --warning: 26 90% 48%;
+    --warning: 33 100% 33%;    /* #A85D00 */
     --warning-foreground: 0 0% 100%;
 
-    --border: 45 12% 88%;
-    --input: 45 12% 86%;
-    --ring: 46 100% 47%;
+    --hairline: #E7E6E1;
+    --border: 50 10% 89%;      /* #E7E6E1 Hairline */
+    --input: 50 10% 89%;
+    --hover: #F0EFEA;
+    --ring: 47 100% 47%;
 
     --radius: 0.75rem;
     --radius-sm: 0.5rem;
@@ -63,145 +54,364 @@
     --radius-lg: 1rem;
     --radius-xl: 1.25rem;
 
-    /* Elevation — layered, soft, slightly warm */
-    --shadow-sm: 0 1px 2px 0 hsl(240 10% 8% / 0.04), 0 1px 1px -1px hsl(240 10% 8% / 0.03);
-    --shadow-md: 0 6px 16px -4px hsl(240 10% 8% / 0.08), 0 2px 6px -2px hsl(240 10% 8% / 0.05);
-    --shadow-lg: 0 16px 40px -8px hsl(240 10% 8% / 0.14), 0 4px 12px -4px hsl(240 10% 8% / 0.06);
-    --shadow-glow: 0 0 0 1px hsl(var(--primary) / 0.25), 0 4px 24px -4px hsl(var(--primary) / 0.25);
+    --shadow-sm: 0 1px 2px rgba(17,16,19,0.04);
+    --shadow-md: 0 4px 16px -2px rgba(17,16,19,0.08);
+    --shadow-lg: 0 12px 32px -8px rgba(17,16,19,0.18);
+    --shadow-glow: 0 0 0 3px rgba(240,188,0,0.30);
 
-    --chart-1: 145 74% 42%;
-    --chart-2: 199 89% 48%;
-    --chart-3: 24 94% 53%;
-    --chart-4: 262 60% 58%;
-    --chart-5: 46 100% 47%;
+    --chart-1: 47 100% 47%;    /* #F0BC00 Mojo Gold (Google Ads) */
+    --chart-2: 217 100% 51%;   /* #0866FF Official Meta Blue */
+    --chart-3: 146 67% 37%;    /* Green */
+    --chart-4: 0 68% 54%;      /* Red */
+    --chart-5: 38 100% 36%;    /* Amber */
 
-    --sidebar-background: 45 30% 98%;
-    --sidebar-foreground: 240 10% 8%;
-    --sidebar-primary: 145 74% 42%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 45 15% 93%;
-    --sidebar-accent-foreground: 240 10% 8%;
-    --sidebar-border: 45 12% 88%;
-    --sidebar-ring: 145 74% 42%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 260 8% 7%;
+    --sidebar-primary: 47 100% 47%;
+    --sidebar-primary-foreground: 260 8% 7%;
+    --sidebar-accent: 45 14% 93%;
+    --sidebar-accent-foreground: 260 8% 7%;
+    --sidebar-border: 50 10% 89%;
+    --sidebar-ring: 47 100% 47%;
   }
 
   .dark {
-    /* Rich blue-black instead of pure black — lets elevation read */
-    --background: 240 10% 5%;
-    --foreground: 40 20% 95%;
+    /* MOJO QC Brand Palette - Night Mode / Architectural Obsidian */
+    --canvas: #0E0D12;
+    --background: 260 18% 6%; /* #0E0D12 Deep Warm Obsidian Canvas */
+    --foreground: 45 20% 96%; /* #F5F4F0 Crisp Warm White */
 
-    --card: 240 8% 8%;
-    --card-foreground: 40 20% 95%;
+    --card: 260 14% 10%;      /* #17161D Elevated Obsidian Card */
+    --card-foreground: 45 20% 96%;
 
-    --popover: 240 8% 9%;
-    --popover-foreground: 40 20% 95%;
+    --popover: 260 14% 12%;   /* #1D1C24 Dropdowns, Dialogs & Flyouts */
+    --popover-foreground: 45 20% 96%;
 
-    --primary: 46 100% 50%;
-    --primary-foreground: 240 10% 5%;
+    --primary: 47 100% 47%;    /* #F0BC00 Signature Gold */
+    --primary-foreground: 260 8% 7%; /* Dark text on Gold! */
 
-    --highlight: 46 100% 70%;
-    --highlight-foreground: 240 10% 5%;
+    --highlight: 52 98% 67%;   /* #FEEA59 */
+    --highlight-foreground: 260 8% 7%;
 
-    --secondary: 240 6% 13%;
-    --secondary-foreground: 40 15% 90%;
+    --secondary: 260 12% 15%;  /* #24222B Secondary Surface */
+    --secondary-foreground: 45 20% 96%;
 
-    --muted: 240 6% 13%;
-    --muted-foreground: 240 5% 62%;
+    --muted: 260 12% 14%;      /* #222029 */
+    --muted-foreground: 250 6% 65%; /* #9E9CA7 Soft Readable Muted */
 
-    --accent: 46 80% 20%;
-    --accent-foreground: 46 100% 88%;
+    --accent: 260 12% 17%;     /* #2A2833 */
+    --accent-foreground: 45 20% 96%;
 
-    --destructive: 0 70% 50%;
+    --destructive: 0 72% 56%;  /* #E5484D */
     --destructive-foreground: 0 0% 100%;
 
-    --success: 152 60% 45%;
-    --success-foreground: 240 10% 5%;
+    --success: 146 60% 45%;    /* #22C55E */
+    --success-foreground: 0 0% 100%;
 
-    --warning: 26 90% 55%;
-    --warning-foreground: 240 10% 5%;
+    --warning: 38 92% 50%;     /* #F59E0B */
+    --warning-foreground: 0 0% 100%;
 
-    --border: 240 6% 16%;
-    --input: 240 6% 18%;
-    --ring: 46 100% 50%;
+    --hairline: #2D2B35;       /* Crisp Subdued Border */
+    --border: 260 10% 19%;     /* #2D2B35 */
+    --input: 260 10% 21%;      /* #32303C */
+    --hover: #222028;          /* #222028 Hover Surface */
+    --ring: 47 100% 47%;
 
-    /* Elevation — black shadows vanish on near-black, so depth comes
-       from a faint light ring + a yellow-tinted glow at higher levels */
-    --shadow-sm: 0 0 0 1px hsl(0 0% 100% / 0.05);
-    --shadow-md: 0 6px 20px -6px hsl(240 20% 2% / 0.7), 0 0 0 1px hsl(0 0% 100% / 0.07);
-    --shadow-lg: 0 20px 48px -12px hsl(240 20% 2% / 0.8), 0 0 0 1px hsl(0 0% 100% / 0.09);
-    --shadow-glow: 0 0 0 1px hsl(var(--primary) / 0.35), 0 4px 28px -4px hsl(var(--primary) / 0.3);
+    --shadow-sm: 0 1px 3px rgba(0,0,0,0.45);
+    --shadow-md: 0 4px 20px -2px rgba(0,0,0,0.65);
+    --shadow-lg: 0 12px 36px -8px rgba(0,0,0,0.85);
+    --shadow-glow: 0 0 0 3px rgba(240,188,0,0.35);
 
-    --chart-1: 145 70% 50%;
-    --chart-2: 199 89% 55%;
-    --chart-3: 24 94% 58%;
-    --chart-4: 262 65% 66%;
-    --chart-5: 46 100% 52%;
+    /* Charts in dark mode: High-contrast palette */
+    --chart-1: 47 100% 47%;    /* #F0BC00 Gold */
+    --chart-2: 217 100% 58%;   /* #2B82FE Meta Blue */
+    --chart-3: 142 71% 45%;    /* #22C55E Emerald */
+    --chart-4: 0 84% 60%;      /* #F43F5E Coral/Rose */
+    --chart-5: 280 84% 65%;    /* #A855F7 Purple */
 
-    --sidebar-background: 240 10% 4%;
-    --sidebar-foreground: 40 20% 95%;
-    --sidebar-primary: 145 70% 50%;
-    --sidebar-primary-foreground: 240 10% 5%;
-    --sidebar-accent: 240 6% 11%;
-    --sidebar-accent-foreground: 40 20% 95%;
-    --sidebar-border: 240 6% 16%;
-    --sidebar-ring: 145 70% 50%;
+    --sidebar-background: 260 14% 10%;
+    --sidebar-foreground: 45 20% 96%;
+    --sidebar-primary: 47 100% 47%;
+    --sidebar-primary-foreground: 260 8% 7%;
+    --sidebar-accent: 260 12% 15%;
+    --sidebar-accent-foreground: 45 20% 96%;
+    --sidebar-border: 260 10% 19%;
+    --sidebar-ring: 47 100% 47%;
   }
-}
 
-@layer base {
   * {
-    @apply border-border;
+    border-color: hsl(var(--border));
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    text-rendering: optimizeLegibility;
+    margin: 0;
+    padding: 0;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-feature-settings: 'cv05', 'ss01';
+    -webkit-font-smoothing: antialiased;
   }
 
-  h1, h2, h3, h4 {
-    @apply tracking-tight;
+  ::selection {
+    background: #FEEA59;
+    color: #111013;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom surface utilities — intentionally OUTSIDE @layer so Tailwind's
-   content scanner can never tree-shake the complex selectors (.dark .app-bg). */
+@layer components {
+  .card-brand {
+    @apply bg-white dark:bg-[#17161D] rounded-card border border-hairline shadow-level1;
+  }
+  .card-pad {
+    @apply p-6;
+  }
+  .btn-mojo {
+    @apply inline-flex items-center justify-center gap-2 rounded-full text-sm font-semibold
+           transition-all active:scale-[.98] disabled:opacity-40 disabled:pointer-events-none
+           focus-visible:outline-none focus-visible:shadow-focus select-none;
+  }
+  .btn-primary {
+    @apply btn-mojo bg-gold text-[#111013] px-5 py-2.5 hover:bg-gold-bright shadow-level1 font-bold;
+  }
+  .btn-ghost {
+    @apply btn-mojo bg-white dark:bg-[#17161D] text-ink dark:text-[#F5F4F0] px-5 py-2.5 border border-hairline hover:bg-hover shadow-level1;
+  }
+  .btn-dark {
+    @apply btn-mojo bg-ink text-white px-5 py-2.5 hover:bg-ink-soft shadow-level1 dark:bg-[#26242F] dark:border dark:border-[#3A3845] dark:text-[#F5F4F0] dark:hover:bg-[#32303D];
+  }
+  .btn-icon {
+    @apply btn-mojo w-10 h-10 bg-white dark:bg-[#17161D] border border-hairline text-ink dark:text-[#F5F4F0] hover:bg-hover shadow-level1;
+  }
+  .field {
+    @apply h-11 w-full rounded-field bg-white dark:bg-[#131217] border border-hairline px-4 text-sm text-ink dark:text-[#F5F4F0]
+           placeholder:text-neutralx-secondary dark:placeholder:text-[#797782] transition-shadow
+           focus:outline-none focus:border-ink dark:focus:border-gold focus:shadow-focus;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-badge border transition-colors whitespace-nowrap select-none;
+  }
+  .chip-off {
+    @apply chip bg-white dark:bg-[#17161D] border-hairline text-neutralx-secondary dark:text-[#9E9CA7] hover:bg-hover hover:text-ink dark:hover:text-[#F5F4F0];
+  }
+  .chip-on {
+    @apply chip bg-gold border-gold text-[#111013] font-bold shadow-sm;
+  }
+  .th-brand {
+    @apply text-table-header uppercase text-neutralx-secondary text-left px-5 h-10 whitespace-nowrap bg-white dark:bg-[#1A1922] dark:text-[#9E9CA7] font-semibold;
+  }
+  .td-brand {
+    @apply text-table-body text-ink dark:text-[#F5F4F0] px-5 py-3.5 align-middle tnum;
+  }
+  .row-brand {
+    @apply border-b border-hairline last:border-0 transition-colors hover:bg-hover h-[52px];
+  }
+  .badge-brand {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-badge border font-medium select-none;
+  }
+  .badge-success {
+    @apply badge-brand bg-success-tint text-success border-success/20 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30;
+  }
+  .badge-danger {
+    @apply badge-brand bg-danger-tint text-danger border-danger/20 dark:bg-rose-500/15 dark:text-rose-400 dark:border-rose-500/30;
+  }
+  .badge-warning {
+    @apply badge-brand bg-warning-tint text-warning border-warning/20 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30;
+  }
+  .badge-info {
+    @apply badge-brand bg-info-tint text-ink border-hairline dark:bg-[#222028] dark:text-[#F5F4F0] dark:border-[#33313D];
+  }
+  .badge-gold {
+    @apply badge-brand bg-gold-tint text-gold-deep border-gold/30 dark:bg-gold/15 dark:text-[#FEEA59] dark:border-gold/35;
+  }
+  .label-micro {
+    @apply text-badge uppercase tracking-[0.06em] text-neutralx-secondary dark:text-[#9E9CA7] font-semibold;
+  }
+  .mono {
+    @apply font-mono text-codex text-neutralx-secondary dark:text-[#9E9CA7];
+  }
+  .scroll-x {
+    scrollbar-width: thin;
+  }
+  .scroll-x::-webkit-scrollbar {
+    height: 6px;
+  }
+  .scroll-x::-webkit-scrollbar-thumb {
+    background: #DEDCD5;
+    border-radius: 99px;
+  }
+  .dark .scroll-x::-webkit-scrollbar-thumb {
+    background: #363442;
+  }
+}
 
-/* Ambient page canvas — subtle yellow aurora glow, replaces flat
-   bg-background on page roots so every screen has gentle depth. */
+/* Page canvas background — Warm stone/paper backdrop in light, Deep obsidian in dark */
 .app-bg {
-  background-color: hsl(var(--background));
-  background-image:
-    radial-gradient(900px circle at 12% -8%, hsl(var(--primary) / 0.07), transparent 55%),
-    radial-gradient(1100px circle at 92% 115%, hsl(var(--primary) / 0.05), transparent 55%);
-  background-attachment: fixed;
-}
-.dark .app-bg {
-  background-image:
-    radial-gradient(900px circle at 12% -8%, hsl(var(--primary) / 0.09), transparent 55%),
-    radial-gradient(1100px circle at 92% 115%, hsl(262 60% 58% / 0.06), transparent 55%);
+  background-color: var(--canvas, #F5F4EF);
+  min-height: 100vh;
 }
 
-/* Glassy surface for hero/summary panels */
+/* Glassy editorial surface */
 .glass {
-  background-color: hsl(var(--card) / 0.72);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid hsl(var(--border) / 0.7);
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--hairline, #E7E6E1);
+}
+.dark .glass {
+  background-color: rgba(23, 22, 29, 0.92);
+  border: 1px solid #2D2B35;
 }
 
-/* Gradient headline text */
+/* Text styling */
 .text-gradient {
-  background-image: linear-gradient(
-    120deg,
-    hsl(var(--foreground)) 30%,
-    hsl(var(--primary)) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: #111013;
+}
+.dark .text-gradient {
+  color: #F5F4F0;
 }
 
-.shadow-glow {
-  box-shadow: var(--shadow-glow);
+/* Loading animations */
+@keyframes mojoBreathe {
+  0% { transform: scale(0.92); opacity: 0.7; }
+  50% { transform: scale(1.05); opacity: 1; filter: drop-shadow(0 8px 24px rgba(240, 188, 0, 0.35)); }
+  100% { transform: scale(0.92); opacity: 0.7; }
 }
+.animate-mojo-breathe {
+  animation: mojoBreathe 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* ============================================================
+   Night Mode / Dark Surface Precision Styles
+   ============================================================ */
+.dark body {
+  background-color: #0E0D12;
+  color: #F5F4F0;
+}
+
+.dark .app-bg {
+  background-color: #0E0D12;
+}
+
+/* Base card surfaces */
+.dark .bg-white {
+  background-color: #17161D !important;
+  color: #F5F4F0;
+}
+
+/* Structural Hairlines */
+.dark .border-hairline {
+  border-color: #2D2B35 !important;
+}
+
+.dark * {
+  border-color: #2D2B35;
+}
+
+/* Hover surfaces */
+.dark .bg-hover {
+  background-color: #222028 !important;
+  color: #F5F4F0;
+}
+
+/* General body typography: headings and text-ink turn crisp off-white */
+.dark .text-ink {
+  color: #F5F4F0;
+}
+
+.dark .text-neutralx-secondary {
+  color: #9E9CA7 !important;
+}
+
+.dark .text-neutralx-muted {
+  color: #797782 !important;
+}
+
+/* CRITICAL: Any Gold CTA, active chip, or yellow surface MUST retain high-contrast dark text */
+.dark .bg-gold,
+.dark .bg-gold-bright,
+.dark .btn-primary {
+  background-color: #F0BC00 !important;
+  color: #111013 !important;
+}
+
+.dark .bg-gold *,
+.dark .bg-gold-bright *,
+.dark .btn-primary *,
+.dark .chip-on,
+.dark .chip-on * {
+  color: #111013 !important;
+}
+
+/* Form inputs in dark mode */
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark textarea {
+  background-color: #131217 !important;
+  border-color: #2D2B35 !important;
+  color: #F5F4F0 !important;
+}
+.dark input:focus,
+.dark textarea:focus {
+  border-color: #F0BC00 !important;
+  box-shadow: 0 0 0 2px rgba(240, 188, 0, 0.3) !important;
+}
+
+/* Header bar in dark mode */
+.dark header {
+  background-color: rgba(23, 22, 29, 0.94) !important;
+  border-color: #2D2B35 !important;
+}
+
+/* High-contrast gold accents on dark surfaces */
+.dark .text-gold-deep {
+  color: #FEEA59 !important;
+}
+
+/* Popovers, Dialogs, Dropdowns */
+.dark [data-radix-popper-content-wrapper] > div,
+.dark [role="dialog"],
+.dark [role="menu"] {
+  background-color: #1A1922 !important;
+  border-color: #33313D !important;
+  color: #F5F4F0 !important;
+}
+
+/* Dropdown menu items */
+.dark [role="menuitem"]:hover,
+.dark [role="menuitemfocus"],
+.dark [role="option"]:hover,
+.dark [data-highlighted] {
+  background-color: #26242F !important;
+  color: #F5F4F0 !important;
+}
+
+/* Tabs list and trigger in dark mode */
+.dark [role="tablist"] {
+  background-color: #17161D !important;
+  border-color: #2D2B35 !important;
+}
+
+.dark [role="tab"][data-state="active"] {
+  background-color: #F0BC00 !important;
+  color: #111013 !important;
+  font-weight: 700 !important;
+}
+
+.dark [role="tab"]:not([data-state="active"]) {
+  color: #9E9CA7 !important;
+}
+.dark [role="tab"]:not([data-state="active"]):hover {
+  color: #F5F4F0 !important;
+  background-color: #222028 !important;
+}
+
+

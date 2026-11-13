@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ArrowLeft, Search, Plus, Trash2, Edit, Check, X, Users, LayoutGrid, List, ChevronDown, ChevronRight } from "lucide-react";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { TableSkeleton, ListSkeleton, PageHeaderSkeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
+import { Navbar } from "@/components/Navbar";
 import { useActivityTypes, useClientActivityTypes, ActivityType } from "@/hooks/useActivityTypes";
 import { useClientData } from "@/hooks/useClientData";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,7 +39,7 @@ import {
 
 const ActivityManagement = () => {
   const navigate = useNavigate();
-  const { user, loading: authLoading, isAdmin, isPodManager, managedPodIds } = useAuth();
+  const { user, loading: authLoading, isAdmin, isPodManager, managedPodIds, userRoles } = useAuth();
   const { activityTypes, addActivityType, updateActivityType, deleteActivityType, loading: loadingTypes } = useActivityTypes();
   const { clients, loading: loadingClients } = useClientData();
   
@@ -69,7 +70,7 @@ const ActivityManagement = () => {
   // Pod manager's client IDs
   const [podManagerClientIds, setPodManagerClientIds] = useState<string[]>([]);
 
-  const canManageActivities = isAdmin() || isPodManager();
+  const canManageActivities = isAdmin() || isPodManager() || userRoles.includes("pod_manager");
 
   useEffect(() => {
     if (!authLoading) {
@@ -295,47 +296,62 @@ const ActivityManagement = () => {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <LoadingSpinner text="Checking permissions..." size="lg" />
+      <div className="min-h-screen app-bg flex flex-col">
+        <Navbar />
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+          <PageHeaderSkeleton />
+          <TableSkeleton rows={6} cols={3} />
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen app-bg">
-      <div className="container mx-auto py-6 px-4 max-w-7xl">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => navigate("/")}>
-              <ArrowLeft className="h-5 w-5" />
-            </Button>
-            <div>
-              <h1 className="text-2xl font-bold">Marketing Activities</h1>
-              <p className="text-sm text-muted-foreground">
-                {activityTypes.length} activities • {totalAssignments} assignments
-              </p>
+    <div className="min-h-screen app-bg flex flex-col">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+        {/* Editorial Header Banner */}
+        <div className="bg-white rounded-card border border-hairline p-6 sm:p-8 shadow-level1 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-gold" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
+                Deliverables & Scope
+              </span>
             </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
+              Marketing Activity Architecture
+            </h1>
+            <p className="text-sm text-neutralx-secondary">
+              Configure content deliverable scopes, assign target volumes to client portfolios, and track production.
+            </p>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-3 shrink-0">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-neutralx-secondary" />
               <Input
-                placeholder="Search..."
+                placeholder="Search activities..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 w-64"
+                className="pl-10 w-[240px] h-10 rounded-full text-xs"
               />
             </div>
+            <span className="badge-info text-xs">
+              {activityTypes.length} Types · {totalAssignments} Assignments
+            </span>
           </div>
         </div>
 
-        <Tabs defaultValue="overview" className="space-y-4">
-          <TabsList className={`grid w-full max-w-lg ${isAdmin() ? 'grid-cols-3' : 'grid-cols-2'}`}>
-            <TabsTrigger value="overview">By Activity</TabsTrigger>
-            <TabsTrigger value="clients">By Client</TabsTrigger>
-            {isAdmin() && <TabsTrigger value="activities">Manage</TabsTrigger>}
-          </TabsList>
+        <Tabs defaultValue="overview" className="space-y-6">
+          <div className="flex items-center justify-start border-b border-hairline pb-4">
+            <TabsList className="h-11">
+              <TabsTrigger value="overview">By Activity</TabsTrigger>
+              <TabsTrigger value="clients">By Client</TabsTrigger>
+              {isAdmin() && <TabsTrigger value="activities">Manage Types</TabsTrigger>}
+            </TabsList>
+          </div>
 
           {/* Overview Tab */}
           <TabsContent value="overview" className="space-y-4">
@@ -360,7 +376,7 @@ const ActivityManagement = () => {
             </div>
 
             {loadingOverview || loadingTypes || loadingClients ? (
-              <LoadingSpinner text="Loading activities..." size="md" />
+              <TableSkeleton rows={5} cols={3} />
             ) : filteredOverview.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
@@ -469,7 +485,7 @@ const ActivityManagement = () => {
             </div>
 
             {loadingOverview || loadingClients ? (
-              <LoadingSpinner text="Loading clients..." size="md" />
+              <ListSkeleton count={5} />
             ) : visibleClients.filter(c => c.displayName.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
@@ -656,7 +672,7 @@ const ActivityManagement = () => {
             )}
 
             {loadingTypes ? (
-              <LoadingSpinner text="Loading..." size="sm" />
+              <TableSkeleton rows={4} cols={2} />
             ) : filteredActivities.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
@@ -734,75 +750,75 @@ const ActivityManagement = () => {
             )}
           </TabsContent>
         </Tabs>
-      </div>
 
-      {/* Assignment Dialog */}
-      <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Assign to Clients</DialogTitle>
-            <DialogDescription>
-              Select clients to assign this activity
-            </DialogDescription>
-          </DialogHeader>
+        {/* Assignment Dialog */}
+        <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
+          <DialogContent className="max-w-md rounded-panel border-hairline">
+            <DialogHeader>
+              <DialogTitle>Assign to Clients</DialogTitle>
+              <DialogDescription>
+                Select clients to assign this activity
+              </DialogDescription>
+            </DialogHeader>
 
-          <div className="space-y-4">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={clientSearch}
-                onChange={(e) => setClientSearch(e.target.value)}
-                placeholder="Search clients..."
-                className="pl-9"
-              />
+            <div className="space-y-4">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutralx-secondary" />
+                <Input
+                  value={clientSearch}
+                  onChange={(e) => setClientSearch(e.target.value)}
+                  placeholder="Search clients..."
+                  className="pl-9 h-10 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="select-all"
+                  checked={filteredClients.length > 0 && selectedClients.length === filteredClients.length}
+                  onCheckedChange={handleSelectAll}
+                />
+                <label htmlFor="select-all" className="text-xs font-semibold cursor-pointer text-ink">
+                  Select All ({filteredClients.length})
+                </label>
+              </div>
+
+              <ScrollArea className="h-[200px] border border-hairline rounded-field p-2 bg-white">
+                {filteredClients.length === 0 ? (
+                  <p className="text-neutralx-secondary text-center py-4 text-xs">No clients found</p>
+                ) : (
+                  <div className="space-y-1">
+                    {filteredClients.map((client) => (
+                      <div
+                        key={client.id}
+                        className="flex items-center gap-2 p-2 hover:bg-hover rounded-md cursor-pointer transition-colors"
+                        onClick={() => toggleClient(client.id)}
+                      >
+                        <Checkbox checked={selectedClients.includes(client.id)} />
+                        <span className="text-xs font-medium text-ink">{client.displayName}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </ScrollArea>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" size="sm" onClick={() => {
+                  setAssignDialogOpen(false);
+                  setPendingActivityId(null);
+                  setSelectedClients([]);
+                  setClientSearch("");
+                }} className="rounded-full">
+                  Cancel
+                </Button>
+                <Button size="sm" onClick={handleAssignToClients} disabled={selectedClients.length === 0} className="rounded-full bg-gold text-ink font-semibold hover:bg-gold-bright">
+                  Assign ({selectedClients.length})
+                </Button>
+              </div>
             </div>
-
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="select-all"
-                checked={filteredClients.length > 0 && selectedClients.length === filteredClients.length}
-                onCheckedChange={handleSelectAll}
-              />
-              <label htmlFor="select-all" className="text-sm font-medium cursor-pointer">
-                Select All ({filteredClients.length})
-              </label>
-            </div>
-
-            <ScrollArea className="h-[200px] border rounded-lg p-2">
-              {filteredClients.length === 0 ? (
-                <p className="text-muted-foreground text-center py-4 text-sm">No clients found</p>
-              ) : (
-                <div className="space-y-1">
-                  {filteredClients.map((client) => (
-                    <div
-                      key={client.id}
-                      className="flex items-center gap-2 p-2 hover:bg-muted rounded-md cursor-pointer"
-                      onClick={() => toggleClient(client.id)}
-                    >
-                      <Checkbox checked={selectedClients.includes(client.id)} />
-                      <span className="text-sm">{client.displayName}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </ScrollArea>
-
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => {
-                setAssignDialogOpen(false);
-                setPendingActivityId(null);
-                setSelectedClients([]);
-                setClientSearch("");
-              }}>
-                Cancel
-              </Button>
-              <Button onClick={handleAssignToClients} disabled={selectedClients.length === 0}>
-                Assign ({selectedClients.length})
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </DialogContent>
+        </Dialog>
+      </main>
     </div>
   );
 };

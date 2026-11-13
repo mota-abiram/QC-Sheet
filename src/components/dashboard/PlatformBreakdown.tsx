@@ -1,3 +1,4 @@
+import React from "react";
 import { Client, CalculatedMetrics } from "@/types/dashboard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency, formatPercent } from "@/utils/calculations";
@@ -27,56 +28,62 @@ export const PlatformBreakdown = ({ client, metrics }: PlatformBreakdownProps) =
     0
   );
 
-  const googlePercentSpent = (googleSpent / client.scope.googleBudget) * 100;
-  const metaPercentSpent = (metaSpent / client.scope.metaBudget) * 100;
+  const googlePercentSpent = client.scope.googleBudget > 0
+    ? (googleSpent / client.scope.googleBudget) * 100
+    : 0;
+  const metaPercentSpent = client.scope.metaBudget > 0
+    ? (metaSpent / client.scope.metaBudget) * 100
+    : 0;
 
   const actualGoogleCPL = googleLeads > 0 ? googleSpent / googleLeads : 0;
   const actualMetaCPL = metaLeads > 0 ? metaSpent / metaLeads : 0;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <Card className="border-l-4 border-l-brand-blue transition-shadow duration-200 hover:shadow-md">
-        <CardHeader>
+      {/* Google Ads Breakdown Card */}
+      <Card className="rounded-card border border-hairline bg-white shadow-level1 transition-all duration-200 hover:shadow-level2">
+        <CardHeader className="p-6 pb-4 border-b border-hairline/60">
           <CardTitle className="flex items-center justify-between">
-            <span>Google Ads</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {client.scope.googleBudgetPercentage}% of budget
+            <div className="flex items-center gap-2.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+              <span className="font-display font-bold text-lg text-ink">Google Ads</span>
+            </div>
+            <span className="badge-info text-xs">
+              {client.scope.googleBudgetPercentage}% of Budget
             </span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-6 space-y-5">
           <div>
-            <div className="flex justify-between text-sm mb-2">
-              <span className="text-muted-foreground">Budget</span>
-              <span className="font-semibold">
-                {formatCurrency(client.scope.googleBudget)}
+            <div className="flex justify-between text-xs font-semibold text-neutralx-secondary mb-1.5 uppercase tracking-wider">
+              <span>Budget Pacing</span>
+              <span className="tnum font-bold text-ink">
+                {formatCurrency(googleSpent)} / {formatCurrency(client.scope.googleBudget)}
               </span>
             </div>
-            <div className="flex justify-between text-sm mb-2">
-              <span className="text-muted-foreground">Spent</span>
-              <span className="font-semibold">
-                {formatCurrency(googleSpent)}
+            <Progress value={Math.min(googlePercentSpent, 100)} className="h-2 bg-hover" />
+            <div className="flex justify-between items-center text-xs text-neutralx-secondary mt-1.5 font-medium">
+              <span>{formatPercent(googlePercentSpent)} allocated</span>
+              <span className="tnum font-semibold text-ink">
+                {googlePercentSpent > 100 ? "Over budget" : `${(100 - googlePercentSpent).toFixed(1)}% remaining`}
               </span>
             </div>
-            <Progress value={googlePercentSpent} className="h-2" />
-            <p className="text-xs text-muted-foreground mt-1">
-              {formatPercent(googlePercentSpent)} used
-            </p>
           </div>
-          <div className="grid grid-cols-3 gap-4 pt-2 border-t">
+
+          <div className="grid grid-cols-3 gap-4 pt-4 border-t border-hairline/60">
             <div>
-              <p className="text-xs text-muted-foreground">Leads</p>
-              <p className="text-xl font-bold">{googleLeads}</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutralx-secondary">Leads</p>
+              <p className="text-xl font-extrabold font-display text-ink mt-0.5 tnum">{googleLeads}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Target CPL</p>
-              <p className="text-lg font-semibold">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutralx-secondary">Target CPL</p>
+              <p className="text-base font-bold font-display text-neutralx-secondary mt-0.5 tnum">
                 {formatCurrency(client.scope.googleCPL)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Actual CPL</p>
-              <p className="text-lg font-semibold">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutralx-secondary">Actual CPL</p>
+              <p className="text-base font-bold font-display text-gold-deep dark:text-[#FEEA59] mt-0.5 tnum">
                 {formatCurrency(actualGoogleCPL)}
               </p>
             </div>
@@ -84,48 +91,50 @@ export const PlatformBreakdown = ({ client, metrics }: PlatformBreakdownProps) =
         </CardContent>
       </Card>
 
-      <Card className="border-l-4 border-l-brand-purple transition-shadow duration-200 hover:shadow-md">
-        <CardHeader>
+      {/* Meta Ads Breakdown Card */}
+      <Card className="rounded-card border border-hairline bg-white shadow-level1 transition-all duration-200 hover:shadow-level2 dark:bg-[#17161D] dark:border-[#2D2B35]">
+        <CardHeader className="p-6 pb-4 border-b border-hairline/60 dark:border-[#2D2B35]/60">
           <CardTitle className="flex items-center justify-between">
-            <span>Meta Ads</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {client.scope.metaBudgetPercentage}% of budget
+            <div className="flex items-center gap-2.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#0866FF]" />
+              <span className="font-display font-bold text-lg text-ink dark:text-[#F5F4F0]">Meta Ads</span>
+            </div>
+            <span className="badge-info text-xs">
+              {client.scope.metaBudgetPercentage}% of Budget
             </span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-6 space-y-5">
           <div>
-            <div className="flex justify-between text-sm mb-2">
-              <span className="text-muted-foreground">Budget</span>
-              <span className="font-semibold">
-                {formatCurrency(client.scope.metaBudget)}
+            <div className="flex justify-between text-xs font-semibold text-neutralx-secondary dark:text-[#9E9CA7] mb-1.5 uppercase tracking-wider">
+              <span>Budget Pacing</span>
+              <span className="tnum font-bold text-ink dark:text-[#F5F4F0]">
+                {formatCurrency(metaSpent)} / {formatCurrency(client.scope.metaBudget)}
               </span>
             </div>
-            <div className="flex justify-between text-sm mb-2">
-              <span className="text-muted-foreground">Spent</span>
-              <span className="font-semibold">
-                {formatCurrency(metaSpent)}
+            <Progress value={Math.min(metaPercentSpent, 100)} className="h-2 bg-hover dark:bg-[#222028]" />
+            <div className="flex justify-between items-center text-xs text-neutralx-secondary dark:text-[#9E9CA7] mt-1.5 font-medium">
+              <span>{formatPercent(metaPercentSpent)} allocated</span>
+              <span className="tnum font-semibold text-ink dark:text-[#F5F4F0]">
+                {metaPercentSpent > 100 ? "Over budget" : `${(100 - metaPercentSpent).toFixed(1)}% remaining`}
               </span>
             </div>
-            <Progress value={metaPercentSpent} className="h-2" />
-            <p className="text-xs text-muted-foreground mt-1">
-              {formatPercent(metaPercentSpent)} used
-            </p>
           </div>
-          <div className="grid grid-cols-3 gap-4 pt-2 border-t">
+
+          <div className="grid grid-cols-3 gap-4 pt-4 border-t border-hairline/60 dark:border-[#2D2B35]/60">
             <div>
-              <p className="text-xs text-muted-foreground">Leads</p>
-              <p className="text-xl font-bold">{metaLeads}</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutralx-secondary dark:text-[#9E9CA7]">Leads</p>
+              <p className="text-xl font-extrabold font-display text-ink dark:text-[#F5F4F0] mt-0.5 tnum">{metaLeads}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Target CPL</p>
-              <p className="text-lg font-semibold">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutralx-secondary dark:text-[#9E9CA7]">Target CPL</p>
+              <p className="text-base font-bold font-display text-neutralx-secondary dark:text-[#9E9CA7] mt-0.5 tnum">
                 {formatCurrency(client.scope.metaCPL)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Actual CPL</p>
-              <p className="text-lg font-semibold">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutralx-secondary dark:text-[#9E9CA7]">Actual CPL</p>
+              <p className="text-base font-bold font-display text-gold-deep dark:text-[#FEEA59] mt-0.5 tnum">
                 {formatCurrency(actualMetaCPL)}
               </p>
             </div>

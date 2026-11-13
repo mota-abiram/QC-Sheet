@@ -200,6 +200,10 @@ export const PerformanceCharts = ({
               <YAxis className="text-xs" />
               <Tooltip
                 contentStyle={chartTooltipStyle}
+                formatter={(value: number, name: string) => [
+                  value !== undefined ? `${value} leads` : "—",
+                  name,
+                ]}
               />
               <Legend wrapperStyle={chartLegendStyle} />
               {/* Actual leads */}
@@ -226,7 +230,7 @@ export const PerformanceCharts = ({
                 cy="50%"
                 labelLine={false}
                 label={({ name, percent }) =>
-                  `${name}: ${(percent * 100).toFixed(0)}%`
+                  `${name}: ${typeof percent === "number" && !isNaN(percent) ? (percent * 100).toFixed(0) : 0}%`
                 }
                 outerRadius={100}
                 fill="hsl(var(--muted))"
@@ -238,7 +242,12 @@ export const PerformanceCharts = ({
               </Pie>
               <Tooltip
                 contentStyle={chartTooltipStyle}
+                formatter={(value: number, name: string) => [
+                  `₹${Number(value).toLocaleString("en-IN")}`,
+                  name,
+                ]}
               />
+              <Legend wrapperStyle={chartLegendStyle} />
             </PieChart>
           </ResponsiveContainer>
         </CardContent>

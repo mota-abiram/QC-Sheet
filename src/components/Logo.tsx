@@ -1,45 +1,48 @@
-import { useTheme } from "next-themes";
-import logoYellow from "@/assets/dmdark1.png";
-import logoWhite from "@/assets/dmlight1.png";
+import React from "react";
+import { BrandLockup, MojoMark } from "./BrandMark";
 import { cn } from "@/lib/utils";
+import officialLogo from "@/assets/logo.png";
 
 interface LogoProps {
   size?: "sm" | "md" | "lg";
   className?: string;
+  variant?: "lockup" | "image" | "mark";
+  subtitle?: string;
 }
 
-const sizeClasses = {
-  sm: "w-[120px] h-[54px]",
-  md: "w-[220px] h-[100px]",
-  lg: "w-[300px] h-[136px]",
-};
+export const Logo = ({
+  size = "md",
+  className,
+  variant = "lockup",
+  subtitle = "Quality Check Gateway",
+}: LogoProps) => {
+  if (variant === "mark") {
+    const markSizes = { sm: 20, md: 28, lg: 44 };
+    return <MojoMark size={markSizes[size]} className={className} />;
+  }
 
-export const Logo = ({ size = "md", className }: LogoProps) => {
-  // resolvedTheme (not theme) so a "system" preference still resolves to an
-  // actual light/dark value instead of leaving isDark ambiguous.
-  const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
-
-  return (
-    <div className={cn("flex items-center justify-center", className)}>
-      <div className={cn("relative overflow-hidden transition-transform duration-200", sizeClasses[size])}>
+  if (variant === "image") {
+    const imageSizes = {
+      sm: "h-8 max-w-[140px]",
+      md: "h-11 max-w-[180px]",
+      lg: "h-16 max-w-[240px]",
+    };
+    return (
+      <div className={cn("flex items-center justify-center", className)}>
         <img
-          src={logoYellow}
+          src={officialLogo}
           alt="Digital Mojo"
-          className={cn(
-            "absolute inset-0 w-full h-full object-contain transition-opacity duration-300 ease-in-out",
-            isDark ? "opacity-0" : "opacity-100"
-          )}
-        />
-        <img
-          src={logoWhite}
-          alt="Digital Mojo"
-          className={cn(
-            "absolute inset-0 w-full h-full object-contain transition-opacity duration-300 ease-in-out",
-            isDark ? "opacity-100" : "opacity-0"
-          )}
+          className={cn("object-contain", imageSizes[size])}
         />
       </div>
-    </div>
+    );
+  }
+
+  return (
+    <BrandLockup
+      badgeSize={size}
+      className={className}
+      subtitle={subtitle}
+    />
   );
 };

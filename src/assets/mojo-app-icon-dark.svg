@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <rect width="512" height="512" rx="154" fill="#111013" />
+  <g transform="translate(96, 152) scale(0.516)">
+    <g stroke="#FFE95C" stroke-linecap="round" stroke-width="186">
+      <path d="M190 100 L330 300" />
+      <path d="M425 100 L520 300" />
+    </g>
+    <ellipse cx="97" cy="300" rx="97" ry="92" fill="#FFE95C" />
+  </g>
+</svg>

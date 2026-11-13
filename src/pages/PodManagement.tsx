@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { ListSkeleton } from "@/components/ui/skeleton";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,6 +42,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
+import { Navbar } from "@/components/Navbar";
 import { WeeklyMeetingSection } from "@/components/pod-management/WeeklyMeetingSection";
 import { DailyMeetingSection } from "@/components/pod-management/DailyMeetingSection";
 import { MemberClientVisibility } from "@/components/pod-management/MemberClientVisibility";
@@ -275,38 +276,47 @@ const PodManagement = () => {
   const isReadOnly = !isAdmin() && !isTeamLead() && !isPodManager();
 
   return (
-    <div className="min-h-screen app-bg">
-      <div className="container mx-auto py-12 px-6">
-        <div className="flex items-center gap-4 mb-8">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/")}>
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-          <Logo size="sm" />
-          <div>
-            <h1 className="text-3xl font-bold">POD Management</h1>
-            <p className="text-muted-foreground">
-              Create and manage PODs with users and clients
+    <div className="min-h-screen app-bg flex flex-col">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+        {/* Editorial Header Banner */}
+        <div className="bg-white rounded-card border border-hairline p-6 sm:p-8 shadow-level1 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-gold" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
+                Team Alignment & Cadence
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
+              POD Operations & Standups
+            </h1>
+            <p className="text-sm text-neutralx-secondary">
+              Organize client portfolios into PODs, conduct daily syncs, and review weekly milestones.
             </p>
           </div>
         </div>
 
-        <Tabs defaultValue={canManagePods ? defaultTab : (defaultTab === "pods" ? "daily" : defaultTab)} className="w-full">
-          <TabsList className={`w-full grid mb-6 ${canManagePods ? 'grid-cols-3' : 'grid-cols-2'}`}>
-            {canManagePods && (
-              <TabsTrigger value="pods" className="flex items-center gap-2">
-                <Users className="h-4 w-4 shrink-0" />
-                <span className="truncate">Manage PODs</span>
+        <Tabs defaultValue={canManagePods ? defaultTab : (defaultTab === "pods" ? "daily" : defaultTab)} className="w-full space-y-6">
+          <div className="flex items-center justify-start border-b border-hairline pb-4">
+            <TabsList className="h-11">
+              {canManagePods && (
+                <TabsTrigger value="pods" className="flex items-center gap-2">
+                  <Users className="h-3.5 w-3.5 shrink-0" />
+                  <span>Manage PODs</span>
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="daily" className="flex items-center gap-2">
+                <ClipboardList className="h-3.5 w-3.5 shrink-0" />
+                <span>Daily Meetings</span>
               </TabsTrigger>
-            )}
-            <TabsTrigger value="daily" className="flex items-center gap-2">
-              <ClipboardList className="h-4 w-4 shrink-0" />
-              <span className="truncate">Daily Meetings</span>
-            </TabsTrigger>
-            <TabsTrigger value="meetings" className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 shrink-0" />
-              <span className="truncate">Weekly Meetings</span>
-            </TabsTrigger>
-          </TabsList>
+              <TabsTrigger value="meetings" className="flex items-center gap-2">
+                <Calendar className="h-3.5 w-3.5 shrink-0" />
+                <span>Weekly Meetings</span>
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
           <TabsContent value="pods">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -379,7 +389,7 @@ const PodManagement = () => {
             </CardHeader>
             <CardContent>
               {loading ? (
-                <LoadingSpinner text="Loading PODs..." size="md" />
+                <ListSkeleton count={4} />
               ) : visiblePods.length === 0 ? (
                 <EmptyState icon={Users} title="No PODs yet" description="Create your first POD to get started." />
               ) : (
@@ -619,6 +629,7 @@ const PodManagement = () => {
               onClientChange={(clientId) => setSharedClientId(clientId)}
               onPodChange={(podId) => setSharedPodId(podId)}
               sharedPodId={sharedPodId}
+              sharedClientId={sharedClientId}
             />
           </TabsContent>
 
@@ -633,6 +644,7 @@ const PodManagement = () => {
               onClientChange={(clientId) => setSharedClientId(clientId)}
               onPodChange={(podId) => setSharedPodId(podId)}
               sharedPodId={sharedPodId}
+              sharedClientId={sharedClientId}
             />
           </TabsContent>
         </Tabs>
@@ -688,7 +700,7 @@ const PodManagement = () => {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      </div>
+      </main>
     </div>
   );
 };

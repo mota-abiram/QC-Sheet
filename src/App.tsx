@@ -15,6 +15,7 @@ import PodManagement from "./pages/PodManagement";
 import NotFound from "./pages/NotFound";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const queryClient = new QueryClient();
 
@@ -24,21 +25,22 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
-        <ThemeToggle />
-        <HashRouter>
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/" element={<ProtectedRoute><Index /></ProtectedRoute>} />
-            <Route path="/dashboard/:clientId" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-            <Route path="/client-management" element={<ProtectedRoute><ClientManagement /></ProtectedRoute>} />
-            <Route path="/activity-management" element={<ProtectedRoute><ActivityManagement /></ProtectedRoute>} />
-            <Route path="/daily-data/:clientId" element={<ProtectedRoute><DailyDataEntry /></ProtectedRoute>} />
-            <Route path="/user-management" element={<ProtectedRoute><UserManagement /></ProtectedRoute>} />
-            <Route path="/pod-management" element={<ProtectedRoute><PodManagement /></ProtectedRoute>} />
-            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </HashRouter>
+        <ErrorBoundary>
+          <HashRouter>
+            <Routes>
+              <Route path="/login" element={<Login />} />
+              <Route path="/" element={<ProtectedRoute><Index /></ProtectedRoute>} />
+              <Route path="/dashboard/:clientId" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+              <Route path="/client-management" element={<ProtectedRoute><ClientManagement /></ProtectedRoute>} />
+              <Route path="/activity-management" element={<ProtectedRoute><ActivityManagement /></ProtectedRoute>} />
+              <Route path="/daily-data/:clientId" element={<ProtectedRoute><DailyDataEntry /></ProtectedRoute>} />
+              <Route path="/user-management" element={<ProtectedRoute><UserManagement /></ProtectedRoute>} />
+              <Route path="/pod-management" element={<ProtectedRoute><PodManagement /></ProtectedRoute>} />
+              {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </HashRouter>
+        </ErrorBoundary>
       </TooltipProvider>
     </ThemeProvider>
   </QueryClientProvider>

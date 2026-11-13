@@ -36,6 +36,7 @@ interface WeeklyMeetingSectionProps {
   onClientChange?: (clientId: string) => void;
   onPodChange?: (podId: string) => void;
   sharedPodId?: string;
+  sharedClientId?: string;
 }
 
 interface ActivityDeliverable {
@@ -59,7 +60,7 @@ interface MonthlyScope {
   costPerSiteVisitTarget: number;
 }
 
-export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClients, preSelectedClientId, readOnly = false, onClientChange, onPodChange, sharedPodId }: WeeklyMeetingSectionProps) => {
+export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClients, preSelectedClientId, readOnly = false, onClientChange, onPodChange, sharedPodId, sharedClientId }: WeeklyMeetingSectionProps) => {
   const navigate = useNavigate();
   const currentDate = new Date();
   const [selectedPodId, setSelectedPodId] = useState<string>(sharedPodId || "");
@@ -82,13 +83,15 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
 
   // Handle POD selection - filter clients based on selected POD
   useEffect(() => {
+    let cancelled = false;
     const filterClientsByPod = async () => {
       if (!selectedPodId) {
-        setPodFilteredClients(clients);
+        if (!cancelled) setPodFilteredClients(clients);
         return;
       }
 
       const podClientsList = await fetchPodClients(selectedPodId);
+      if (cancelled) return;
       const podClientIds = podClientsList.map(pc => pc.client_id);
       setPodFilteredClients(clients.filter(c => podClientIds.includes(c.id)));
       
@@ -99,7 +102,10 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     };
 
     filterClientsByPod();
-  }, [selectedPodId, clients, fetchPodClients, selectedClientId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPodId, clients, fetchPodClients]);
 
   useEffect(() => {
     if (preSelectedClientId) {
@@ -114,14 +120,24 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     }
   }, [sharedPodId]);
 
-  // Notify parent of changes
   useEffect(() => {
-    onClientChange?.(selectedClientId);
-  }, [selectedClientId]);
+    if (sharedClientId !== undefined && sharedClientId !== selectedClientId) {
+      setSelectedClientId(sharedClientId);
+    }
+  }, [sharedClientId]);
+
+  // Notify parent of changes only when actually changed
+  useEffect(() => {
+    if (selectedClientId && selectedClientId !== sharedClientId) {
+      onClientChange?.(selectedClientId);
+    }
+  }, [selectedClientId, sharedClientId, onClientChange]);
 
   useEffect(() => {
-    onPodChange?.(selectedPodId);
-  }, [selectedPodId]);
+    if (selectedPodId && selectedPodId !== sharedPodId) {
+      onPodChange?.(selectedPodId);
+    }
+  }, [selectedPodId, sharedPodId, onPodChange]);
 
   const { meetings, loading, upsertMeeting, getWeeksInMonth: getWeeks } = useWeeklyMeetings(
     selectedClientId,

@@ -10,11 +10,13 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { MarketingActivity } from "@/types/dashboard";
 import { useAuth } from "@/hooks/useAuth";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Navbar } from "@/components/Navbar";
 
 const DailyDataEntry = () => {
   const { clientId } = useParams();
   const navigate = useNavigate();
-  const { getClient } = useClientData();
+  const { getClient, loading: clientsLoading } = useClientData();
   const { toast } = useToast();
   const { loading: authLoading, isAdmin, isPerformanceTeam, isTeamLead, isPodManager } = useAuth();
   const client = clientId ? getClient(clientId) : null;
@@ -72,6 +74,27 @@ const DailyDataEntry = () => {
       setExistingData(data);
     }
   };
+
+  if (clientsLoading) {
+    return (
+      <div className="min-h-screen app-bg flex flex-col">
+        <Navbar />
+        <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+          <div className="bg-white dark:bg-[#17161D] rounded-card border border-hairline dark:border-[#2D2B35] p-6 sm:p-8 shadow-level1 space-y-4 animate-pulse">
+            <Skeleton className="h-6 w-48 rounded" />
+            <Skeleton className="h-4 w-72 rounded" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4">
+              <Skeleton className="h-11 rounded-field" />
+              <Skeleton className="h-11 rounded-field" />
+              <Skeleton className="h-11 rounded-field" />
+              <Skeleton className="h-11 rounded-field" />
+            </div>
+            <Skeleton className="h-10 w-36 rounded-full" />
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   if (!client) {
     return (
@@ -252,17 +275,36 @@ const DailyDataEntry = () => {
   };
 
   return (
-    <div className="min-h-screen app-bg">
-      <div className="container mx-auto py-8 px-6">
-        <div className="flex items-center gap-4 mb-8">
-          <Button variant="outline" onClick={() => navigate(`/dashboard/${clientId}`)}>
-            <ArrowLeft className="h-4 w-4 mr-2" />
+    <div className="min-h-screen app-bg flex flex-col">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {/* Editorial Header Banner */}
+        <div className="bg-white rounded-card border border-hairline p-6 sm:p-8 shadow-level1 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-gold" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
+                Manual Performance Entry
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
+              Daily Data Entry · {client?.displayName}
+            </h1>
+            <p className="text-sm text-neutralx-secondary">
+              Input verified daily ad spends, leads, and marketing activity outputs.
+            </p>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(`/dashboard/${clientId}`)}
+            className="h-10 px-5 rounded-full font-semibold shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4 mr-1.5" />
             Back to Dashboard
           </Button>
-          <div>
-            <h1 className="text-3xl font-bold">Daily Data Entry</h1>
-            <p className="text-muted-foreground">{client.displayName}</p>
-          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
@@ -529,7 +571,7 @@ const DailyDataEntry = () => {
             </CardContent>
           </Card>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

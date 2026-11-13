@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { DashboardPageSkeleton } from "@/components/ui/skeleton";
 import { MetricCardSkeletonGrid } from "@/components/dashboard/MetricCardSkeleton";
 import { useParams, useNavigate } from "react-router-dom";
 import { useClientData } from "@/hooks/useClientData";
@@ -27,7 +27,7 @@ import { ClientFormDialog } from "@/components/client-management/ClientFormDialo
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar, ClipboardList, Settings, Wallet, RefreshCw } from "lucide-react";
+import { Calendar, ClipboardList, Building2, Wallet, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 
 const Dashboard = () => {
@@ -184,11 +184,7 @@ const Dashboard = () => {
 
   // Early returns after all hooks
   if (clientsLoading) {
-    return (
-      <div className="min-h-screen app-bg flex items-center justify-center">
-        <LoadingSpinner text="Loading client data..." size="lg" />
-      </div>
-    );
+    return <DashboardPageSkeleton />;
   }
   
   if (!client) {
@@ -290,12 +286,20 @@ const Dashboard = () => {
         onSave={handleSaveClient}
       />
       
-      <div className="container mx-auto py-6 space-y-6 px-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-extrabold mb-2 text-gradient">{client.displayName}</h1>
-            <p className="text-muted-foreground">Quality Check</p>
-            <div className="mt-2">
+      <div className="max-w-7xl mx-auto py-8 space-y-6 px-4 sm:px-6">
+        {/* Editorial Client Banner */}
+        <div className="bg-white rounded-card border border-hairline p-6 shadow-level1 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-gold" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
+                Client Quality Check
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
+              {client.displayName}
+            </h1>
+            <div className="pt-1">
               <SyncStatusBar
                 clientId={client.id}
                 config={{
@@ -307,28 +311,35 @@ const Dashboard = () => {
               />
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <Logo size="sm" />
+
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="outline"
+              size="sm"
               onClick={() => navigate(`/pod-management?tab=daily-meetings&clientId=${client.id}`)}
+              className="font-semibold text-xs h-9 px-4 rounded-full"
             >
-              <ClipboardList className="h-4 w-4 mr-2" />
+              <ClipboardList className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
               Daily Meetings
             </Button>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => navigate(`/pod-management?tab=weekly-meetings&clientId=${client.id}`)}
+              className="font-semibold text-xs h-9 px-4 rounded-full"
             >
-              <Calendar className="h-4 w-4 mr-2" />
+              <Calendar className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
               Weekly Meetings
             </Button>
             {(isAdmin() || isPodManager()) && (
               <Button
                 variant="outline"
+                size="sm"
                 onClick={() => setEditDialogOpen(true)}
+                className="font-semibold text-xs h-9 px-4 rounded-full"
               >
-                <Settings className="h-4 w-4 mr-2" />
+                <Building2 className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
                 Edit Client
               </Button>
             )}
@@ -342,23 +353,31 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <Tabs defaultValue="performance"className="space-y-6">
-          <TabsList>
-            <TabsTrigger value="performance">Performance</TabsTrigger>
-            <TabsTrigger value="marketing">Marketing</TabsTrigger>
-            <TabsTrigger value="seo">SEO / GA4</TabsTrigger>
-          </TabsList>
+        <Tabs defaultValue="performance" className="space-y-6">
+          <div className="flex items-center justify-between flex-wrap gap-4 border-b border-hairline pb-4">
+            <TabsList className="h-11">
+              <TabsTrigger value="performance">Performance</TabsTrigger>
+              <TabsTrigger value="marketing">Marketing</TabsTrigger>
+              <TabsTrigger value="seo">SEO / GA4</TabsTrigger>
+            </TabsList>
+          </div>
 
-          <TabsContent value="performance" className="space-y-6">
+          <TabsContent value="performance" className="space-y-6 mt-0">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <MonthSelector
             month={selectedMonth}
             year={selectedYear}
             onMonthChange={handleMonthChange}
           />
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => syncMonthData(true)} disabled={isSyncing}>
-              <RefreshCw className={`h-4 w-4 mr-2 ${isSyncing ? 'animate-spin' : ''}`} />
+          <div className="flex items-center gap-2.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => syncMonthData(true)}
+              disabled={isSyncing}
+              className="h-9 px-4 rounded-full font-semibold"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isSyncing ? 'animate-spin text-gold' : 'text-neutralx-secondary'}`} />
               {isSyncing ? 'Syncing…' : 'Sync Data'}
             </Button>
             {scope && (

@@ -8,11 +8,12 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { ArrowLeft, Loader2, Trash2, Users, Edit, Search } from 'lucide-react';
+import { ArrowLeft, Loader2, Trash2, Users, Edit, Search, UserPlus, Shield } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { PageHeaderSkeleton, TableSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from '@/components/ui/empty-state';
+import { Navbar } from '@/components/Navbar';
 
 interface UserWithRole {
   id: string;
@@ -23,7 +24,7 @@ interface UserWithRole {
 
 const UserManagement = () => {
   const navigate = useNavigate();
-  const { user, isAdmin, isPodManager, managedPodIds, loading: authLoading } = useAuth();
+  const { user, isAdmin, isPodManager, managedPodIds, userRoles, loading: authLoading } = useAuth();
   const [users, setUsers] = useState<UserWithRole[]>([]);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
@@ -40,19 +41,22 @@ const UserManagement = () => {
   const [isUpdating, setIsUpdating] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const userIsAdmin = isAdmin();
+  const userIsPodManager = isPodManager() || userRoles.includes("pod_manager");
+
   useEffect(() => {
     if (!authLoading) {
       if (!user) {
         navigate('/login');
-      } else if (!isAdmin() && !isPodManager()) {
+      } else if (!userIsAdmin && !userIsPodManager) {
         toast.error('Access denied.');
         navigate('/');
       } else {
         fetchUsers();
-        if (!isAdmin()) fetchManagedPods();
+        if (!userIsAdmin) fetchManagedPods();
       }
     }
-  }, [user, authLoading, isAdmin, isPodManager, navigate]);
+  }, [user, authLoading, userIsAdmin, userIsPodManager, navigate]);
 
   const fetchManagedPods = async () => {
     const { data } = await supabase.from('pods').select('id, name').in('id', managedPodIds);
@@ -241,25 +245,50 @@ const UserManagement = () => {
 
   if (authLoading || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <LoadingSpinner text="Loading users..." size="lg" />
+      <div className="min-h-screen app-bg flex flex-col">
+        <Navbar />
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
+          <PageHeaderSkeleton />
+          <div className="bg-white dark:bg-[#17161D] rounded-card border border-hairline dark:border-[#2D2B35] p-6 sm:p-8 shadow-level1 space-y-4 animate-pulse">
+            <Skeleton className="h-6 w-48 rounded" />
+            <Skeleton className="h-4 w-72 rounded" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              <Skeleton className="h-11 rounded-field" />
+              <Skeleton className="h-11 rounded-field" />
+            </div>
+            <Skeleton className="h-10 w-32 rounded-full" />
+          </div>
+          <TableSkeleton rows={5} cols={5} />
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen app-bg p-6">
-      <div className="max-w-6xl mx-auto space-y-6">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-          <div>
-            <h1 className="text-3xl font-bold flex items-center gap-2">
-              <Users className="h-8 w-8" />
-              User Management
+    <div className="min-h-screen app-bg flex flex-col">
+      <Navbar />
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
+        {/* Editorial Header Banner */}
+        <div className="bg-white rounded-card border border-hairline p-6 sm:p-8 shadow-level1 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-gold" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
+                Access & Team
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
+              User & Role Management
             </h1>
-            <p className="text-muted-foreground">Create and manage team members</p>
+            <p className="text-sm text-neutralx-secondary">
+              Provision member access, assign POD responsibilities, and manage system roles.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="badge-info text-xs">
+              {users.length} Active Accounts
+            </span>
           </div>
         </div>
 
@@ -484,7 +513,7 @@ const UserManagement = () => {
             </form>
           </DialogContent>
         </Dialog>
-      </div>
+      </main>
     </div>
   );
 };
