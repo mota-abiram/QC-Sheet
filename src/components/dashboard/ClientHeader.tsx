@@ -14,7 +14,25 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useFundsRunway, PlatformFunds } from "@/hooks/useFundsRunway";
 
-const BUDGET_TRACKER_URL = "https://budget-tracker-95f4e.web.app/";
+// SpendFlow (the funds tracker). Override with VITE_FUNDS_TRACKER_URL to point
+// at a local SpendFlow (e.g. http://localhost:3000/) while developing.
+const BUDGET_TRACKER_URL = import.meta.env.VITE_FUNDS_TRACKER_URL || "https://spendflow.digitalmojo.in/";
+
+/**
+ * Deep link to this client's page (and platform tab) in the budget tracker.
+ * The tracker's /open route matches on these IDs/names behind its own sign-in
+ * and redirects to /clients/<slug>; trackr never learns the tracker's slug.
+ */
+export const budgetTrackerClientUrl = (client: Client, tab: "google" | "meta"): string => {
+  const url = new URL("open", BUDGET_TRACKER_URL);
+  if (client.googleAdsCustomerId) url.searchParams.set("google", client.googleAdsCustomerId);
+  if (client.metaAdAccountId) url.searchParams.set("meta", client.metaAdAccountId);
+  for (const name of new Set([client.name, client.displayName].filter(Boolean))) {
+    url.searchParams.append("name", name);
+  }
+  url.searchParams.set("tab", tab);
+  return url.toString();
+};
 
 // Neutral unless that platform is genuinely low: an unmatched client, an
 // unreachable feed or a platform the client doesn't run all leave the button
@@ -22,9 +40,11 @@ const BUDGET_TRACKER_URL = "https://budget-tracker-95f4e.web.app/";
 const FundsAlertButton = ({
   label,
   funds,
+  href,
 }: {
   label: string;
   funds: PlatformFunds | null | undefined;
+  href: string;
 }) => {
   const isLow = funds?.isLow ?? false;
   const days = funds?.daysRemaining;
@@ -37,9 +57,9 @@ const FundsAlertButton = ({
       title={
         isLow
           ? `${label}: ${days} day${days === 1 ? "" : "s"} of funds remaining`
-          : `${label} funds — open the budget tracker`
+          : `${label} funds — open this client in the budget tracker`
       }
-      onClick={() => window.open(BUDGET_TRACKER_URL, "_blank", "noopener,noreferrer")}
+      onClick={() => window.open(href, "_blank", "noopener,noreferrer")}
     >
       {isLow ? (
         <AlertTriangle className="h-4 w-4 mr-2" />
@@ -223,8 +243,8 @@ export const ClientHeader = ({
         {/* One button per ad platform, each turning red when that platform's
             funds are nearly out, so the low balance is visible without opening
             the budget tracker. */}
-        <FundsAlertButton label="Google" funds={runway?.google} />
-        <FundsAlertButton label="Meta" funds={runway?.meta} />
+        <FundsAlertButton label="Google" funds={runway?.google} href={budgetTrackerClientUrl(client, "google")} />
+        <FundsAlertButton label="Meta" funds={runway?.meta} href={budgetTrackerClientUrl(client, "meta")} />
         {canAddDailyData && (
           <Button
             variant="outline"

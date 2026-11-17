@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 
-// Read-only runway feed from the budget tracker app (Firebase project
-// budget-tracker-95f4e). It returns days-of-funds-remaining per ad account and
-// nothing else — no balances, budgets or client names. See runwayStatus.ts in
-// the Funds-tracker repo.
+// Read-only runway feed from SpendFlow (the funds tracker). It returns
+// days-of-funds-remaining per ad account and nothing else — no balances,
+// budgets or client names. See scripts/runwayStatus.mjs in the funds-tracker repo.
 const RUNWAY_ENDPOINT =
   import.meta.env.VITE_FUNDS_RUNWAY_URL ||
-  "https://us-central1-budget-tracker-95f4e.cloudfunctions.net/runwayStatus";
+  "https://spendflow.digitalmojo.in/api/runway-status";
 
 /** Funds are considered low at fewer than this many days of runway. */
 export const LOW_FUNDS_DAYS = 5;
