@@ -14,17 +14,17 @@ import ActivityManagement from "./pages/ActivityManagement";
 import PodManagement from "./pages/PodManagement";
 import NotFound from "./pages/NotFound";
 import ProtectedRoute from "./components/ProtectedRoute";
-import { ThemeToggle } from "./components/ThemeToggle";
 
 const queryClient = new QueryClient();
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
+    {/* Light only. New storageKey so a "dark" choice saved by the old toggle
+        can't make Logo/Sonner resolve to dark on a light page. */}
+    <ThemeProvider attribute="class" forcedTheme="light" defaultTheme="light" enableSystem={false} storageKey="qc-theme-light">
       <TooltipProvider>
         <Toaster />
         <Sonner />
-        <ThemeToggle />
         <HashRouter>
           <Routes>
             <Route path="/login" element={<Login />} />

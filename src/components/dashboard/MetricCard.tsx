@@ -20,14 +20,26 @@ export const MetricCard = ({
   className,
 }: MetricCardProps) => {
   const variantClasses = {
-    default: "border-l-border bg-card",
-    success: "border-l-success bg-success/5",
-    warning: "border-l-warning bg-warning/5",
-    destructive: "border-l-destructive bg-destructive/5",
-    "brand-green": "border-l-brand-green bg-brand-green/5",
-    "brand-blue": "border-l-brand-blue bg-brand-blue/5",
-    "brand-orange": "border-l-brand-orange bg-brand-orange/5",
-    "brand-purple": "border-l-brand-purple bg-brand-purple/5",
+    default: "",
+    success: "border-success/40",
+    warning: "border-warning/40",
+    destructive: "border-destructive/40",
+    "brand-green": "border-brand-green/40",
+    "brand-blue": "border-brand-blue/40",
+    "brand-orange": "border-brand-orange/40",
+    "brand-purple": "border-brand-purple/40",
+  };
+
+  // Glowing status dot (replaces the old colored left stripe)
+  const dotClasses = {
+    default: "bg-foreground/20",
+    success: "bg-success shadow-[0_0_10px_hsl(var(--success))]",
+    warning: "bg-warning shadow-[0_0_10px_hsl(var(--warning))]",
+    destructive: "bg-destructive shadow-[0_0_10px_hsl(var(--destructive))]",
+    "brand-green": "bg-brand-green shadow-[0_0_10px_hsl(var(--brand-green))]",
+    "brand-blue": "bg-brand-blue shadow-[0_0_10px_hsl(var(--brand-blue))]",
+    "brand-orange": "bg-brand-orange shadow-[0_0_10px_hsl(var(--brand-orange))]",
+    "brand-purple": "bg-brand-purple shadow-[0_0_10px_hsl(var(--brand-purple))]",
   };
 
   const valueClasses = {
@@ -42,20 +54,25 @@ export const MetricCard = ({
   };
 
   return (
+    // .tile-3d wrapper = steady hover target; the Card inside tilts and lifts.
+    <div className="tile-3d h-full">
     <Card
       className={cn(
-        "border-l-4 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5",
+        "h-full bg-gradient-to-b from-card to-[hsl(45_40%_97%)] shadow-md",
         variantClasses[variant],
         className
       )}
     >
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">
-          {title}
-        </CardTitle>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="text-sm font-medium text-muted-foreground">
+            {title}
+          </CardTitle>
+          <span aria-hidden="true" className={cn("h-2.5 w-2.5 shrink-0 rounded-full", dotClasses[variant])} />
+        </div>
       </CardHeader>
       <CardContent>
-        <div className={cn("text-2xl font-bold tracking-tight", valueClasses[variant])}>
+        <div className={cn("font-display text-2xl font-bold tracking-tight tabular-nums", valueClasses[variant])}>
           {value}
         </div>
         {subtitle && (
@@ -66,5 +83,6 @@ export const MetricCard = ({
         )}
       </CardContent>
     </Card>
+    </div>
   );
 };

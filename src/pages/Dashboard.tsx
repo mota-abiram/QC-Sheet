@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ClientHeader } from "@/components/dashboard/ClientHeader";
 import { MetricsOverview } from "@/components/dashboard/MetricsOverview";
+import { ClientHero } from "@/components/dashboard/ClientHero";
 import { PerformanceTable } from "@/components/dashboard/PerformanceTable";
 import { PlatformBreakdown } from "@/components/dashboard/PlatformBreakdown";
 import { DynamicMarketingActivities } from "@/components/dashboard/DynamicMarketingActivities";
@@ -293,7 +294,7 @@ const Dashboard = () => {
       <div className="container mx-auto py-6 space-y-6 px-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-extrabold mb-2 text-gradient">{client.displayName}</h1>
+            <h1 className="text-3xl font-extrabold mb-2">{client.displayName}</h1>
             <p className="text-muted-foreground">Quality Check</p>
             <div className="mt-2">
               <SyncStatusBar
@@ -395,6 +396,15 @@ const Dashboard = () => {
           <>
             {(client.clientType !== 'social_media' || hasPaidDataSource) && (
               <>
+                <ClientHero
+                  client={client}
+                  dailyPerformance={dailyPerformance}
+                  dailyBudget={scope.dailyBudget}
+                  amountSpent={metrics.amountSpent}
+                  selectedMonth={selectedMonth}
+                  selectedYear={selectedYear}
+                />
+
                 <MetricsOverview client={clientWithMonthlyData} metrics={metrics} selectedMonth={selectedMonth} selectedYear={selectedYear} onUpdateScope={updateScope} />
 
                 <PlatformBreakdown client={clientWithMonthlyData} metrics={metrics} />

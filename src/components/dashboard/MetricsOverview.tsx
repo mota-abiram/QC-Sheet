@@ -4,7 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Pencil, Check, X } from "lucide-react";
-import { formatCurrency } from "@/utils/calculations";
+import { formatCurrency, getDaysTillYesterday } from "@/utils/calculations";
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -99,14 +99,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   // "Days till yesterday" = calendar days elapsed in the selected month, not
   // counting today (today's spend/leads are usually still incomplete).
   const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
-  const today = new Date();
-  const isFutureMonth = new Date(selectedYear, selectedMonth - 1, 1) > today;
-  const isCurrentMonth = selectedYear === today.getFullYear() && selectedMonth === today.getMonth() + 1;
-  const daysTillYesterday = isFutureMonth
-    ? 0
-    : isCurrentMonth
-      ? Math.max(0, today.getDate() - 1)
-      : daysInMonth;
+  const daysTillYesterday = getDaysTillYesterday(selectedMonth, selectedYear);
 
   // MTD Target = each full-month target prorated to "days till yesterday."
   // Cumulative metrics (Budget, Lead, Site Visits) scale down with days
