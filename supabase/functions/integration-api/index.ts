@@ -19,7 +19,8 @@ function database(db: any): Db {
       return rows[0]?.date ?? null;
     },
     clients: async () => unwrap(await db.from("clients").select("id,name,display_name,client_type").order("name")),
-    client: async (id) => unwrap(await db.from("clients").select("id,name,display_name").eq("id", id).maybeSingle()),
+    client: async (id) =>
+      unwrap(await db.from("clients").select("id,name,display_name,client_type,meta_ad_account_id").eq("id", id).maybeSingle()),
     scope: async (id, month, year) =>
       unwrap(
         await inMonth("client_scopes", "total_scope,daily_budget,google_leads,meta_leads,site_visit_target,manual_site_visits,client_rating", id, month, year)
@@ -38,13 +39,14 @@ function database(db: any): Db {
       }[];
       if (!targets.length) return [];
       const [types, entries] = await Promise.all([
-        db.from("activity_types").select("id,display_name").in("id", targets.map((t) => t.activity_type_id)),
+        db.from("activity_types").select("id,name,display_name").in("id", targets.map((t) => t.activity_type_id)),
         inMonth("marketing_activity_entries", "activity_type_id,count", id, month, year),
       ]);
-      const names = new Map((unwrap(types) as { id: string; display_name: string }[]).map((t) => [t.id, t.display_name]));
+      const byId = new Map((unwrap(types) as { id: string; name: string; display_name: string }[]).map((t) => [t.id, t]));
       const rows = unwrap(entries) as { activity_type_id: string; count: number }[];
       return targets.map((t) => ({
-        activity: names.get(t.activity_type_id) ?? "Activity",
+        activity: byId.get(t.activity_type_id)?.display_name ?? "Activity",
+        name: byId.get(t.activity_type_id)?.name,
         target: t.target_count || 0,
         delivered: rows.filter((r) => r.activity_type_id === t.activity_type_id).reduce((s, r) => s + (r.count || 0), 0),
       }));

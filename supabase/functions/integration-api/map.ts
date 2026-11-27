@@ -2,14 +2,17 @@
 // components/dashboard/MetricsOverview.tsx. Every field is listed explicitly.
 import type { ClientListResponse, ClientSummary, Metric, MyWorkResponse, Section } from "./contract.ts";
 
-export type ClientRow = { id: string; name: string; display_name: string | null; client_type?: string | null };
+export type ClientRow = {
+  id: string; name: string; display_name: string | null; client_type?: string | null;
+  meta_ad_account_id?: string | null; // only decides how creatives are counted; never returned
+};
 export type Scope = {
   total_scope: number | null; daily_budget: number | null; google_leads: number | null; meta_leads: number | null;
   site_visit_target: number | null; manual_site_visits: number | null; client_rating: number | null;
 };
 export type Day = { date: string; google_spend: number | null; meta_spend: number | null; google_leads: number | null; meta_leads: number | null };
 export type GaDay = { date: string; sessions: number | null; users: number | null; organic_sessions: number | null; bounce_rate: number | null };
-export type Content = { activity: string; target: number; delivered: number };
+export type Content = { activity: string; name?: string; target: number; delivered: number };
 export type Task = { id: string; client_id: string; task_description: string; category: string; is_completed: boolean; carried_forward_from: string | null };
 export type SummaryInput = {
   client: ClientRow; scope: Scope | null; performance: Day[]; siteVisits: { site_visits_actual: number | null }[];
@@ -162,17 +165,24 @@ export function toClientSummary(input: SummaryInput): ClientSummary {
     });
   }
 
-  if (content.length) {
+  // QC Sheet shows no content for performance-only clients.
+  if (content.length && client.client_type !== "performance") {
     sections.push({
       type: "table", title: "Content delivered", sensitivity: "standard",
       columns: [
         { key: "activity", label: "Activity" }, { key: "delivered", label: "Delivered" },
         { key: "target", label: "Target" }, { key: "percent", label: "Done", unit: "%" },
       ],
-      rows: content.slice(0, MAX_ITEMS).map((c) => ({
-        activity: c.activity, delivered: c.delivered, target: c.target,
-        percent: c.target > 0 ? Math.round((c.delivered / c.target) * 100) : null,
-      })),
+      rows: content.slice(0, MAX_ITEMS).map((c) => {
+        // QC Sheet counts these live from Meta when an ad account is connected; this API calls no ad service.
+        if (c.name === "social_media_creatives" && client.meta_ad_account_id) {
+          return { activity: `${c.activity} (counted from Meta, see QC Sheet)`, delivered: null, target: c.target, percent: null };
+        }
+        return {
+          activity: c.activity, delivered: c.delivered, target: c.target,
+          percent: c.target > 0 ? Math.round((c.delivered / c.target) * 100) : null,
+        };
+      }),
     });
   }
 

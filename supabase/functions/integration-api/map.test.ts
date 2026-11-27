@@ -117,3 +117,26 @@ test("my to-dos: open first, carried forward flagged, description cut", () => {
   assert.equal(g.items[0].url, "https://qc.digitalmojo.in/dashboard/c1");
   assert.equal(toMyWork(null, [], {}, now, "x").user, null);
 });
+
+const content = [
+  { activity: "Social Media Creatives", name: "social_media_creatives", target: 20, delivered: 0 },
+  { activity: "Reels", name: "reels", target: 8, delivered: 2 },
+];
+const contentRows = (client: Record<string, unknown>) => {
+  const r = toClientSummary(input({ client: { id: "c1", name: "a", display_name: "A", ...client } as never, content }));
+  const section = r.sections.find((s) => s.title === "Content delivered");
+  return section && section.type === "table" ? section.rows : undefined;
+};
+
+test("creatives that QC counts from Meta are not shown as a manual count", () => {
+  assert.deepEqual(contentRows({ client_type: "social_media", meta_ad_account_id: "act_1" })![0], {
+    activity: "Social Media Creatives (counted from Meta, see QC Sheet)", delivered: null, target: 20, percent: null,
+  });
+  assert.equal(contentRows({ client_type: "social_media", meta_ad_account_id: null })![0].delivered, 0);
+  assert.equal(contentRows({ client_type: "social_media", meta_ad_account_id: "act_1" })![1].delivered, 2);
+  assert.doesNotMatch(JSON.stringify(contentRows({ meta_ad_account_id: "act_1" })), /act_1/);
+});
+
+test("content is hidden for performance-only clients, as in QC Sheet", () => {
+  assert.equal(contentRows({ client_type: "performance" }), undefined);
+});
