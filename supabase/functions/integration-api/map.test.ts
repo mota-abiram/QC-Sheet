@@ -114,7 +114,7 @@ test("my to-dos: open first, carried forward flagged, description cut", () => {
   assert.equal(g.items[0].title.length, 200);
   assert.deepEqual(g.items[0].flags, ["carried_forward"]);
   assert.equal(g.items[0].subtitle, "Amara · performance marketer");
-  assert.equal(g.items[0].url, "https://qc.digitalmojo.in/dashboard/c1");
+  assert.equal(g.items[0].url, "https://qc.digitalmojo.in/#/dashboard/c1");
   assert.equal(toMyWork(null, [], {}, now, "x").user, null);
 });
 
@@ -139,4 +139,11 @@ test("creatives that QC counts from Meta are not shown as a manual count", () =>
 
 test("content is hidden for performance-only clients, as in QC Sheet", () => {
   assert.equal(contentRows({ client_type: "performance" }), undefined);
+});
+
+test("links match the QC Sheet router: hash addresses to a route that exists", () => {
+  const app = readFileSync(new URL("../../../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /HashRouter/);
+  assert.match(app, /path="\/dashboard\/:clientId"/);
+  assert.equal(toClientSummary(input()).sourceUrl, "https://qc.digitalmojo.in/#/dashboard/c1");
 });

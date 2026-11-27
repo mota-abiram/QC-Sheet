@@ -200,7 +200,7 @@ export function toClientSummary(input: SummaryInput): ClientSummary {
     period: { month },
     metrics,
     sections,
-    sourceUrl: `${appUrl}/dashboard/${client.id}`,
+    sourceUrl: `${appUrl}/#/dashboard/${client.id}`,
     asOf,
   };
 }
@@ -222,7 +222,7 @@ export function toMyWork(
       subtitle: [clientNames[t.client_id], t.category.replace(/_/g, " ")].filter(Boolean).join(" · "),
       status: t.is_completed ? "done" : "open",
       ...(t.carried_forward_from ? { flags: ["carried_forward"] } : {}),
-      url: `${appUrl}/dashboard/${t.client_id}`,
+      url: `${appUrl}/#/dashboard/${t.client_id}`,
     }));
   return {
     user: { id: user.id, name: user.full_name || "Unnamed" },
