@@ -35,3 +35,7 @@ verify_jwt = false
 
 [functions.fetch-meta-creatives]
 verify_jwt = false
+
+[functions.integration-api]
+# Read-only Workspace integration; checks its own INTEGRATION_API_KEY.
+verify_jwt = false
