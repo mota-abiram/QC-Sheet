@@ -207,6 +207,43 @@
   transform: skewX(-45deg);
   transform-origin: bottom left;
 }
+/* Stacked platform variant: faces are columns of segments, one per platform.
+   Segment colours come from --front-a/--front-b (gradient), --side, --top. */
+.iso-bar.iso-stack > .iso-front,
+.iso-bar.iso-stack > .iso-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: none;
+}
+.iso-stack .iso-seg-front {
+  background: linear-gradient(180deg, var(--front-a), var(--front-b));
+}
+.iso-stack .iso-seg-side {
+  background: var(--side);
+}
+.iso-stack > .iso-top {
+  background: var(--top);
+}
+.iso-google {
+  --front-a: hsl(214 92% 68%);
+  --front-b: #1a73e8;
+  --side: hsl(214 80% 30%);
+  --top: hsl(214 95% 78%);
+}
+.iso-meta {
+  --front-a: hsl(326 72% 68%);
+  --front-b: #c13584;
+  --side: hsl(326 60% 27%);
+  --top: hsl(326 80% 80%);
+}
+.iso-empty {
+  --front-a: hsl(var(--foreground) / 0.12);
+  --front-b: hsl(var(--foreground) / 0.12);
+  --side: hsl(var(--foreground) / 0.2);
+  --top: hsl(var(--foreground) / 0.08);
+}
+
 /* The column (full height, never moves) is the hover target; only the bar lifts. */
 @media (hover: hover) {
   .iso-col:hover .iso-bar {
