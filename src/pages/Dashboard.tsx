@@ -24,6 +24,7 @@ import { MonthSelector } from "@/components/dashboard/MonthSelector";
 import { EditScopeDialog } from "@/components/dashboard/EditScopeDialog";
 import { DownloadReportButton } from "@/components/dashboard/DownloadReportButton";
 import { Logo } from "@/components/Logo";
+import { AdFundsCard } from "@/components/dashboard/AdFundsCard";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
@@ -292,8 +293,10 @@ const Dashboard = () => {
       />
       
       <div className="container mx-auto py-6 space-y-6 px-6">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-5">
+            <Logo size="sm" />
+            <div className="border-l border-foreground/10 pl-5">
             <h1 className="text-3xl font-extrabold mb-2">{client.displayName}</h1>
             <p className="text-muted-foreground">Quality Check</p>
             <div className="mt-2">
@@ -307,9 +310,9 @@ const Dashboard = () => {
                 }}
               />
             </div>
+            </div>
           </div>
-          <div className="flex items-center gap-4">
-            <Logo size="sm" />
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="outline"
               onClick={() => navigate(`/pod-management?tab=daily-meetings&clientId=${client.id}`)}
@@ -351,6 +354,19 @@ const Dashboard = () => {
           </TabsList>
 
           <TabsContent value="performance" className="space-y-6">
+        {(client.clientType !== 'social_media' || hasPaidDataSource) && (
+          <AdFundsCard
+            client={client}
+            // QC's own spend fills gaps in SpendFlow's sync, but only for the
+            // current month: the funds card always shows today's position.
+            qcSpend={
+              scope && selectedMonth === new Date().getMonth() + 1 && selectedYear === new Date().getFullYear()
+                ? { rows: dailyPerformance, googleBudget: scope.googleBudget, metaBudget: scope.metaBudget, month: selectedMonth, year: selectedYear }
+                : undefined
+            }
+          />
+        )}
+
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <MonthSelector
             month={selectedMonth}
@@ -396,6 +412,8 @@ const Dashboard = () => {
           <>
             {(client.clientType !== 'social_media' || hasPaidDataSource) && (
               <>
+                <MetricsOverview client={clientWithMonthlyData} metrics={metrics} selectedMonth={selectedMonth} selectedYear={selectedYear} onUpdateScope={updateScope} />
+
                 <ClientHero
                   client={client}
                   dailyPerformance={dailyPerformance}
@@ -404,8 +422,6 @@ const Dashboard = () => {
                   selectedMonth={selectedMonth}
                   selectedYear={selectedYear}
                 />
-
-                <MetricsOverview client={clientWithMonthlyData} metrics={metrics} selectedMonth={selectedMonth} selectedYear={selectedYear} onUpdateScope={updateScope} />
 
                 <PlatformBreakdown client={clientWithMonthlyData} metrics={metrics} />
 

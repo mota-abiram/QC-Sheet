@@ -1,12 +1,11 @@
 import { Client, CalculatedMetrics, ClientScope } from "@/types/dashboard";
-import { MetricCard } from "./MetricCard";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Pencil, Check, X } from "lucide-react";
 import { formatCurrency, getDaysTillYesterday } from "@/utils/calculations";
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { cn } from "@/lib/utils";
 
 interface MetricsOverviewProps {
   client: Client;
@@ -17,6 +16,107 @@ interface MetricsOverviewProps {
 }
 
 type Variant = "default" | "success" | "warning" | "destructive";
+
+const TONE_TEXT: Record<Variant, string> = {
+  default: "text-foreground",
+  success: "text-success",
+  warning: "text-warning",
+  destructive: "text-destructive",
+};
+
+const TONE_PILL: Record<Variant, string> = {
+  default: "bg-foreground/5 text-muted-foreground",
+  success: "bg-success/10 text-success",
+  warning: "bg-warning/15 text-warning",
+  destructive: "bg-destructive/10 text-destructive",
+};
+
+const TONE_BAR: Record<Variant, string> = {
+  default: "bg-primary",
+  success: "bg-success",
+  warning: "bg-warning",
+  destructive: "bg-destructive",
+};
+
+const StatusPill = ({ tone, children }: { tone: Variant; children: ReactNode }) => (
+  <span className={cn("inline-flex min-w-[116px] items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", TONE_PILL[tone])}>
+    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+    {children}
+  </span>
+);
+
+/** Actual vs MTD target as a thin bar, capped at full. */
+const PaceBar = ({ actual, target, tone }: { actual: number; target: number; tone: Variant }) => {
+  const pct = target > 0 ? (actual / target) * 100 : 0;
+  return (
+    <div className="flex items-center gap-2" title={`${Math.round(pct)}% of MTD target`}>
+      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+        <div className={cn("h-full rounded-full", TONE_BAR[tone])} style={{ width: `${Math.min(100, pct)}%` }} />
+      </div>
+      <span className="w-10 text-xs tabular-nums text-muted-foreground">{Math.round(pct)}%</span>
+    </div>
+  );
+};
+
+/** Inline number editor for the manually entered figures. */
+const InlineEdit = ({
+  value,
+  onChange,
+  onSave,
+  onCancel,
+  saving,
+  max,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  saving: boolean;
+  max?: number;
+  label: string;
+}) => (
+  <div className="flex items-center gap-1 font-sans text-sm font-normal">
+    <Input
+      type="number"
+      min={0}
+      max={max}
+      autoFocus
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onSave();
+        if (e.key === "Escape") onCancel();
+      }}
+      className="h-8 w-24"
+      disabled={saving}
+    />
+    <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={onSave} disabled={saving} aria-label="Save">
+      <Check className="h-4 w-4" />
+    </Button>
+    <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={onCancel} disabled={saving} aria-label="Cancel">
+      <X className="h-4 w-4" />
+    </Button>
+  </div>
+);
+
+const EditButton = ({ onClick, label }: { onClick: () => void; label: string }) => (
+  <button type="button" onClick={onClick} className="text-muted-foreground hover:text-foreground" aria-label={label}>
+    <Pencil className="h-3.5 w-3.5" />
+  </button>
+);
+
+const Kpi = ({ label, value, tone = "default", sub, children }: { label: string; value: ReactNode; tone?: Variant; sub?: ReactNode; children?: ReactNode }) => (
+  <div className="flex min-w-0 flex-col gap-1 rounded-2xl border bg-card/80 p-4">
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
+      {children}
+    </div>
+    <span className={cn("font-display text-2xl font-bold tabular-nums", TONE_TEXT[tone])}>{value}</span>
+    {sub && <span className="text-xs text-muted-foreground">{sub}</span>}
+  </div>
+);
 
 export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, onUpdateScope }: MetricsOverviewProps) => {
   // Site visits have no API source, so we fall back to summing weekly-meeting
@@ -158,203 +258,310 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const cpsvDiffVariant: Variant = cpsvDiff === null ? "default" : cpsvDiff > 0 ? "destructive" : cpsvDiff < 0 ? "success" : "default";
   const cpsvDiffLabel = cpsvDiff === null ? "—" : cpsvDiff > 0 ? "Over Target" : cpsvDiff < 0 ? "Under Target" : "On track";
 
-  const siteVisitsMTDCard = (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground flex items-center justify-between">
-          Site Visits MTD
-          {onUpdateScope && !isEditingSiteVisits && (
-            <button
-              type="button"
-              onClick={startEditingSiteVisits}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label="Edit site visits"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {isEditingSiteVisits ? (
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              min={0}
-              autoFocus
-              value={siteVisitsInput}
-              onChange={(e) => setSiteVisitsInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") saveSiteVisits();
-                if (e.key === "Escape") setIsEditingSiteVisits(false);
-              }}
-              className="h-9"
-              disabled={savingSiteVisits}
-            />
-            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={saveSiteVisits} disabled={savingSiteVisits}>
-              <Check className="h-4 w-4" />
-            </Button>
-            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={() => setIsEditingSiteVisits(false)} disabled={savingSiteVisits}>
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        ) : (
-          <>
-            <div className="text-2xl font-bold text-foreground">{totalSiteVisits ?? "—"}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {client.scope.manualSiteVisits !== undefined ? "Manually entered" : "From weekly meetings"}
-            </p>
-          </>
-        )}
-      </CardContent>
-    </Card>
+  const monthName = new Date(selectedYear, selectedMonth - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const monthProgress = daysInMonth > 0 ? (daysTillYesterday / daysInMonth) * 100 : 0;
+  const hasLeadTarget = metrics.targetLeads > 0;
+
+  // CPL Over/Under mirrors CPSV: actual − target, lower is better.
+  const cplDiff = cplMTDTarget !== null && cplMTD !== null ? cplMTD - cplMTDTarget : null;
+  const cplDiffLabel = cplDiff === null ? "—" : cplDiff > 0 ? "Over Target" : cplDiff < 0 ? "Under Target" : "On track";
+
+  const pct = (actual: number, target: number | null) => (target && target > 0 ? Math.round((actual / target) * 100) : null);
+  const budgetPct = pct(metrics.amountSpent, budgetMTDTarget);
+  const leadPct = hasLeadTarget ? pct(metrics.totalLeads, leadMTDTarget) : null;
+
+  const siteVisitsCell = isEditingSiteVisits ? (
+    <InlineEdit
+      label="Site visits"
+      value={siteVisitsInput}
+      onChange={setSiteVisitsInput}
+      onSave={saveSiteVisits}
+      onCancel={() => setIsEditingSiteVisits(false)}
+      saving={savingSiteVisits}
+    />
+  ) : (
+    <div className="flex items-center justify-end gap-2">
+      {onUpdateScope && <EditButton onClick={startEditingSiteVisits} label="Edit site visits" />}
+      <span>{totalSiteVisits ?? "—"}</span>
+    </div>
   );
 
-  const positivePercentageCard = (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground flex items-center justify-between">
-          Positive %
-          {onUpdateScope && !isEditingPositive && (
-            <button
-              type="button"
-              onClick={startEditingPositive}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label="Edit positive percentage"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {isEditingPositive ? (
-          <div className="flex items-center gap-2">
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              autoFocus
-              value={positiveInput}
-              onChange={(e) => setPositiveInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") savePositive();
-                if (e.key === "Escape") setIsEditingPositive(false);
-              }}
-              className="h-9"
-              disabled={savingPositive}
-            />
-            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={savePositive} disabled={savingPositive}>
-              <Check className="h-4 w-4" />
-            </Button>
-            <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={() => setIsEditingPositive(false)} disabled={savingPositive}>
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        ) : (
-          <>
-            <div className="text-2xl font-bold text-foreground">
-              {positivePercentage !== null ? `${positivePercentage}%` : "—"}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {positivePercentage !== null ? "Manually entered" : "Not entered yet"}
-            </p>
-          </>
-        )}
-      </CardContent>
-    </Card>
-  );
+  // Per-platform split (Google / Meta) — targets come from the month's scope.
+  const platformStats = (["google", "meta"] as const).map((key) => {
+    const label = key === "google" ? "Google" : "Meta";
+    const leads = client.dailyPerformance.reduce((s, d) => s + ((key === "google" ? d.googleLeads : d.metaLeads) || 0), 0);
+    const spend = client.dailyPerformance.reduce((s, d) => s + ((key === "google" ? d.googleSpend : d.metaSpend) || 0), 0);
+    const leadTarget = (key === "google" ? client.scope.googleLeads : client.scope.metaLeads) || 0;
+    const budget = (key === "google" ? client.scope.googleBudget : client.scope.metaBudget) || 0;
+    const scopeCpl = (key === "google" ? client.scope.googleCPL : client.scope.metaCPL) || 0;
+    const cplTarget = scopeCpl > 0 ? scopeCpl : budget > 0 && leadTarget > 0 ? budget / leadTarget : null;
+    const leadMTD = daysInMonth > 0 ? (leadTarget / daysInMonth) * daysTillYesterday : 0;
+    const cpl = leads > 0 ? spend / leads : null;
+    const budgetMTD = daysInMonth > 0 ? (budget / daysInMonth) * daysTillYesterday : 0;
+    const share = client.scope.totalScope > 0 && budget > 0 ? Math.round((budget / client.scope.totalScope) * 100) : null;
+    return { key, label, leads, spend, budget, budgetMTD, share, leadTarget, leadMTD, cplTarget, cpl, active: leadTarget > 0 || budget > 0 || leads > 0 || spend > 0 };
+  }).filter((p) => p.active);
+
+  // Over/Under is shown as the gap between the two rounded figures on screen,
+  // so it always matches what the reader can subtract themselves.
+  const shownGap = (a: number, b: number) => Math.abs(Math.round(a) - Math.round(b));
+
+  type Row = {
+    metric: string;
+    hint: string;
+    target: string;
+    mtdTarget: string;
+    actual: ReactNode;
+    pace?: { actual: number; target: number; tone: Variant };
+    diff: string;
+    status: string;
+    tone: Variant;
+    sub?: boolean;
+  };
+
+  const platformBudgetRows: Row[] = platformStats.map((p) => {
+    const gap = p.budgetMTD - p.spend; // positive = underspent
+    const tone: Variant = p.budget > 0 ? (gap > 0 ? "destructive" : gap < 0 ? "warning" : "default") : "default";
+    return {
+      metric: `${p.label} spend`,
+      hint: p.share !== null ? `${p.share}% of budget` : "",
+      target: p.budget > 0 ? formatCurrency(p.budget) : "—",
+      mtdTarget: p.budget > 0 ? formatCurrency(p.budgetMTD) : "—",
+      actual: formatCurrency(p.spend),
+      pace: p.budgetMTD > 0 ? { actual: p.spend, target: p.budgetMTD, tone } : undefined,
+      diff: p.budget > 0 ? formatCurrency(shownGap(p.budgetMTD, p.spend)) : "—",
+      status: p.budget > 0 ? (gap > 0 ? "Underspent" : gap < 0 ? "Overspent" : "On track") : "No budget set",
+      tone,
+      sub: true,
+    };
+  });
+
+  const platformLeadRows: Row[] = platformStats.map((p) => {
+    const diff = p.leads - p.leadMTD;
+    const tone: Variant = p.leadTarget > 0 ? (diff < 0 ? "destructive" : diff > 0 ? "success" : "default") : "default";
+    return {
+      metric: `${p.label} leads`,
+      hint: "",
+      target: p.leadTarget > 0 ? p.leadTarget.toLocaleString() : "—",
+      mtdTarget: p.leadTarget > 0 ? Math.round(p.leadMTD).toLocaleString() : "—",
+      actual: p.leads.toLocaleString(),
+      pace: p.leadMTD > 0 ? { actual: p.leads, target: p.leadMTD, tone } : undefined,
+      diff: p.leadTarget > 0 ? shownGap(p.leads, p.leadMTD).toLocaleString() : "—",
+      status: p.leadTarget > 0 ? (diff < 0 ? "Under Target" : diff > 0 ? "Over Target" : "On track") : "No target set",
+      tone,
+      sub: true,
+    };
+  });
+
+  const platformCplRows: Row[] = platformStats.map((p) => {
+    const diff = p.cplTarget !== null && p.cpl !== null ? p.cpl - p.cplTarget : null;
+    const tone: Variant = diff === null ? "default" : diff <= 0 ? "success" : "destructive";
+    return {
+      metric: `${p.label} CPL`,
+      hint: `${formatCurrency(p.spend)} ÷ ${p.leads.toLocaleString()}`,
+      target: p.cplTarget !== null ? formatCurrency(p.cplTarget) : "—",
+      mtdTarget: p.cplTarget !== null ? formatCurrency(p.cplTarget) : "—",
+      actual: p.cpl !== null ? formatCurrency(p.cpl) : "—",
+      diff: diff !== null && p.cpl !== null && p.cplTarget !== null ? formatCurrency(shownGap(p.cpl, p.cplTarget)) : "—",
+      status: diff === null ? (p.cplTarget === null ? "No target set" : "No leads yet") : diff > 0 ? "Over Target" : diff < 0 ? "Under Target" : "On track",
+      tone,
+      sub: true,
+    };
+  });
+
+  const rows: Row[] = [
+    {
+      metric: "Budget",
+      hint: "Campaign spend · excl. GST",
+      target: formatCurrency(client.scope.totalScope),
+      mtdTarget: formatCurrency(budgetMTDTarget),
+      actual: formatCurrency(metrics.amountSpent),
+      pace: budgetMTDTarget > 0 ? { actual: metrics.amountSpent, target: budgetMTDTarget, tone: budgetDiffVariant } : undefined,
+      diff: formatCurrency(shownGap(budgetMTDTarget, metrics.amountSpent)),
+      status: budgetDiffLabel,
+      tone: budgetDiffVariant,
+    },
+    ...platformBudgetRows,
+    {
+      metric: "Leads",
+      hint: "Google + Meta",
+      target: hasLeadTarget ? metrics.targetLeads.toLocaleString() : "—",
+      mtdTarget: hasLeadTarget ? Math.round(leadMTDTarget).toLocaleString() : "—",
+      actual: metrics.totalLeads.toLocaleString(),
+      pace: hasLeadTarget && leadMTDTarget > 0 ? { actual: metrics.totalLeads, target: leadMTDTarget, tone: leadDiffVariant } : undefined,
+      diff: hasLeadTarget ? shownGap(metrics.totalLeads, leadMTDTarget).toLocaleString() : "—",
+      status: hasLeadTarget ? leadDiffLabel : "No target set",
+      tone: hasLeadTarget ? leadDiffVariant : "default",
+    },
+    ...platformLeadRows,
+    {
+      metric: "CPL",
+      hint: "Spend ÷ Leads",
+      target: cplTarget !== null ? formatCurrency(cplTarget) : "—",
+      mtdTarget: cplMTDTarget !== null ? formatCurrency(cplMTDTarget) : "—",
+      actual: cplMTD !== null ? formatCurrency(cplMTD) : "—",
+      diff: cplDiff !== null && cplMTD !== null && cplMTDTarget !== null ? formatCurrency(shownGap(cplMTD, cplMTDTarget)) : "—",
+      status: cplDiff !== null ? cplDiffLabel : cplTarget === null ? "No target set" : "No leads yet",
+      tone: cplMTDVariant,
+    },
+    ...platformCplRows,
+    {
+      metric: "Site Visits",
+      hint: client.scope.manualSiteVisits !== undefined ? "Manually entered" : "From weekly meetings",
+      target: svTarget !== null ? String(svTarget) : "—",
+      mtdTarget: svMTDTarget !== null ? String(Math.round(svMTDTarget)) : "—",
+      actual: siteVisitsCell,
+      pace: svMTDTarget !== null && svMTDTarget > 0 && totalSiteVisits !== null ? { actual: totalSiteVisits, target: svMTDTarget, tone: svDiffVariant } : undefined,
+      diff: svDiff !== null && svMTDTarget !== null && totalSiteVisits !== null ? String(shownGap(totalSiteVisits, svMTDTarget)) : "—",
+      status: svDiff !== null ? svDiffLabel : "No target set",
+      tone: svDiff !== null ? svDiffVariant : "default",
+    },
+    {
+      metric: "CPSV",
+      hint: "Spend ÷ Site Visits",
+      target: cpsvTarget !== null ? formatCurrency(cpsvTarget) : "—",
+      mtdTarget: cpsvMTDTarget !== null ? formatCurrency(cpsvMTDTarget) : "—",
+      actual: totalCostPerSiteVisit !== null ? formatCurrency(totalCostPerSiteVisit) : "—",
+      diff: cpsvDiff !== null && totalCostPerSiteVisit !== null && cpsvMTDTarget !== null ? formatCurrency(shownGap(totalCostPerSiteVisit, cpsvMTDTarget)) : "—",
+      status: cpsvDiff !== null ? cpsvDiffLabel : cpsvTarget === null ? "No target set" : "No site visits yet",
+      tone: cpsvDiff !== null ? cpsvDiffVariant : "default",
+    },
+  ];
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
-      {/* Row 1 — Target */}
-      <MetricCard title="Budget Target" value={formatCurrency(client.scope.totalScope)} subtitle="Campaign Budget" />
-      <MetricCard
-        title="Lead Target"
-        value={metrics.targetLeads > 0 ? metrics.targetLeads.toLocaleString() : "—"}
-        subtitle={metrics.targetLeads > 0 ? "Google + Meta target" : "No target set"}
-      />
-      <MetricCard
-        title="CPL Target"
-        value={cplTarget !== null ? formatCurrency(cplTarget) : "—"}
-        subtitle="Budget ÷ Lead Target"
-      />
-      <MetricCard title="Site Visits Target" value={svTarget ?? "—"} subtitle="Monthly target" />
-      <MetricCard
-        title="CPSV Target"
-        value={cpsvTarget !== null ? formatCurrency(cpsvTarget) : "—"}
-        subtitle="Cost per Site Visit target"
-      />
+    <section className="glass rounded-3xl p-5 sm:p-6" aria-label="QC scorecard">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">QC Scorecard</h2>
+          <p className="text-sm text-muted-foreground">{monthName} · targets vs month-to-date actuals</p>
+        </div>
+        <div className="flex min-w-[200px] flex-col items-end gap-1.5">
+          <span className="text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground">{daysTillYesterday}</span> of {daysInMonth} days elapsed
+          </span>
+          <div className="h-1.5 w-48 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, monthProgress)}%` }} />
+          </div>
+        </div>
+      </div>
 
-      {/* Row 2 — MTD Target (full target prorated to days elapsed) */}
-      <MetricCard
-        title="Budget MTD Target"
-        value={formatCurrency(budgetMTDTarget)}
-        subtitle={`${daysTillYesterday} days elapsed`}
-      />
-      <MetricCard
-        title="Lead MTD Target"
-        value={metrics.targetLeads > 0 ? Math.round(leadMTDTarget) : "—"}
-        subtitle={metrics.targetLeads > 0 ? `${daysTillYesterday} days elapsed` : "No target set"}
-      />
-      <MetricCard
-        title="CPL MTD Target"
-        value={cplMTDTarget !== null ? formatCurrency(cplMTDTarget) : "—"}
-        subtitle="Same as CPL Target"
-      />
-      <MetricCard
-        title="Site Visits MTD Target"
-        value={svMTDTarget !== null ? Math.round(svMTDTarget) : "—"}
-        subtitle={svMTDTarget !== null ? `${daysTillYesterday} days elapsed` : "No target set"}
-      />
-      <MetricCard
-        title="CPSV MTD Target"
-        value={cpsvMTDTarget !== null ? formatCurrency(cpsvMTDTarget) : "—"}
-        subtitle="Same as CPSV Target"
-      />
+      {/* Headline KPIs */}
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi
+          label="Spend MTD · excl. GST"
+          value={formatCurrency(metrics.amountSpent)}
+          sub={
+            <>
+              {budgetPct !== null ? `${budgetPct}% of ${formatCurrency(budgetMTDTarget)} MTD target · ` : ""}
+              <span className={TONE_TEXT[budgetDiffVariant]}>{budgetDiffLabel}</span>
+            </>
+          }
+        />
+        <Kpi
+          label="Leads MTD"
+          value={metrics.totalLeads.toLocaleString()}
+          sub={
+            hasLeadTarget ? (
+              <>
+                {leadPct !== null ? `${leadPct}% of ${Math.round(leadMTDTarget)} MTD target · ` : ""}
+                <span className={TONE_TEXT[leadDiffVariant]}>{leadDiffLabel}</span>
+              </>
+            ) : (
+              "No lead target set"
+            )
+          }
+        >
+          {platformStats.length > 1 && (
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {platformStats.map((p) => `${p.label} ${p.leads}`).join(" · ")}
+            </span>
+          )}
+        </Kpi>
+        <Kpi
+          label="CPL MTD"
+          value={cplMTD !== null ? formatCurrency(cplMTD) : "—"}
+          tone={cplMTDVariant}
+          sub={cplMTDTarget !== null ? `Target ${formatCurrency(cplMTDTarget)} · ${cplMTDLabel}` : cplMTDLabel}
+        />
+        <Kpi
+          label="Positive %"
+          value={
+            isEditingPositive ? (
+              <InlineEdit
+                label="Positive percentage"
+                max={100}
+                value={positiveInput}
+                onChange={setPositiveInput}
+                onSave={savePositive}
+                onCancel={() => setIsEditingPositive(false)}
+                saving={savingPositive}
+              />
+            ) : positivePercentage !== null ? (
+              `${positivePercentage}%`
+            ) : (
+              "—"
+            )
+          }
+          sub={positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet"}
+        >
+          {onUpdateScope && !isEditingPositive && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
+        </Kpi>
+      </div>
 
-      {/* Row 3 — MTD (actual) */}
-      <MetricCard title="Budget MTD" value={formatCurrency(metrics.amountSpent)} subtitle="Amount Spent" />
-      <MetricCard title="Lead MTD" value={metrics.totalLeads.toLocaleString()} subtitle="Leads generated" />
-      <MetricCard
-        title="CPL MTD"
-        value={cplMTD !== null ? formatCurrency(cplMTD) : "—"}
-        subtitle={cplMTDLabel}
-        variant={cplMTDVariant}
-      />
-      {siteVisitsMTDCard}
-      <MetricCard
-        title="CPSV MTD"
-        value={totalCostPerSiteVisit !== null ? formatCurrency(totalCostPerSiteVisit) : "—"}
-        subtitle="Spend ÷ Site Visits"
-      />
-
-      {/* Row 4 — Over / Under */}
-      <MetricCard
-        title="Budget Over / Under"
-        value={formatCurrency(Math.abs(budgetDifference))}
-        subtitle={`${budgetDiffLabel} · ${daysTillYesterday} days elapsed`}
-        variant={budgetDiffVariant}
-      />
-      <MetricCard
-        title="Lead Over / Under"
-        value={metrics.targetLeads > 0 ? Math.round(Math.abs(leadDifference)) : "—"}
-        subtitle={metrics.targetLeads > 0 ? `${leadDiffLabel} · ${daysTillYesterday} days elapsed` : "No target set"}
-        variant={metrics.targetLeads > 0 ? leadDiffVariant : undefined}
-      />
-      {positivePercentageCard}
-      <MetricCard
-        title="Site Visits Over / Under"
-        value={svDiff !== null ? Math.round(Math.abs(svDiff)) : "—"}
-        subtitle={svDiff !== null ? svDiffLabel : "No target set"}
-        variant={svDiff !== null ? svDiffVariant : undefined}
-      />
-      <MetricCard
-        title="CPSV Over / Under"
-        value={cpsvDiff !== null ? formatCurrency(Math.abs(cpsvDiff)) : "—"}
-        subtitle={cpsvDiff !== null ? cpsvDiffLabel : "No target set"}
-        variant={cpsvDiff !== null ? cpsvDiffVariant : undefined}
-      />
-    </div>
+      {/* Scorecard table — every numeric column right-aligned on one line */}
+      <div className="overflow-x-auto rounded-2xl border bg-card/80">
+        <table className="w-full min-w-[880px] table-fixed text-sm tabular-nums">
+          <colgroup>
+            <col className="w-[24%]" />
+            <col className="w-[12%]" />
+            <col className="w-[12%]" />
+            <col className="w-[13%]" />
+            <col className="w-[14%]" />
+            <col className="w-[11%]" />
+            <col className="w-[14%]" />
+          </colgroup>
+          <thead>
+            <tr className="border-b bg-foreground/[0.03] text-[11px] uppercase tracking-wider text-muted-foreground">
+              <th scope="col" className="px-5 py-3 text-left font-semibold">Metric</th>
+              <th scope="col" className="px-5 py-3 text-right font-semibold">Monthly target</th>
+              <th scope="col" className="px-5 py-3 text-right font-semibold">MTD target</th>
+              <th scope="col" className="px-5 py-3 text-right font-semibold">MTD actual</th>
+              <th scope="col" className="px-5 py-3 text-left font-semibold">Pace</th>
+              <th scope="col" className="px-5 py-3 text-right font-semibold">Over / Under</th>
+              <th scope="col" className="px-5 py-3 text-left font-semibold">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr
+                key={r.metric}
+                className={cn(
+                  "transition-colors hover:bg-foreground/[0.025]",
+                  i > 0 && (r.sub ? "border-t border-dashed border-foreground/[0.06]" : "border-t"),
+                  r.sub ? "h-11 bg-foreground/[0.015]" : "h-14",
+                )}
+              >
+                <th scope="row" className={cn("px-5 text-left align-middle font-normal", r.sub && "pl-10")}>
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className={cn("shrink-0", r.sub ? "text-[13px] font-medium text-foreground/80" : "font-semibold")}>{r.metric}</span>
+                    <span className="truncate text-xs text-muted-foreground" title={r.hint}>{r.hint}</span>
+                  </div>
+                </th>
+                <td className="px-5 text-right align-middle text-muted-foreground">{r.target}</td>
+                <td className="px-5 text-right align-middle">{r.mtdTarget}</td>
+                <td className={cn("px-5 text-right align-middle font-semibold", r.sub ? "text-[13px]" : "text-[15px]")}>
+                  <div className="flex items-center justify-end">{r.actual}</div>
+                </td>
+                <td className="px-5 align-middle">{r.pace && <PaceBar {...r.pace} />}</td>
+                <td className={cn("px-5 text-right align-middle font-semibold", TONE_TEXT[r.tone])}>{r.diff}</td>
+                <td className="px-5 align-middle">
+                  <StatusPill tone={r.tone}>{r.status}</StatusPill>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 };

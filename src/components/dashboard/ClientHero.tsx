@@ -1,6 +1,5 @@
 import { Client, DailyPerformance } from "@/types/dashboard";
 import { formatCurrency, getDaysTillYesterday } from "@/utils/calculations";
-import { useFundsRunway, PlatformFunds } from "@/hooks/useFundsRunway";
 import { cn } from "@/lib/utils";
 
 interface ClientHeroProps {
@@ -15,7 +14,6 @@ interface ClientHeroProps {
 const CHART_PX = 160; // tallest bar
 const RING_R = 58;
 const RING_C = 2 * Math.PI * RING_R;
-const FULL_TANK_DAYS = 30; // capsule reads full at a month of runway
 
 /** Leads per calendar day of the selected month, day 1 → last day to show. */
 export const leadsByDay = (rows: DailyPerformance[], month: number, year: number, minDays: number) => {
@@ -30,48 +28,6 @@ export const leadsByDay = (rows: DailyPerformance[], month: number, year: number
   return Array.from({ length: lastDay }, (_, i) => ({ day: i + 1, leads: byDay.get(i + 1) ?? 0 }));
 };
 
-const RunwayCapsule = ({ label, funds }: { label: string; funds: PlatformFunds | null | undefined }) => {
-  const days = funds?.daysRemaining ?? null;
-  const fill = days === null ? 0 : Math.min(100, Math.round((days / FULL_TANK_DAYS) * 100));
-  const tone = days === null ? "none" : funds?.isLow ? "low" : "ok";
-
-  return (
-    <div
-      className="flex min-w-0 flex-1 basis-[130px] items-center gap-3 rounded-2xl border bg-card/70 p-3"
-      role="group"
-      aria-label={`${label} ad funds: ${days === null ? "no data" : `${days} days left`}`}
-    >
-      <div className="relative h-24 w-9 shrink-0 overflow-hidden rounded-full border border-foreground/15 bg-gradient-to-r from-white/80 via-foreground/10 to-white/80 shadow-[inset_0_-6px_12px_hsl(40_60%_25%/0.12),0_10px_18px_-8px_hsl(40_60%_25%/0.3)]">
-        <div
-          className={cn(
-            "absolute inset-x-0 bottom-0 transition-[height] duration-700",
-            tone === "low" && "bg-gradient-to-r from-destructive via-[hsl(0_100%_85%)] to-destructive shadow-[0_0_18px_hsl(var(--destructive))]",
-            tone === "ok" && "bg-gradient-to-r from-primary via-[hsl(45_100%_85%)] to-primary shadow-[0_0_18px_hsl(var(--primary))]",
-          )}
-          style={{ height: `${fill}%` }}
-        />
-        <div aria-hidden="true" className="absolute inset-y-1.5 left-1.5 w-1 rounded bg-white/60" />
-      </div>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-semibold">{label}</span>
-        <span className="font-display text-2xl font-bold leading-tight">
-          {days === null ? "—" : `${days} day${days === 1 ? "" : "s"}`}
-        </span>
-        <span
-          className={cn(
-            "text-xs font-semibold",
-            tone === "low" && "text-destructive",
-            tone === "ok" && "text-success",
-            tone === "none" && "text-muted-foreground",
-          )}
-        >
-          {tone === "low" ? "Top up soon" : tone === "ok" ? "Healthy" : "Not linked"}
-        </span>
-      </div>
-    </div>
-  );
-};
-
 export const ClientHero = ({
   client,
   dailyPerformance,
@@ -80,8 +36,6 @@ export const ClientHero = ({
   selectedMonth,
   selectedYear,
 }: ClientHeroProps) => {
-  const runway = useFundsRunway(client.googleAdsCustomerId, client.metaAdAccountId, client.name, client.displayName);
-
   const daysTillYesterday = getDaysTillYesterday(selectedMonth, selectedYear);
   const days = leadsByDay(dailyPerformance, selectedMonth, selectedYear, daysTillYesterday);
   const totalLeads = days.reduce((s, d) => s + d.leads, 0);
@@ -160,7 +114,7 @@ export const ClientHero = ({
 
       <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-5">
         {/* Budget pace ring */}
-        <section className="glass flex flex-wrap items-center gap-5 rounded-3xl p-6">
+        <section className="glass flex flex-1 flex-wrap items-center gap-5 rounded-3xl p-6">
           <svg
             width="150"
             height="160"
@@ -201,14 +155,6 @@ export const ClientHero = ({
           </div>
         </section>
 
-        {/* Funds runway capsules */}
-        <section className="glass flex flex-1 flex-col gap-4 rounded-3xl p-6">
-          <span className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Ad funds runway</span>
-          <div className="flex flex-wrap gap-4">
-            <RunwayCapsule label="Google" funds={runway?.google} />
-            <RunwayCapsule label="Meta" funds={runway?.meta} />
-          </div>
-        </section>
       </div>
     </div>
   );
