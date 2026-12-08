@@ -111,6 +111,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const [isEditingPositiveTarget, setIsEditingPositiveTarget] = useState(false);
   const [positiveTargetInput, setPositiveTargetInput] = useState("");
   const [savingPositiveTarget, setSavingPositiveTarget] = useState(false);
+  const [weeklyQuality, setWeeklyQuality] = useState<number | null>(null);
   const [tab, setTab] = useState<string>("overview");
 
   useEffect(() => {
@@ -118,13 +119,26 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       if (!client.id) return;
       const { data } = await supabase
         .from("weekly_meetings")
-        .select("site_visits_actual")
+        .select("site_visits_actual, quality_percent_actual, leads_achieved")
         .eq("client_id", client.id)
         .eq("month", selectedMonth)
         .eq("year", selectedYear);
 
       if (data) {
         setWeeklyTotalSiteVisits(data.reduce((sum, row) => sum + (row.site_visits_actual || 0), 0));
+        // Month Positive % = weekly lead-quality %, weighted by each week's
+        // leads (plain average when no week has leads recorded).
+        const rated = data.filter((r) => r.quality_percent_actual !== null && r.quality_percent_actual !== undefined);
+        if (rated.length === 0) {
+          setWeeklyQuality(null);
+        } else {
+          const weight = rated.reduce((t, r) => t + (Number(r.leads_achieved) || 0), 0);
+          setWeeklyQuality(
+            weight > 0
+              ? rated.reduce((t, r) => t + Number(r.quality_percent_actual) * (Number(r.leads_achieved) || 0), 0) / weight
+              : rated.reduce((t, r) => t + Number(r.quality_percent_actual), 0) / rated.length,
+          );
+        }
       }
     };
     fetchSiteVisits();
@@ -155,7 +169,10 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     }
   };
 
-  const positivePercentage = client.scope.positivePercentage ?? null;
+  // From the weekly meetings' Lead quality (%); an older manually entered
+  // monthly figure is only used when no week has one.
+  const positivePercentage =
+    weeklyQuality !== null ? Math.round(weeklyQuality * 10) / 10 : client.scope.positivePercentage ?? null;
 
   const startEditingPositiveTarget = () => {
     const t = client.scope.positivePercentageTarget;
@@ -277,9 +294,8 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const positiveDiff = positiveTarget !== null && positivePercentage !== null ? positivePercentage - positiveTarget : null;
   const positiveVariant: Variant = positiveDiff === null ? "default" : positiveDiff >= 0 ? "success" : "destructive";
   const positiveStatus =
-    positiveTarget === null ? "No target set" : positivePercentage === null ? "Target set" : positiveDiff! > 0 ? "Over Target" : positiveDiff! < 0 ? "Under Target" : "On track";
-  // Positive % is target-only on the dashboard: the pencil sets the month's
-  // target, the same way the Site Visits pencil sets its figure.
+    positiveTarget === null ? "No target set" : positivePercentage === null ? "Not entered yet" : positiveDiff! > 0 ? "Over Target" : positiveDiff! < 0 ? "Under Target" : "On track";
+  // Actual comes from weekly meetings; the pencil sets the month's target.
   const positiveTargetCell = isEditingPositiveTarget ? (
     <InlineEdit
       label="Positive percentage target"
@@ -291,10 +307,10 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       saving={savingPositiveTarget}
     />
   ) : (
-    <div className="flex items-center justify-end gap-2">
+    <span className="inline-flex items-center gap-1.5">
+      {positiveTarget !== null ? `${positiveTarget}%` : "—"}
       {onUpdateScope && <EditButton onClick={startEditingPositiveTarget} label="Edit positive percentage target" />}
-      <span>{positiveTarget !== null ? `${positiveTarget}%` : "—"}</span>
-    </div>
+    </span>
   );
 
   // Per-platform split (Google / Meta) — targets come from the month's scope.
@@ -435,11 +451,11 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     },
     {
       metric: "Positive %",
-      hint: "Lead quality target",
-      target: positiveTarget !== null ? `${positiveTarget}%` : "—",
+      hint: "Lead quality · from weekly meetings",
+      target: positiveTargetCell,
+      editingTarget: isEditingPositiveTarget,
       mtdTarget: positiveTarget !== null ? `${positiveTarget}%` : "—",
-      actual: positiveTargetCell,
-      actualLabel: "Target this month",
+      actual: positivePercentage !== null ? `${positivePercentage}%` : "—",
       pace: positiveTarget !== null && positivePercentage !== null ? { actual: positivePercentage, target: positiveTarget, tone: positiveVariant } : undefined,
       paceLabel: "Actual vs target",
       diff: positiveDiff !== null ? `${Math.abs(Math.round(positiveDiff * 10) / 10)} pts` : "—",

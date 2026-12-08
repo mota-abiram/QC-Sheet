@@ -1028,7 +1028,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                   <p className={labelCls}>Performance actuals</p>
                                   <RoleChip role="pm" />
                                 </div>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
                                   <AutoStat
                                     label="Leads achieved"
                                     value={leads !== null ? String(leads) : "—"}
@@ -1071,6 +1071,25 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                       className="font-semibold tabular-nums"
                                     />
                                     <p className="text-xs text-muted-foreground">Target {weeklyTargets.siteVisitTarget}</p>
+                                  </div>
+                                  <div className="space-y-1.5 rounded-xl px-1 py-1">
+                                    <Label htmlFor={`lq-${week.weekNumber}`} className="text-xs text-muted-foreground">
+                                      Lead quality (%) <span className="text-[10px] uppercase tracking-wide">manual</span>
+                                    </Label>
+                                    <Input
+                                      id={`lq-${week.weekNumber}`}
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      step="0.1"
+                                      value={getValue(week.weekNumber, "qualityPercentActual")}
+                                      onChange={(e) => handleInputChange(week.weekNumber, "qualityPercentActual", e.target.value)}
+                                      placeholder="% positive"
+                                      onWheel={(e) => e.currentTarget.blur()}
+                                      disabled={readOnly}
+                                      className="font-semibold tabular-nums"
+                                    />
+                                    <p className="text-xs text-muted-foreground">Share of leads rated positive</p>
                                   </div>
                                   <AutoStat
                                     label="Cost / site visit"
