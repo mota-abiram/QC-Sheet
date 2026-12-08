@@ -73,6 +73,10 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
   const [metaAccounts, setMetaAccounts] = useState<Array<{ adAccountId: string; name: string; tokenIndex: number }>>([]);
   const [metaAccountsLoading, setMetaAccountsLoading] = useState(false);
   const [metaAccountsError, setMetaAccountsError] = useState<string | null>(null);
+  // Tokens (Business Portfolios) whose accounts couldn't be listed
+  const [metaFailures, setMetaFailures] = useState<Array<{ tokenIndex: number; message: string }>>([]);
+  // Type an ad account ID that isn't in the list
+  const [metaManual, setMetaManual] = useState(false);
 
   const loadMetaAccounts = async () => {
     setMetaAccountsLoading(true);
@@ -82,6 +86,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       if (error) throw error;
       if (!data?.success) throw new Error(data?.error || "Failed to load accounts");
       setMetaAccounts(data.accounts || []);
+      setMetaFailures(data.failures || []);
     } catch (e: any) {
       setMetaAccountsError(e?.message || "Failed to load Meta Ads accounts");
     } finally {
@@ -674,7 +679,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
 
                 <div className="space-y-2 col-span-2">
                   <Label htmlFor="metaAdAccountId">Meta Ads Account (Optional)</Label>
-                  {metaAccountsError ? (
+                  {metaAccountsError || metaManual ? (
                     <>
                       <Input
                         id="metaAdAccountId"
@@ -683,9 +688,15 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                         inputMode="numeric"
                       />
                       <p className="text-xs text-muted-foreground">
-                        Couldn't load accounts ({metaAccountsError}). Enter the ad account ID manually, or
-                        set the Meta system-user token first.
+                        {metaAccountsError
+                          ? <>Couldn't load accounts ({metaAccountsError}). Enter the ad account ID manually, or set the Meta system-user token first.</>
+                          : <>Enter the ad account ID (Ads Manager → account dropdown, digits after act_). Data loads only once the system user has been given access to this account.</>}
                       </p>
+                      {metaManual && !metaAccountsError && (
+                        <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setMetaManual(false)}>
+                          Back to the account list
+                        </button>
+                      )}
                     </>
                   ) : (
                     <>
@@ -726,8 +737,18 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                       </Select>
                       <p className="text-xs text-muted-foreground">
                         Pick this client's Meta ad account. Pulls daily spend &amp; leads directly into the
-                        dashboard.
+                        dashboard. Not listed?{" "}
+                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setMetaManual(true)}>
+                          Enter the ID instead
+                        </button>
                       </p>
+                      {metaFailures.length > 0 && (
+                        <p className="text-xs text-destructive">
+                          {metaFailures.length === 1 ? "One Meta token" : `${metaFailures.length} Meta tokens`} couldn't list
+                          {" "}{metaFailures.length === 1 ? "its" : "their"} accounts, so some ad accounts may be missing (token
+                          {" "}{metaFailures.map((f) => `#${f.tokenIndex + 1}`).join(", ")}: {metaFailures[0].message.slice(0, 160)}).
+                        </p>
+                      )}
                     </>
                   )}
                 </div>

@@ -65,8 +65,11 @@ async function listAccountsForToken(accessToken: string): Promise<Array<{ adAcco
  * result is tagged with the token index that found it, so the right token can
  * be reused at sync time.
  */
-export async function listAllAdAccounts(tokens: string[]): Promise<MetaAccount[]> {
+export async function listAllAdAccounts(
+  tokens: string[],
+): Promise<{ accounts: MetaAccount[]; failures: { tokenIndex: number; message: string }[] }> {
   const accounts: MetaAccount[] = [];
+  const failures: { tokenIndex: number; message: string }[] = [];
   const seen = new Set<string>();
 
   for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
@@ -78,12 +81,14 @@ export async function listAllAdAccounts(tokens: string[]): Promise<MetaAccount[]
         accounts.push({ ...a, tokenIndex });
       }
     } catch (e) {
-      // Don't let one bad/expired token block the rest.
+      // Don't let one bad/expired token block the rest, but report it: its
+      // accounts are missing from the list.
       console.error(`Meta account list failed for token #${tokenIndex}: ${(e as Error).message}`);
+      failures.push({ tokenIndex, message: (e as Error).message });
     }
   }
 
-  return accounts.sort((a, b) => a.name.localeCompare(b.name));
+  return { accounts: accounts.sort((a, b) => a.name.localeCompare(b.name)), failures };
 }
 
 /** Sum the lead-type actions on one insights row. */
