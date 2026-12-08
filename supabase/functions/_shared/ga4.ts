@@ -222,6 +222,65 @@ export async function fetchMetricsRange(
   return result;
 }
 
+export interface RangeTotals {
+  sessions: number;
+  /** Distinct users across the whole range (not a sum of daily users). */
+  users: number;
+  newUsers: number;
+  pageviews: number;
+  avgSessionDuration: number; // seconds, over all sessions in the range
+  bounceRate: number; // percentage 0-100, over all sessions in the range
+  organicSessions: number;
+}
+
+/**
+ * GA4's own totals for [startDate, endDate] as one period. Unlike summing the
+ * daily rows, users are de-duplicated across days and the averages are
+ * weighted by sessions, so these match the GA4 reports for the same dates.
+ */
+export async function fetchRangeTotals(
+  token: string,
+  propertyId: string,
+  startDate: string,
+  endDate: string,
+): Promise<RangeTotals> {
+  const dateRanges = [{ startDate, endDate }];
+  const [totals, organic] = await Promise.all([
+    runReport(token, propertyId, {
+      dateRanges,
+      metrics: [
+        { name: "sessions" },
+        { name: "totalUsers" },
+        { name: "newUsers" },
+        { name: "screenPageViews" },
+        { name: "averageSessionDuration" },
+        { name: "bounceRate" },
+      ],
+    }),
+    runReport(token, propertyId, {
+      dateRanges,
+      metrics: [{ name: "sessions" }],
+      dimensionFilter: {
+        filter: {
+          fieldName: "sessionDefaultChannelGroup",
+          stringFilter: { matchType: "EXACT", value: "Organic Search" },
+        },
+      },
+    }),
+  ]);
+  const m = totals.rows?.[0]?.metricValues ?? [];
+  const num = (i: number) => parseFloat(m[i]?.value ?? "0") || 0;
+  return {
+    sessions: num(0),
+    users: num(1),
+    newUsers: num(2),
+    pageviews: num(3),
+    avgSessionDuration: num(4),
+    bounceRate: num(5) * 100,
+    organicSessions: parseFloat(organic.rows?.[0]?.metricValues?.[0]?.value ?? "0") || 0,
+  };
+}
+
 /**
  * Lightweight access check used before registering a new client.
  * Returns { ok, error? }.

@@ -135,10 +135,12 @@ export const SeoAnalyticsTab = ({
 
   const range = getRange(preset);
   const rangeLabel = `${fmtDate(range.from)} – ${fmtDate(range.to)}`;
-  const totalPageviews = rows.reduce((t, r) => t + (r.pageviews || 0), 0);
-  const totalNewUsers = rows.reduce((t, r) => t + (r.new_users || 0), 0);
-  const avgDuration = rows.length ? rows.reduce((t, r) => t + (r.avg_session_duration || 0), 0) / rows.length : 0;
+  const totalPageviews = summary?.totalPageviews ?? 0;
+  const totalNewUsers = summary?.totalNewUsers ?? 0;
+  const avgDuration = summary?.avgSessionDuration ?? 0;
   const perDay = (n: number) => (rows.length ? n / rows.length : 0);
+  // Until GA4 returns the distinct count, users are the sum of daily users
+  const usersNote = summary && !summary.usersAreDistinct ? " · sum of daily users" : "";
 
   return (
     <div className="space-y-6">
@@ -218,7 +220,7 @@ export const SeoAnalyticsTab = ({
               <Kpi
                 label="Users"
                 value={fmtNumber(summary.totalUsers)}
-                hint={`${fmtNumber(totalNewUsers)} new`}
+                hint={`${fmtNumber(totalNewUsers)} new${usersNote}`}
                 spark={rows.map((r) => r.users)}
                 color={TOTAL}
               />

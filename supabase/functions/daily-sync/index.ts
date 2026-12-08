@@ -11,8 +11,13 @@
 //
 // Request body (all optional):
 //   { "clientId": "<uuid>",            // limit to one client (else all with a property)
-//     "startDate": "2026-05-23",       // backfill window start (else yesterday)
+//     "startDate": "2026-05-23",       // backfill window start (else 3 days ago)
 //     "endDate":   "2026-06-21" }      // backfill window end   (else yesterday)
+//
+// By default it re-fetches the last 3 days, not just yesterday: GA4 keeps
+// processing a day's data for up to ~48 hours, so a day synced only once the
+// next morning can stay undercounted. Rows are upserted, so the re-fetch
+// replaces the earlier figures for those days.
 //
 // Auth: requires header  Authorization: Bearer <SYNC_SECRET>
 // ============================================================
@@ -31,11 +36,14 @@ interface Client {
   ga_property_id: string;
 }
 
-function yesterdayISO(): string {
+function isoDaysAgo(n: number): string {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() - 1);
+  d.setUTCDate(d.getUTCDate() - n);
   return d.toISOString().slice(0, 10);
 }
+
+/** Days re-fetched on each scheduled run (yesterday and the two before it). */
+const REFRESH_DAYS = 3;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -61,8 +69,8 @@ Deno.serve(async (req) => {
   if (req.method === "POST") {
     opts = await req.json().catch(() => ({}));
   }
-  const startDate = opts.startDate ?? yesterdayISO();
-  const endDate = opts.endDate ?? yesterdayISO();
+  const startDate = opts.startDate ?? isoDaysAgo(REFRESH_DAYS);
+  const endDate = opts.endDate ?? isoDaysAgo(1);
 
   // --- which clients? (only those with a GA4 property) ---
   let clientQuery = supabase
