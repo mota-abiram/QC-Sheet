@@ -6,9 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Download, FileText, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
-import dmLogoLight from "@/assets/dmdark1.png";
+import dmLogo from "@/assets/dmdark1.png";
 
 interface DownloadReportButtonProps {
   clientId: string;
@@ -20,16 +18,16 @@ interface DownloadReportButtonProps {
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 const REPORT_SECTIONS = [
-  { id: "summary", label: "Monthly Summary (Budget & Leads)" },
-  { id: "daily", label: "Daily Performance Table" },
-  { id: "activities", label: "Marketing Activities" },
-  { id: "weekly", label: "Weekly Meeting Data" },
-  { id: "scope", label: "Scope vs Deliverables" },
+  { id: "summary", label: "Executive summary, highlights, platforms & charts" },
+  { id: "daily", label: "Daily performance table" },
+  { id: "weekly", label: "Week by week, with meeting notes" },
+  { id: "activities", label: "Marketing activities" },
+  { id: "scope", label: "Scope by week" },
 ];
 
 export const DownloadReportButton = ({ clientId, clientName, month, year }: DownloadReportButtonProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [selectedSections, setSelectedSections] = useState<string[]>(["summary", "daily", "activities"]);
+  const [selectedSections, setSelectedSections] = useState<string[]>(["summary", "daily", "weekly", "activities"]);
   const [generating, setGenerating] = useState(false);
   const [format, setFormat] = useState<"excel" | "pdf">("excel");
 
@@ -141,8 +139,15 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
     });
   };
 
-  const formatCurrency = (n: number) =>
-    `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  // Reads a file served from /public as base64 (the PDF fonts)
+  const fetchBase64 = async (path: string): Promise<string> => {
+    const res = await fetch(`${import.meta.env.BASE_URL}${path}`);
+    if (!res.ok) throw new Error(`Could not load ${path}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  };
 
   const generatePDF = async () => {
     if (selectedSections.length === 0) {
@@ -152,273 +157,100 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
     setGenerating(true);
 
     try {
-      // Fetch all needed data in parallel
       const [scopeRes, perfRes, activitiesRes, activityTypesRes, weeklyRes, clientRes] = await Promise.all([
-        supabase.from('client_scopes').select('*').eq('client_id', clientId).eq('month', month).eq('year', year).single(),
-        supabase.from('daily_performance').select('*').eq('client_id', clientId).eq('month', month).eq('year', year).order('date', { ascending: false }),
-        supabase.from('marketing_activity_entries').select('*, activity_types(display_name)').eq('client_id', clientId).eq('month', month).eq('year', year),
-        supabase.from('client_activity_types').select('*, activity_types(display_name)').eq('client_id', clientId),
-        supabase.from('weekly_meetings').select('*').eq('client_id', clientId).eq('month', month).eq('year', year).order('week_number'),
-        supabase.from('clients').select('logo_url, display_name').eq('id', clientId).single(),
+        supabase
+          .from("client_scopes")
+          .select("total_scope, google_budget, meta_budget, target, average_cpl, site_visit_target, cost_per_site_visit_target, positive_percentage_target")
+          .eq("client_id", clientId)
+          .eq("month", month)
+          .eq("year", year)
+          .maybeSingle(),
+        supabase
+          .from("daily_performance")
+          .select("date, google_spend, google_leads, meta_spend, meta_leads")
+          .eq("client_id", clientId)
+          .eq("month", month)
+          .eq("year", year)
+          .order("date"),
+        supabase.from("marketing_activity_entries").select("activity_type_id, count, date").eq("client_id", clientId).eq("month", month).eq("year", year),
+        supabase.from("client_activity_types").select("activity_type_id, target_count, activity_types(display_name)").eq("client_id", clientId),
+        supabase
+          .from("weekly_meetings")
+          .select("week_number, site_visits_actual, quality_percent_actual, seo_overview, engagement_rate, cpm, notes")
+          .eq("client_id", clientId)
+          .eq("month", month)
+          .eq("year", year)
+          .order("week_number"),
+        supabase.from("clients").select("logo_url").eq("id", clientId).maybeSingle(),
+      ]);
+      const failed = [scopeRes, perfRes, activitiesRes, activityTypesRes, weeklyRes].find((r) => r.error);
+      if (failed?.error) throw new Error(failed.error.message);
+
+      const n = (v: unknown) => Number(v) || 0;
+      const nOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
+      const scope = scopeRes.data;
+      const entries = activitiesRes.data ?? [];
+
+      // Fonts and logos are optional: the report still renders without them
+      const [{ buildPdfReport, pdfReportFileName }, fonts, agencyLogo, clientLogo] = await Promise.all([
+        import("@/utils/pdfReport"),
+        Promise.all(["Inter-Regular", "Inter-SemiBold", "Inter-Bold", "SpaceGrotesk-Bold"].map((f) => fetchBase64(`fonts/${f}.ttf`)))
+          .then(([regular, semibold, bold, display]) => ({ regular, semibold, bold, display }))
+          .catch(() => undefined),
+        loadImageAsBase64(dmLogo).catch(() => undefined),
+        clientRes.data?.logo_url ? loadImageAsBase64(clientRes.data.logo_url).catch(() => undefined) : Promise.resolve(undefined),
       ]);
 
-      const scope = scopeRes.data;
-      const dailyPerf = perfRes.data || [];
-      const actEntries = activitiesRes.data || [];
-      const actTypes = activityTypesRes.data || [];
-      const weeklyMeetings = weeklyRes.data || [];
-      const clientData = clientRes.data;
+      const doc = buildPdfReport(
+        {
+          clientName,
+          month,
+          year,
+          today: new Date(),
+          sections: selectedSections,
+          scope: scope
+            ? {
+                totalScope: n(scope.total_scope),
+                googleBudget: n(scope.google_budget),
+                metaBudget: n(scope.meta_budget),
+                leadsTarget: n(scope.target),
+                cplTarget: n(scope.average_cpl),
+                siteVisitTarget: n(scope.site_visit_target),
+                costPerSvTarget: n(scope.cost_per_site_visit_target),
+                positiveTarget: n(scope.positive_percentage_target),
+              }
+            : null,
+          daily: (perfRes.data ?? []).map((d) => ({
+            date: d.date,
+            googleSpend: n(d.google_spend),
+            googleLeads: n(d.google_leads),
+            metaSpend: n(d.meta_spend),
+            metaLeads: n(d.meta_leads),
+          })),
+          weekly: (weeklyRes.data ?? []).map((w) => ({
+            weekNumber: w.week_number,
+            siteVisits: nOrNull(w.site_visits_actual),
+            quality: nOrNull(w.quality_percent_actual),
+            seo: nOrNull(w.seo_overview),
+            engagement: nOrNull(w.engagement_rate),
+            cpm: nOrNull(w.cpm),
+            notes: w.notes ?? null,
+          })),
+          activities: (activityTypesRes.data ?? []).map((t) => ({
+            name: (t.activity_types as { display_name?: string } | null)?.display_name || "Activity",
+            target: n(t.target_count),
+            entries: entries.filter((e) => e.activity_type_id === t.activity_type_id).map((e) => ({ date: e.date, count: n(e.count) })),
+          })),
+        },
+        { fonts, agencyLogo, clientLogo },
+      );
 
-      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-      const pageW = doc.internal.pageSize.getWidth();
-      const pageH = doc.internal.pageSize.getHeight();
-      const primaryColor: [number, number, number] = [251, 191, 36]; // brand yellow
-      const darkColor: [number, number, number] = [17, 17, 17];
-      const lightGray: [number, number, number] = [245, 245, 245];
-      const medGray: [number, number, number] = [180, 180, 180];
-
-      // ── COVER / HEADER ──────────────────────────────────────────────────────
-      // Top bar
-      doc.setFillColor(...darkColor);
-      doc.rect(0, 0, pageW, 40, 'F');
-
-      // DM Logo
-      try {
-        const dmBase64 = await loadImageAsBase64(dmLogoLight);
-        doc.addImage(dmBase64, 'PNG', pageW - 55, 6, 45, 18);
-      } catch (_) { }
-
-      // Client Logo (if available)
-      if (clientData?.logo_url) {
-        try {
-          const clientBase64 = await loadImageAsBase64(clientData.logo_url);
-          doc.addImage(clientBase64, 'PNG', 10, 6, 40, 18);
-        } catch (_) { }
-      }
-
-      // Title area
-      doc.setFillColor(...primaryColor);
-      doc.rect(0, 40, pageW, 22, 'F');
-      doc.setFontSize(16);
-      doc.setFont("helvetica", "bold");
-      doc.setTextColor(...darkColor);
-      doc.text(`${clientName}`, 14, 52);
-      doc.setFontSize(10);
-      doc.setFont("helvetica", "normal");
-      doc.text(`Monthly Performance Report — ${MONTHS[month - 1]} ${year}`, 14, 59);
-
-      // Generated date
-      doc.setFontSize(8);
-      doc.setTextColor(...medGray);
-      doc.text(`Generated: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`, pageW - 14, 59, { align: 'right' });
-
-      let currentY = 72;
-
-      const addSectionHeader = (title: string, icon = '●') => {
-        if (currentY > pageH - 40) { doc.addPage(); currentY = 20; }
-        doc.setFillColor(...primaryColor);
-        doc.rect(10, currentY - 5, pageW - 20, 10, 'F');
-        doc.setFontSize(11);
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(...darkColor);
-        doc.text(`${icon}  ${title}`, 14, currentY + 1);
-        currentY += 10;
-      };
-
-      // ── SUMMARY ─────────────────────────────────────────────────────────────
-      if (selectedSections.includes("summary") && scope) {
-        addSectionHeader("Monthly Budget & Performance Summary", "📊");
-        currentY += 2;
-
-        const totalSpent = dailyPerf.reduce((s, d) => s + (d.google_spend || 0) + (d.meta_spend || 0), 0);
-        const totalLeads = dailyPerf.reduce((s, d) => s + (d.google_leads || 0) + (d.meta_leads || 0), 0);
-        const avgCPL = totalLeads > 0 ? totalSpent / totalLeads : 0;
-        const budgetUsed = scope.total_scope > 0 ? (totalSpent / scope.total_scope) * 100 : 0;
-
-        const summaryData = [
-          ["Total Scope", formatCurrency(scope.total_scope), "Total Spent (MTD)", formatCurrency(totalSpent)],
-          ["Google Budget", formatCurrency(scope.google_budget), "Meta Budget", formatCurrency(scope.meta_budget)],
-          ["Leads Target", scope.target?.toString() || "0", "Total Leads", totalLeads.toString()],
-          ["Avg CPL Target", formatCurrency(scope.average_cpl || 0), "Actual Avg CPL", formatCurrency(avgCPL)],
-          ["Budget Used", `${budgetUsed.toFixed(1)}%`, "Budget Left", formatCurrency(Math.max(0, scope.total_scope - totalSpent))],
-          ["Site Visit Target", scope.site_visit_target?.toString() || "0", "Cost/SV Target", formatCurrency(scope.cost_per_site_visit_target || 0)],
-        ];
-
-        autoTable(doc, {
-          startY: currentY,
-          body: summaryData,
-          theme: 'grid',
-          styles: { fontSize: 9, cellPadding: 3 },
-          columnStyles: {
-            0: { fontStyle: 'bold', fillColor: lightGray, textColor: darkColor, cellWidth: 45 },
-            1: { textColor: darkColor, cellWidth: 45 },
-            2: { fontStyle: 'bold', fillColor: lightGray, textColor: darkColor, cellWidth: 45 },
-            3: { textColor: darkColor, cellWidth: 45 },
-          },
-          margin: { left: 10, right: 10 },
-        });
-        currentY = (doc as any).lastAutoTable.finalY + 8;
-      }
-
-      // ── DAILY PERFORMANCE ────────────────────────────────────────────────────
-      if (selectedSections.includes("daily") && dailyPerf.length > 0) {
-        addSectionHeader("Daily Performance", "📅");
-        currentY += 2;
-
-        const tableData = dailyPerf
-          .filter(d => d.google_spend > 0 || d.meta_spend > 0 || d.google_leads > 0 || d.meta_leads > 0)
-          .map(d => [
-            new Date(d.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-            formatCurrency(d.google_spend),
-            d.google_leads.toString(),
-            formatCurrency(d.google_cpl),
-            formatCurrency(d.meta_spend),
-            d.meta_leads.toString(),
-            formatCurrency(d.meta_cpl),
-            formatCurrency((d.google_spend || 0) + (d.meta_spend || 0)),
-            ((d.google_leads || 0) + (d.meta_leads || 0)).toString(),
-            formatCurrency(d.average_cpl),
-          ]);
-
-        autoTable(doc, {
-          startY: currentY,
-          head: [['Date', 'G.Spend', 'G.Leads', 'G.CPL', 'M.Spend', 'M.Leads', 'M.CPL', 'T.Spend', 'T.Leads', 'Avg CPL']],
-          body: tableData,
-          theme: 'striped',
-          headStyles: { fillColor: darkColor, textColor: [255, 255, 255], fontSize: 8, fontStyle: 'bold' },
-          alternateRowStyles: { fillColor: lightGray },
-          styles: { fontSize: 7.5, cellPadding: 2 },
-          margin: { left: 10, right: 10 },
-        });
-        currentY = (doc as any).lastAutoTable.finalY + 8;
-      }
-
-      // ── MARKETING ACTIVITIES ─────────────────────────────────────────────────
-      if (selectedSections.includes("activities") && actTypes.length > 0) {
-        addSectionHeader("Marketing Activities Overview", "🎯");
-        currentY += 2;
-
-        const actSummary: Record<string, { name: string; total: number; target: number }> = {};
-        actTypes.forEach((t: any) => {
-          actSummary[t.activity_type_id] = {
-            name: t.activity_types?.display_name || 'Unknown',
-            total: 0,
-            target: t.target_count || 0,
-          };
-        });
-        actEntries.forEach((e: any) => {
-          if (actSummary[e.activity_type_id]) actSummary[e.activity_type_id].total += e.count || 0;
-        });
-
-        const actData = Object.values(actSummary).map(a => {
-          const pct = a.target > 0 ? ((a.total / a.target) * 100).toFixed(0) + '%' : 'N/A';
-          const status = a.target > 0 ? (a.total >= a.target ? '✓ On Track' : a.total >= a.target * 0.7 ? '⚠ Behind' : '✗ At Risk') : '-';
-          return [a.name, a.total.toString(), a.target.toString(), pct, status];
-        });
-
-        autoTable(doc, {
-          startY: currentY,
-          head: [['Activity', 'Delivered', 'Target', 'Achievement', 'Status']],
-          body: actData,
-          theme: 'grid',
-          headStyles: { fillColor: [34, 197, 94], textColor: [255, 255, 255], fontSize: 9, fontStyle: 'bold' },
-          styles: { fontSize: 8.5, cellPadding: 3 },
-          margin: { left: 10, right: 10 },
-        });
-        currentY = (doc as any).lastAutoTable.finalY + 8;
-      }
-
-      // ── WEEKLY MEETINGS ──────────────────────────────────────────────────────
-      if (selectedSections.includes("weekly") && weeklyMeetings.length > 0) {
-        addSectionHeader("Weekly Meeting Summary", "📋");
-        currentY += 2;
-
-        const weekData = weeklyMeetings.map(w => [
-          `Week ${w.week_number}`,
-          `${new Date(w.week_start_date).getDate()}-${new Date(w.week_end_date).getDate()} ${MONTHS[month - 1].slice(0, 3)}`,
-          w.leads_target?.toString() || '-',
-          w.leads_achieved?.toString() || '-',
-          w.site_visits_actual?.toString() || '-',
-          w.cpl_actual ? formatCurrency(w.cpl_actual) : '-',
-          w.cost_per_site_visit_actual ? formatCurrency(w.cost_per_site_visit_actual) : '-',
-          w.seo_overview?.toString() || '-',
-          w.engagement_rate ? `${w.engagement_rate}%` : '-',
-          w.cpm ? formatCurrency(w.cpm) : '-',
-        ]);
-
-        autoTable(doc, {
-          startY: currentY,
-          head: [['Week', 'Dates', 'L.Target', 'L.Actual', 'Site Visits', 'CPL', 'Cost/SV', 'SEO', 'Eng%', 'CPM']],
-          body: weekData,
-          theme: 'striped',
-          headStyles: { fillColor: [99, 102, 241], textColor: [255, 255, 255], fontSize: 8, fontStyle: 'bold' },
-          alternateRowStyles: { fillColor: lightGray },
-          styles: { fontSize: 7.5, cellPadding: 2 },
-          margin: { left: 10, right: 10 },
-        });
-        currentY = (doc as any).lastAutoTable.finalY + 8;
-      }
-
-      // ── SCOPE VS DELIVERABLES ─────────────────────────────────────────────────
-      if (selectedSections.includes("scope") && actTypes.length > 0) {
-        addSectionHeader("Scope vs Deliverables", "📈");
-        currentY += 2;
-
-        const actSummary2: Record<string, { name: string; total: number; target: number }> = {};
-        actTypes.forEach((t: any) => {
-          actSummary2[t.activity_type_id] = { name: t.activity_types?.display_name || 'Unknown', total: 0, target: t.target_count || 0 };
-        });
-        actEntries.forEach((e: any) => {
-          if (actSummary2[e.activity_type_id]) actSummary2[e.activity_type_id].total += e.count || 0;
-        });
-
-        const svdData = Object.values(actSummary2).map(a => {
-          const pct = a.target > 0 ? ((a.total / a.target) * 100).toFixed(1) + '%' : 'N/A';
-          const gap = a.total - a.target;
-          return [
-            a.name,
-            a.target.toString(),
-            a.total.toString(),
-            pct,
-            gap >= 0 ? `+${gap}` : gap.toString(),
-          ];
-        });
-
-        autoTable(doc, {
-          startY: currentY,
-          head: [['Activity', 'Target', 'Delivered', 'Achievement %', 'Gap']],
-          body: svdData,
-          theme: 'grid',
-          headStyles: { fillColor: [239, 68, 68], textColor: [255, 255, 255], fontSize: 9, fontStyle: 'bold' },
-          styles: { fontSize: 8.5, cellPadding: 3 },
-          columnStyles: {
-            4: {
-              fontStyle: 'bold',
-            }
-          },
-          margin: { left: 10, right: 10 },
-        });
-        currentY = (doc as any).lastAutoTable.finalY + 8;
-      }
-
-      // ── FOOTER on every page ─────────────────────────────────────────────────
-      const totalPages = (doc as any).internal.getNumberOfPages();
-      for (let i = 1; i <= totalPages; i++) {
-        doc.setPage(i);
-        doc.setFillColor(...darkColor);
-        doc.rect(0, pageH - 12, pageW, 12, 'F');
-        doc.setFontSize(7);
-        doc.setTextColor(...medGray);
-        doc.text(`${clientName} · ${MONTHS[month - 1]} ${year} · Confidential`, 14, pageH - 4);
-        doc.text(`Page ${i} of ${totalPages}`, pageW - 14, pageH - 4, { align: 'right' });
-      }
-
-      doc.save(`${clientName}_Report_${MONTHS[month - 1]}_${year}.pdf`);
-      toast.success("Report downloaded successfully");
+      doc.save(pdfReportFileName(clientName, month, year));
+      toast.success("Report downloaded");
       setDialogOpen(false);
-    } catch (err: any) {
+    } catch (err) {
       console.error("PDF generation error:", err);
-      toast.error("Failed to generate report: " + err.message);
+      toast.error("Failed to generate report: " + (err as Error).message);
     } finally {
       setGenerating(false);
     }
