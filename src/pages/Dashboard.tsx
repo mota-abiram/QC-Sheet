@@ -448,66 +448,17 @@ const Dashboard = () => {
               year={selectedYear}
               onMonthChange={handleMonthChange}
             />
-            {client.clientType !== 'performance' && (
-              <div className="space-y-6">
-                <div>
-                  <h2 className="text-2xl font-bold mb-4">Marketing Activities</h2>
-                  {clientActivityTypes.length > 0 ? (
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                      {clientActivityTypes.map((cat) => {
-                        const totals = getActivityTotals();
-                        // "Social Media Creatives" is auto-fetched from the connected
-                        // Meta ad account instead of manually entered, when one is set.
-                        const isAutoCreatives = cat.activityType?.name === 'social_media_creatives'
-                          && !!client.metaAdAccountId;
-                        const produced = isAutoCreatives
-                          ? (metaCreativesCount ?? 0)
-                          : (totals[cat.activityTypeId] || 0);
-                        const target = cat.targetCount;
-                        const percentage = target > 0 ? (produced / target) * 100 : 0;
-                        return (
-                          <div key={cat.id} className="bg-card rounded-lg p-4 border">
-                            <p className="text-sm text-muted-foreground">
-                              {cat.activityType?.displayName}
-                              {isAutoCreatives && (
-                                <span className="ml-1 text-[10px] uppercase tracking-wide text-primary/70">
-                                  · from Meta
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-2xl font-bold">
-                              {isAutoCreatives && metaCreativesCount === null ? (
-                                <span className="text-muted-foreground text-base">Loading…</span>
-                              ) : (
-                                <>
-                                  <span className={percentage >= 100 ? "text-green-500" : percentage >= 70 ? "text-amber-500" : "text-red-500"}>
-                                    {produced}
-                                  </span>
-                                  <span className="text-muted-foreground">/{target}</span>
-                                </>
-                              )}
-                            </p>
-                            <p className="text-xs text-muted-foreground">{percentage.toFixed(0)}% complete</p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground mb-4">No activities configured for this client.</p>
-                  )}
-                </div>
-
-                
-              </div>
-            )}
             <DynamicMarketingActivities
-    clientActivityTypes={clientActivityTypes}
-    entries={entries}
-    onUpdateMonthly={updateMonthlyEntry}
-    canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
-  />
-
-</TabsContent>
+              clientActivityTypes={clientActivityTypes}
+              entries={entries}
+              onUpdateMonthly={updateMonthlyEntry}
+              canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
+              selectedMonth={selectedMonth}
+              selectedYear={selectedYear}
+              metaCreativesCount={metaCreativesCount}
+              hasMetaAccount={!!client.metaAdAccountId}
+            />
+          </TabsContent>
           <TabsContent value="seo">
             <SeoAnalyticsTab
               clientId={client.id}
