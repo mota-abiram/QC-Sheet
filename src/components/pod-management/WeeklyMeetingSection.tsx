@@ -685,13 +685,44 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     </span>
   );
 
-  const AutoStat = ({ label, value, hint, hintClass }: { label: string; value: string; hint?: string; hintClass?: string }) => (
-    <div className="rounded-xl bg-foreground/[0.03] px-3 py-2.5">
-      <p className="text-xs text-muted-foreground">
-        {label} <span className="text-[10px] uppercase tracking-wide text-muted-foreground/70">auto</span>
-      </p>
-      <p className="mt-0.5 font-display text-xl font-bold tabular-nums">{value}</p>
-      {hint && <p className={cn("text-xs text-muted-foreground", hintClass)}>{hint}</p>}
+  // A labelled number input. A render function rather than a component so
+  // the input isn't remounted (and doesn't lose focus) on every keystroke.
+  const numberField = (f: {
+    id: string;
+    label: string;
+    value: string;
+    onChange: (v: string) => void;
+    help?: string;
+    prefix?: string;
+    suffix?: string;
+    step?: string;
+  }) => (
+    <div key={f.id} className="space-y-1.5">
+      <Label htmlFor={f.id} className="text-xs font-medium text-muted-foreground">
+        {f.label}
+      </Label>
+      <div className="relative">
+        {f.prefix && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">{f.prefix}</span>}
+        <Input
+          id={f.id}
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step={f.step}
+          value={f.value}
+          onChange={(e) => f.onChange(e.target.value)}
+          onWheel={(e) => e.currentTarget.blur()}
+          placeholder="—"
+          className={cn("h-10 font-semibold tabular-nums", f.prefix && "pl-7", f.suffix && "pr-8")}
+          aria-describedby={f.help ? `${f.id}-help` : undefined}
+        />
+        {f.suffix && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">{f.suffix}</span>}
+      </div>
+      {f.help && (
+        <p id={`${f.id}-help`} className="text-xs text-muted-foreground">
+          {f.help}
+        </p>
+      )}
     </div>
   );
 
@@ -1012,207 +1043,224 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                             </span>
                           </CollapsibleTrigger>
                           <CollapsibleContent>
-                            <div className="space-y-3 border-t px-4 pb-4 pt-4">
-                              {/* Targets */}
-                              <div className="rounded-xl border bg-card/60 p-4">
-                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                  <p className={labelCls}>Weekly targets</p>
-                                  <span className="text-xs text-muted-foreground">From the monthly scope</span>
+                            <div className="space-y-5 border-t px-4 pb-4 pt-4 sm:px-5">
+                              {/* 1. Read-only: this week against its targets */}
+                              <div>
+                                <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+                                  <p className={labelCls}>This week at a glance</p>
+                                  <span className="text-xs text-muted-foreground">Calculated from daily performance and the monthly scope</span>
                                 </div>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                  <AutoStat label="Leads target" value={String(weeklyTargets.leadsTarget)} hint={`Month: ${monthlyScope.target}`} />
-                                  <AutoStat label="Site visit target" value={String(weeklyTargets.siteVisitTarget)} hint={`Month: ${monthlyScope.siteVisitTarget}`} />
-                                  <AutoStat label="Cost / site visit target" value={inr(weeklyTargets.costPerSiteVisitTarget)} />
+                                <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
+                                  {(() => {
+                                    const q = parseFloat(getValue(week.weekNumber, "qualityPercentActual"));
+                                    const svPct = weeklyTargets.siteVisitTarget > 0 ? (sv / weeklyTargets.siteVisitTarget) * 100 : null;
+                                    const tiles: { label: string; value: string; sub?: string; pct?: number | null; tone?: "success" | "warning" | "destructive" | "default" }[] = [
+                                      {
+                                        label: "Leads",
+                                        value: shownLeads !== null ? String(shownLeads) : "—",
+                                        sub: `Target ${weeklyTargets.leadsTarget}`,
+                                        pct: future ? null : leadPct,
+                                      },
+                                      { label: "Spend", value: future ? "—" : inr(spend), sub: "Google + Meta" },
+                                      { label: "CPL", value: weekCalc?.cpl ? inr(weekCalc.cpl) : "—", sub: "Spend ÷ leads" },
+                                      {
+                                        label: "Site visits",
+                                        value: sv ? String(sv) : "—",
+                                        sub: `Target ${weeklyTargets.siteVisitTarget}`,
+                                        pct: sv ? svPct : null,
+                                      },
+                                      {
+                                        label: "Cost / site visit",
+                                        value: costPerSV !== null ? inr(costPerSV) : "—",
+                                        sub: weeklyTargets.costPerSiteVisitTarget ? `Target ${inr(weeklyTargets.costPerSiteVisitTarget)}` : "No target",
+                                        tone:
+                                          costPerSV !== null && weeklyTargets.costPerSiteVisitTarget > 0
+                                            ? costPerSV <= weeklyTargets.costPerSiteVisitTarget
+                                              ? "success"
+                                              : "destructive"
+                                            : "default",
+                                      },
+                                      { label: "Lead quality", value: isNaN(q) ? "—" : `${q}%`, sub: "Positive ÷ leads" },
+                                    ];
+                                    return tiles.map((t) => {
+                                      const tone = t.tone ?? (t.pct === null || t.pct === undefined ? "default" : t.pct >= 100 ? "success" : t.pct >= 70 ? "warning" : "destructive");
+                                      return (
+                                        <div key={t.label} className="rounded-xl bg-foreground/[0.035] px-3 py-2.5">
+                                          <p className="text-xs text-muted-foreground">{t.label}</p>
+                                          <p className={cn("mt-0.5 font-display text-xl font-bold tabular-nums", t.tone && t.tone !== "default" && (t.tone === "success" ? "text-success" : "text-destructive"))}>
+                                            {t.value}
+                                          </p>
+                                          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                            <span className="truncate">{t.sub}</span>
+                                            {t.pct !== null && t.pct !== undefined && (
+                                              <span className={cn("font-semibold tabular-nums", tone === "success" ? "text-success" : tone === "warning" ? "text-warning" : "text-destructive")}>
+                                                {Math.round(t.pct)}%
+                                              </span>
+                                            )}
+                                          </div>
+                                          {t.pct !== null && t.pct !== undefined && (
+                                            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+                                              <div
+                                                className={cn("h-full rounded-full", tone === "success" ? "bg-success" : tone === "warning" ? "bg-warning" : "bg-destructive")}
+                                                style={{ width: `${Math.min(100, t.pct)}%` }}
+                                              />
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    });
+                                  })()}
                                 </div>
                               </div>
 
-                              {/* Performance actuals */}
-                              <div className="rounded-xl border bg-card/60 p-4">
-                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                  <p className={labelCls}>Performance actuals</p>
-                                  <RoleChip role="pm" />
-                                </div>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                  <AutoStat
-                                    label="Leads achieved"
-                                    value={leads !== null ? String(leads) : "—"}
-                                    hint={leadPct !== null ? `${leadPct.toFixed(0)}% of target` : undefined}
-                                    hintClass={leadPct === null ? undefined : leadPct >= 100 ? "text-success" : "text-destructive"}
-                                  />
-                                  <AutoStat
-                                    label="CPL"
-                                    value={weekCalc?.cpl !== null && weekCalc?.cpl !== undefined ? inr(weekCalc.cpl) : "—"}
-                                    hint={`Spend ${inr(spend)}`}
-                                  />
-                                  <div className="space-y-1.5 rounded-xl px-1 py-1">
-                                    <Label htmlFor={`sv-${week.weekNumber}`} className="text-xs text-muted-foreground">
-                                      Site visits <span className="text-[10px] uppercase tracking-wide">manual</span>
-                                    </Label>
-                                    <Input
-                                      id={`sv-${week.weekNumber}`}
-                                      type="number"
-                                      value={getValue(week.weekNumber, "siteVisitsActual")}
-                                      onChange={(e) => {
-                                        handleInputChange(week.weekNumber, "siteVisitsActual", e.target.value);
-                                        // Auto-calculate cost per site visit
-                                        const siteVisits = parseFloat(e.target.value);
+                              {/* 2. Manual entry, grouped by who fills it in */}
+                              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                                <fieldset className="rounded-xl border bg-card/60 p-4" disabled={readOnly}>
+                                  <legend className="sr-only">Leads and site visits</legend>
+                                  <div className="mb-3 flex items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-sm font-semibold">Leads &amp; site visits</p>
+                                      <p className="text-xs text-muted-foreground">From the client&apos;s feedback this week</p>
+                                    </div>
+                                    <RoleChip role="pm" />
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    {numberField({
+                                      id: `sv-${week.weekNumber}`,
+                                      label: "Site visits",
+                                      value: getValue(week.weekNumber, "siteVisitsActual"),
+                                      help: `Target ${weeklyTargets.siteVisitTarget}`,
+                                      onChange: (v) => {
+                                        handleInputChange(week.weekNumber, "siteVisitsActual", v);
+                                        const siteVisits = parseFloat(v);
                                         const weekSpend = weekCalc?.totalSpend || 0;
                                         if (siteVisits > 0 && weekSpend > 0) {
-                                          const cost = weekSpend / siteVisits;
                                           setEditingValues((prev) => ({
                                             ...prev,
                                             [week.weekNumber]: {
                                               ...prev[week.weekNumber],
                                               siteVisitsActual: siteVisits,
-                                              costPerSiteVisitActual: parseFloat(cost.toFixed(2)),
+                                              costPerSiteVisitActual: parseFloat((weekSpend / siteVisits).toFixed(2)),
                                             },
                                           }));
                                         }
-                                      }}
-                                      placeholder="Enter"
-                                      onWheel={(e) => e.currentTarget.blur()}
-                                      disabled={readOnly}
-                                      className="font-semibold tabular-nums"
-                                    />
-                                    <p className="text-xs text-muted-foreground">Target {weeklyTargets.siteVisitTarget}</p>
+                                      },
+                                    })}
+                                    {(["meta", "google"] as const).map((ch) => {
+                                      const key = ch === "meta" ? "positiveLeadsMeta" : "positiveLeadsGoogle";
+                                      const chLeads = weekCalc?.[ch === "meta" ? "metaLeads" : "googleLeads"] ?? null;
+                                      return numberField({
+                                        id: `pl-${ch}-${week.weekNumber}`,
+                                        label: `Positive leads · ${ch === "meta" ? "Meta" : "Google"}`,
+                                        value: getValue(week.weekNumber, key),
+                                        help: chLeads !== null ? `of ${chLeads} ${ch === "meta" ? "Meta" : "Google"} leads` : "From client feedback",
+                                        onChange: (v) => {
+                                          // Keep the week's Lead quality % in step: positive ÷ leads.
+                                          const other = ch === "meta" ? "positiveLeadsGoogle" : "positiveLeadsMeta";
+                                          const mine = v === "" ? 0 : parseFloat(v) || 0;
+                                          const theirs = parseFloat(getValue(week.weekNumber, other)) || 0;
+                                          const weekLeads = weekCalc?.totalLeads || 0;
+                                          setEditingValues((prev) => ({
+                                            ...prev,
+                                            [week.weekNumber]: {
+                                              ...prev[week.weekNumber],
+                                              [key]: v === "" ? null : mine,
+                                              qualityPercentActual:
+                                                weekLeads > 0 && (mine > 0 || theirs > 0) ? parseFloat((((mine + theirs) / weekLeads) * 100).toFixed(1)) : null,
+                                            },
+                                          }));
+                                        },
+                                      });
+                                    })}
                                   </div>
-                                  {(["meta", "google"] as const).map((ch) => {
-                                    const key = ch === "meta" ? "positiveLeadsMeta" : "positiveLeadsGoogle";
-                                    const chLeads = weekCalc?.[ch === "meta" ? "metaLeads" : "googleLeads"] ?? null;
-                                    return (
-                                      <div key={ch} className="space-y-1.5 rounded-xl px-1 py-1">
-                                        <Label htmlFor={`pl-${ch}-${week.weekNumber}`} className="text-xs text-muted-foreground">
-                                          Positive leads · {ch === "meta" ? "Meta" : "Google"}{" "}
-                                          <span className="text-[10px] uppercase tracking-wide">manual</span>
-                                        </Label>
-                                        <Input
-                                          id={`pl-${ch}-${week.weekNumber}`}
-                                          type="number"
-                                          min="0"
-                                          value={getValue(week.weekNumber, key)}
-                                          onChange={(e) => {
-                                            handleInputChange(week.weekNumber, key, e.target.value);
-                                            // Keep the week's Lead quality % in step: positive ÷ leads.
-                                            const other = ch === "meta" ? "positiveLeadsGoogle" : "positiveLeadsMeta";
-                                            const mine = e.target.value === "" ? 0 : parseFloat(e.target.value) || 0;
-                                            const theirs = parseFloat(getValue(week.weekNumber, other)) || 0;
-                                            const weekLeads = weekCalc?.totalLeads || 0;
-                                            setEditingValues((prev) => ({
-                                              ...prev,
-                                              [week.weekNumber]: {
-                                                ...prev[week.weekNumber],
-                                                [key]: e.target.value === "" ? null : mine,
-                                                qualityPercentActual:
-                                                  weekLeads > 0 && (mine > 0 || theirs > 0)
-                                                    ? parseFloat((((mine + theirs) / weekLeads) * 100).toFixed(1))
-                                                    : null,
-                                              },
-                                            }));
-                                          }}
-                                          placeholder="Enter"
-                                          onWheel={(e) => e.currentTarget.blur()}
-                                          disabled={readOnly}
-                                          className="font-semibold tabular-nums"
-                                        />
-                                        <p className="text-xs text-muted-foreground">
-                                          {chLeads !== null ? `of ${chLeads} ${ch === "meta" ? "Meta" : "Google"} leads` : "From client feedback"}
-                                        </p>
-                                      </div>
-                                    );
-                                  })}
-                                  <AutoStat
-                                    label="Lead quality"
-                                    value={(() => {
-                                      const q = parseFloat(getValue(week.weekNumber, "qualityPercentActual"));
-                                      return isNaN(q) ? "—" : `${q}%`;
-                                    })()}
-                                    hint="Positive ÷ leads"
-                                  />
-                                  <AutoStat
-                                    label="Cost / site visit"
-                                    value={costPerSV !== null ? inr(costPerSV) : "—"}
-                                    hint="Spend ÷ site visits"
-                                    hintClass={
-                                      costPerSV !== null && weeklyTargets.costPerSiteVisitTarget > 0
-                                        ? costPerSV <= weeklyTargets.costPerSiteVisitTarget
-                                          ? "text-success"
-                                          : "text-destructive"
-                                        : undefined
-                                    }
-                                  />
-                                </div>
+                                </fieldset>
+
+                                <fieldset className="rounded-xl border bg-card/60 p-4" disabled={readOnly}>
+                                  <legend className="sr-only">Content and SEO</legend>
+                                  <div className="mb-3 flex items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-sm font-semibold">Content &amp; SEO</p>
+                                      <p className="text-xs text-muted-foreground">From GA4, Search Console and social insights</p>
+                                    </div>
+                                    <RoleChip role="am" />
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    {numberField({
+                                      id: `seo-${week.weekNumber}`,
+                                      label: "SEO overview",
+                                      value: getValue(week.weekNumber, "seoOverview"),
+                                      help: "Score out of 100",
+                                      onChange: (v) => handleInputChange(week.weekNumber, "seoOverview", v),
+                                    })}
+                                    {numberField({
+                                      id: `eng-${week.weekNumber}`,
+                                      label: "Engagement rate",
+                                      value: getValue(week.weekNumber, "engagementRate"),
+                                      suffix: "%",
+                                      step: "0.01",
+                                      help: "Social posts",
+                                      onChange: (v) => handleInputChange(week.weekNumber, "engagementRate", v),
+                                    })}
+                                    {numberField({
+                                      id: `cpm-${week.weekNumber}`,
+                                      label: "CPM",
+                                      value: getValue(week.weekNumber, "cpm"),
+                                      prefix: "₹",
+                                      step: "0.01",
+                                      help: "Cost per 1,000 impressions",
+                                      onChange: (v) => handleInputChange(week.weekNumber, "cpm", v),
+                                    })}
+                                  </div>
+                                </fieldset>
                               </div>
 
-                              {/* Content & SEO */}
-                              <div className="rounded-xl border bg-card/60 p-4">
-                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                  <p className={labelCls}>Content &amp; SEO</p>
-                                  <RoleChip role="am" />
-                                </div>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                  <div className="space-y-1.5">
-                                    <Label htmlFor={`seo-${week.weekNumber}`} className="text-xs text-muted-foreground">SEO overview</Label>
-                                    <Input
-                                      id={`seo-${week.weekNumber}`}
-                                      type="number"
-                                      value={getValue(week.weekNumber, "seoOverview")}
-                                      onChange={(e) => handleInputChange(week.weekNumber, "seoOverview", e.target.value)}
-                                      placeholder="Score"
-                                      onWheel={(e) => e.currentTarget.blur()}
-                                      disabled={readOnly}
-                                      className="tabular-nums"
-                                    />
-                                  </div>
-                                  <div className="space-y-1.5">
-                                    <Label htmlFor={`eng-${week.weekNumber}`} className="text-xs text-muted-foreground">Engagement rate (%)</Label>
-                                    <Input
-                                      id={`eng-${week.weekNumber}`}
-                                      type="number"
-                                      step="0.01"
-                                      value={getValue(week.weekNumber, "engagementRate")}
-                                      onChange={(e) => handleInputChange(week.weekNumber, "engagementRate", e.target.value)}
-                                      placeholder="%"
-                                      onWheel={(e) => e.currentTarget.blur()}
-                                      disabled={readOnly}
-                                      className="tabular-nums"
-                                    />
-                                  </div>
-                                  <div className="space-y-1.5">
-                                    <Label htmlFor={`cpm-${week.weekNumber}`} className="text-xs text-muted-foreground">CPM (₹)</Label>
-                                    <Input
-                                      id={`cpm-${week.weekNumber}`}
-                                      type="number"
-                                      step="0.01"
-                                      value={getValue(week.weekNumber, "cpm")}
-                                      onChange={(e) => handleInputChange(week.weekNumber, "cpm", e.target.value)}
-                                      placeholder="₹"
-                                      onWheel={(e) => e.currentTarget.blur()}
-                                      disabled={readOnly}
-                                      className="tabular-nums"
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Notes */}
+                              {/* 3. Notes */}
                               <div className="space-y-1.5">
-                                <Label htmlFor={`notes-${week.weekNumber}`} className={labelCls}>Meeting notes</Label>
+                                <Label htmlFor={`notes-${week.weekNumber}`} className="text-sm font-semibold">
+                                  Meeting notes
+                                </Label>
                                 <Textarea
                                   id={`notes-${week.weekNumber}`}
                                   value={getValue(week.weekNumber, "notes") || ""}
                                   onChange={(e) => handleNotesChange(week.weekNumber, e.target.value)}
-                                  placeholder="Decisions, blockers and next steps from this week's meeting..."
+                                  placeholder="Decisions, blockers and next steps from this week's meeting…"
                                   disabled={readOnly}
+                                  className="min-h-[96px]"
                                 />
                               </div>
 
                               {!readOnly && (
-                                <div className="flex items-center justify-end gap-3">
-                                  {hasEdits && <span className="text-xs text-warning">You have unsaved changes</span>}
-                                  <Button onClick={() => handleSave(week.weekNumber)} disabled={!hasEdits} className="gap-1.5">
-                                    <Save className="h-4 w-4" />
-                                    Save week {week.weekNumber}
-                                  </Button>
+                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-foreground/[0.035] px-4 py-3">
+                                  <p className="text-xs text-muted-foreground">
+                                    {hasEdits ? (
+                                      <span className="font-semibold text-warning">Unsaved changes</span>
+                                    ) : meeting ? (
+                                      "All changes saved"
+                                    ) : (
+                                      "Nothing entered for this week yet"
+                                    )}
+                                  </p>
+                                  <div className="flex items-center gap-2">
+                                    {hasEdits && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() =>
+                                          setEditingValues((prev) => {
+                                            const next = { ...prev };
+                                            delete next[week.weekNumber];
+                                            return next;
+                                          })
+                                        }
+                                      >
+                                        Discard
+                                      </Button>
+                                    )}
+                                    <Button size="sm" onClick={() => handleSave(week.weekNumber)} disabled={!hasEdits} className="gap-1.5">
+                                      <Save className="h-4 w-4" />
+                                      Save week {week.weekNumber}
+                                    </Button>
+                                  </div>
                                 </div>
                               )}
                             </div>
