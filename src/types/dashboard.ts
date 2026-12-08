@@ -83,6 +83,9 @@ export interface Client {
   configuration?: string;
   metaTokenIndex?: number;
   gaPropertyId?: string;
+  /** Google Business Profile account and location IDs (numeric parts). */
+  gbpAccountId?: string;
+  gbpLocationId?: string;
   clientType?: ClientType;
   enabledActivities: EnabledActivities;
   defaultContentTargets?: ContentTargets;

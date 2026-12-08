@@ -1,8 +1,8 @@
 // ============================================================
 // campaign-report Edge Function
 // ============================================================
-// Campaign-level Google Ads + Meta Ads data for one client and date range,
-// used by the dashboard's Excel monthly report. Read-only: nothing is
+// Campaign-level Google Ads + Meta Ads data, and Google Business Profile
+// numbers, for one client and date range; used by the monthly reports. Read-only: nothing is
 // written back.
 //
 // Request body: { "clientId": "<uuid>", "startDate": "2026-11-01", "endDate": "2026-11-30" }
@@ -12,7 +12,8 @@
 // only then are the service-role tokens used to call the ad platforms.
 //
 // Response: { google: { accountId, accountName, currency, campaigns } | { error },
-//             meta:   { accountId, accountName, businessName, currency, campaigns } | { error } }
+//             meta:   { accountId, accountName, businessName, currency, campaigns } | { error },
+//             gbp:    { locationId, title, address, mapsUri, daily, previous, keywords, reviews } | { error } }
 // Each side is null when the client has no account connected for it.
 // ============================================================
 
@@ -20,6 +21,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { fetchCampaignReport as fetchGoogleCampaigns, getAccessToken } from "../_shared/google-ads.ts";
 import { configuredTokens, fetchCampaignReport as fetchMetaCampaigns } from "../_shared/meta-ads.ts";
+import { fetchGbpReport } from "../_shared/google-business.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -52,7 +54,7 @@ Deno.serve(async (req) => {
   // Read through RLS: a user who can't see this client gets nothing.
   const { data: client } = await userClient
     .from("clients")
-    .select("id, google_ads_customer_id, google_ads_login_customer_id, meta_ad_account_id, meta_token_index")
+    .select("id, google_ads_customer_id, google_ads_login_customer_id, meta_ad_account_id, meta_token_index, gbp_account_id, gbp_location_id")
     .eq("id", clientId)
     .maybeSingle();
   if (!client) return json({ error: "Client not found" }, 404);
@@ -95,5 +97,19 @@ Deno.serve(async (req) => {
       })()
     : null;
 
-  return json({ google, meta });
+  const gbp = client.gbp_location_id && client.gbp_account_id
+    ? await (async () => {
+        try {
+          const { data: settings } = await admin.from("google_business_settings").select("refresh_token").eq("id", 1).maybeSingle();
+          const refreshToken = settings?.refresh_token || Deno.env.get("GOOGLE_BUSINESS_REFRESH_TOKEN");
+          if (!refreshToken) return { error: "Google Business Profile is not connected" };
+          const accessToken = await getAccessToken(refreshToken);
+          return await fetchGbpReport(accessToken, client.gbp_account_id, client.gbp_location_id, startDate, endDate);
+        } catch (e) {
+          return { error: (e as Error).message };
+        }
+      })()
+    : null;
+
+  return json({ google, meta, gbp });
 });

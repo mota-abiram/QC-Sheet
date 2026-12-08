@@ -264,6 +264,8 @@ export type Database = {
           display_name: string
           enabled_activities: Json | null
           ga_property_id: string | null
+          gbp_account_id: string | null
+          gbp_location_id: string | null
           google_ads_customer_id: string | null
           google_ads_login_customer_id: string | null
           google_sheets_api_key: string | null
@@ -288,6 +290,8 @@ export type Database = {
           display_name: string
           enabled_activities?: Json | null
           ga_property_id?: string | null
+          gbp_account_id?: string | null
+          gbp_location_id?: string | null
           google_ads_customer_id?: string | null
           google_ads_login_customer_id?: string | null
           google_sheets_api_key?: string | null
@@ -312,6 +316,8 @@ export type Database = {
           display_name?: string
           enabled_activities?: Json | null
           ga_property_id?: string | null
+          gbp_account_id?: string | null
+          gbp_location_id?: string | null
           google_ads_customer_id?: string | null
           google_ads_login_customer_id?: string | null
           google_sheets_api_key?: string | null

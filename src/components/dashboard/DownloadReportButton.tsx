@@ -27,6 +27,7 @@ const REPORT_SECTIONS = [
   { id: "weekly", label: "Week by week, with meeting notes" },
   { id: "activities", label: "Marketing activities" },
   { id: "scope", label: "Scope by week" },
+  { id: "gbp", label: "Google Business Profile" },
   { id: "meta", label: "Meta Ads campaign report" },
   { id: "google", label: "Google Ads campaign report" },
 ];
@@ -176,7 +177,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       today.setHours(0, 0, 0, 0);
       const end = monthEnd < today ? monthEnd : today;
       // Campaign tables come from the connected ad accounts, month to date
-      const wantsCampaigns = end >= monthStart && selectedSections.some((s) => ["meta", "google", "analysis"].includes(s));
+      const wantsCampaigns = end >= monthStart && selectedSections.some((s) => ["meta", "google", "gbp", "analysis"].includes(s));
 
       const [scopeRes, perfRes, activitiesRes, activityTypesRes, weeklyRes, clientRes, campaignsRes] = await Promise.all([
         supabase
@@ -219,7 +220,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         const vals = weeklyRows.map((w) => w[k]).filter((v): v is number => v !== null && v !== undefined);
         return vals.length ? vals.reduce((a, b) => a + Number(b), 0) : null;
       };
-      const campaigns = campaignsRes && !campaignsRes.error ? (campaignsRes.data as { google: unknown; meta: unknown } | null) : null;
+      const campaigns = campaignsRes && !campaignsRes.error ? (campaignsRes.data as { google: unknown; meta: unknown; gbp?: unknown } | null) : null;
       const sideError = { error: campaignsRes?.error?.message ?? "Campaign data unavailable" };
       const displayName = clientRes.data?.display_name || clientName;
 
@@ -264,6 +265,8 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
           siteVisitsOverride: nOrNull(scope?.manual_site_visits),
           google: (wantsCampaigns ? (campaigns ? campaigns.google : sideError) : null) as never,
           meta: (wantsCampaigns ? (campaigns ? campaigns.meta : sideError) : null) as never,
+          // Left out (not "unlinked") when the month has no data to fetch yet
+          gbp: (wantsCampaigns ? (campaigns ? campaigns.gbp ?? null : sideError) : undefined) as never,
           analysis: lines(takeaways).length || lines(nextSteps).length ? { takeaways: lines(takeaways), nextSteps: lines(nextSteps) } : undefined,
           weekly: weeklyRows.map((w) => ({
             weekNumber: w.week_number,
@@ -284,7 +287,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       );
 
       doc.save(pdfReportFileName(displayName, month, year));
-      const campaignFailed = wantsCampaigns && (!campaigns || [campaigns.google, campaigns.meta].some((x) => x && typeof x === "object" && "error" in x));
+      const campaignFailed = wantsCampaigns && (!campaigns || [campaigns.google, campaigns.meta, campaigns.gbp].some((x) => x && typeof x === "object" && "error" in x));
       if (campaignFailed) toast.warning("Report downloaded, but some campaign data couldn't be loaded.");
       else toast.success("Report downloaded");
       setDialogOpen(false);

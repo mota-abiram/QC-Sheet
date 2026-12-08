@@ -89,10 +89,31 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
     }
   };
 
+  // Google Business Profile location picker state.
+  const [gbpLocations, setGbpLocations] = useState<Array<{ accountId: string; accountName: string; locationId: string; title: string; address: string | null }>>([]);
+  const [gbpLoading, setGbpLoading] = useState(false);
+  const [gbpError, setGbpError] = useState<string | null>(null);
+
+  const loadGbpLocations = async () => {
+    setGbpLoading(true);
+    setGbpError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("list-gbp-locations");
+      if (error) throw error;
+      if (!data?.success) throw new Error(data?.error || "Failed to load locations");
+      setGbpLocations(data.locations || []);
+    } catch (e) {
+      setGbpError((e as Error)?.message || "Failed to load Business Profile locations");
+    } finally {
+      setGbpLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (open) {
       loadAdsAccounts();
       loadMetaAccounts();
+      loadGbpLocations();
     }
   }, [open]);
 
@@ -118,6 +139,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       configuration: "",
       metaTokenIndex: undefined,
       gaPropertyId: "",
+      gbpAccountId: "",
+      gbpLocationId: "",
       googleSheetsApiKey: "",
       clientType: "both",
       sheetMappings: { ...DEFAULT_MAPPINGS },
@@ -266,6 +289,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           configuration: client.configuration || "",
           metaTokenIndex: client.metaTokenIndex,
           gaPropertyId: client.gaPropertyId || "",
+          gbpAccountId: client.gbpAccountId || "",
+          gbpLocationId: client.gbpLocationId || "",
           googleSheetsApiKey: "",
           clientType: (client as any).clientType || "both",
           sheetMappings: { ...DEFAULT_MAPPINGS },
@@ -298,6 +323,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         configuration: "",
         metaTokenIndex: undefined,
         gaPropertyId: "",
+        gbpAccountId: "",
+        gbpLocationId: "",
         googleSheetsApiKey: "",
         clientType: "both",
         sheetMappings: { ...DEFAULT_MAPPINGS },
@@ -349,6 +376,9 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         ? undefined
         : Number(data.metaTokenIndex),
       gaPropertyId: data.gaPropertyId?.trim() || undefined,
+      // Accept "accounts/123" / "locations/456" pasted in, keep the numbers
+      gbpAccountId: data.gbpAccountId?.replace(/\D/g, "").trim() || undefined,
+      gbpLocationId: data.gbpLocationId?.replace(/\D/g, "").trim() || undefined,
       googleSheetsApiKey: data.googleSheetsApiKey,
       sheetColumnMappings: data.sheetMappings,
       enabledActivities: {},
@@ -697,6 +727,64 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                       <p className="text-xs text-muted-foreground">
                         Pick this client's Meta ad account. Pulls daily spend &amp; leads directly into the
                         dashboard.
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="gbpLocationId">Google Business Profile (Optional)</Label>
+                  {gbpError ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input id="gbpAccountId" {...register("gbpAccountId")} placeholder="Account ID, e.g. 1234567890" inputMode="numeric" />
+                        <Input id="gbpLocationId" {...register("gbpLocationId")} placeholder="Location ID, e.g. 9876543210" inputMode="numeric" />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Couldn't load locations ({gbpError}). Enter the IDs manually, or connect Business Profile
+                        from the Clients page first.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Select
+                        value={
+                          watch("gbpLocationId")
+                            ? `${watch("gbpAccountId") || ""}|${watch("gbpLocationId")}`
+                            : "__none__"
+                        }
+                        onValueChange={(v) => {
+                          if (v === "__none__") {
+                            setValue("gbpAccountId", "");
+                            setValue("gbpLocationId", "");
+                            return;
+                          }
+                          const [accountId, locationId] = v.split("|");
+                          // See the note on the Google Ads select above.
+                          if (!locationId) return;
+                          setValue("gbpAccountId", accountId);
+                          setValue("gbpLocationId", locationId);
+                        }}
+                      >
+                        <SelectTrigger>
+                          {/* See the note on the Google Ads select above. */}
+                          <SelectValue placeholder={gbpLoading ? "Loading locations…" : "Select a location"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">
+                            <span className="text-muted-foreground">None</span>
+                          </SelectItem>
+                          {gbpLocations.map((l) => (
+                            <SelectItem key={l.locationId} value={`${l.accountId}|${l.locationId}`}>
+                              {l.title}
+                              {l.address ? ` · ${l.address}` : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Pick this client's Business Profile listing. Adds profile views, calls, directions, search
+                        terms and reviews to the PDF report.
                       </p>
                     </>
                   )}

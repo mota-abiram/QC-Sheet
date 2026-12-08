@@ -24,7 +24,7 @@ export interface PdfReportInput {
   year: number;
   /** "Now", for pace and the prepared-on date. */
   today: Date;
-  sections: string[]; // summary | daily | activities | weekly | scope
+  sections: string[]; // summary | channels | quality | analysis | daily | weekly | activities | scope | gbp | meta | google
   scope: {
     totalScope: number;
     googleBudget: number;
@@ -55,6 +55,8 @@ export interface PdfReportInput {
   /** Ad accounts and campaign-level numbers (the campaign-report function). */
   google?: Side<{ accountId: string; accountName: string; currency: string; campaigns: GoogleCampaign[] }>;
   meta?: Side<{ accountId: string; accountName: string; businessName: string; currency: string; campaigns: MetaCampaign[] }>;
+  /** Google Business Profile for the client's location. */
+  gbp?: Side<GbpData>;
   /** Written by the account manager in the download dialog; generated when empty. */
   analysis?: { takeaways: string[]; nextSteps: string[] };
 }
@@ -64,6 +66,33 @@ export interface PdfAssets {
   fonts?: { regular: string; semibold: string; bold: string; display: string };
   agencyLogo?: string; // data URL
   clientLogo?: string; // data URL
+}
+
+/** Google Business Profile numbers for the period (the campaign-report function). */
+export interface GbpTotals {
+  searchMobile: number;
+  searchDesktop: number;
+  mapsMobile: number;
+  mapsDesktop: number;
+  calls: number;
+  website: number;
+  directions: number;
+  conversations: number;
+  bookings: number;
+}
+export interface GbpData {
+  locationId: string;
+  title: string;
+  address: string | null;
+  mapsUri: string | null;
+  daily: ({ date: string } & GbpTotals)[];
+  /** The same days of the previous month, for comparison. */
+  previous: ({ startDate: string; endDate: string } & GbpTotals) | null;
+  /** Monthly search terms; null until Google publishes them after the month ends. */
+  keywords: { keyword: string; impressions: number | null; threshold: number | null }[] | null;
+  reviews:
+    | { averageRating: number | null; totalCount: number; inPeriod: { rating: number; date: string; comment: string | null; replied: boolean }[] }
+    | { error: string };
 }
 
 type RGB = [number, number, number];
@@ -1157,6 +1186,296 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
   }
 
   // ── Campaign reports (sheet: Meta / Google Campaign Report) ───────────
+  // ── Google Business Profile ───────────────────────────────────────────
+  if (input.sections.includes("gbp") && input.gbp !== undefined) {
+    const g = input.gbp && hasData(input.gbp) ? input.gbp : null;
+    const gPeriod = `${MONTHS[month - 1].slice(0, 3)} 1–${isCurrent ? elapsed : dim}, ${year}`;
+    section("Google Business Profile", g ? `${g.title} · ${gPeriod}` : gPeriod, 70);
+    if (!g) {
+      note(
+        input.gbp === null
+          ? "No Google Business Profile location is linked to this client."
+          : `Google Business Profile data couldn't be loaded: ${(input.gbp as { error: string }).error}`,
+      );
+      y += 5;
+    } else {
+      const SEARCH: RGB = C.google;
+      const MAPS: RGB = [15, 157, 88];
+      const tot = g.daily.reduce(
+        (t, d) => {
+          (Object.keys(t) as (keyof GbpTotals)[]).forEach((k) => (t[k] += d[k] || 0));
+          return t;
+        },
+        { searchMobile: 0, searchDesktop: 0, mapsMobile: 0, mapsDesktop: 0, calls: 0, website: 0, directions: 0, conversations: 0, bookings: 0 } as GbpTotals,
+      );
+      const views = (t: GbpTotals) => t.searchMobile + t.searchDesktop + t.mapsMobile + t.mapsDesktop;
+      const actions = (t: GbpTotals) => t.calls + t.website + t.directions + t.conversations + t.bookings;
+      const prev = g.previous;
+      const fmtRange = (a: string, b: string) => {
+        const pa = parseDate(a);
+        const pb = parseDate(b);
+        return `${MONTHS[pa.getMonth()].slice(0, 3)} ${pa.getDate()}–${pb.getDate()}`;
+      };
+      const prevLabel = prev ? fmtRange(prev.startDate, prev.endDate) : null;
+      const change = (cur: number, before: number | null): { s: string; tone: Tone } => {
+        if (before === null) return { s: "No earlier data", tone: "neutral" };
+        if (before === 0) return cur > 0 ? { s: `New vs ${prevLabel}`, tone: "good" } : { s: `Same as ${prevLabel}`, tone: "neutral" };
+        const c = ((cur - before) / before) * 100;
+        if (Math.abs(c) < 0.5) return { s: `Same as ${prevLabel}`, tone: "neutral" };
+        return { s: `${c > 0 ? "+" : "−"}${Math.abs(c).toFixed(0)}% vs ${prevLabel}`, tone: c > 0 ? "good" : "bad" };
+      };
+      const rv = "error" in g.reviews ? null : g.reviews;
+      const newReviews = rv?.inPeriod ?? [];
+      const newAvg = newReviews.length ? newReviews.reduce((t, r) => t + r.rating, 0) / newReviews.length : null;
+      const replied = newReviews.filter((r) => r.replied).length;
+      const vCur = views(tot);
+      const aCur = actions(tot);
+
+      // Headline tiles: two rows of four
+      const tiles: { k: string; v: string; sub: string; tone: Tone }[] = [
+        { k: "Profile views", v: num(vCur), ...((c) => ({ sub: c.s, tone: c.tone }))(change(vCur, prev ? views(prev) : null)) },
+        { k: "Customer actions", v: num(aCur), ...((c) => ({ sub: c.s, tone: c.tone }))(change(aCur, prev ? actions(prev) : null)) },
+        { k: "Calls", v: num(tot.calls), ...((c) => ({ sub: c.s, tone: c.tone }))(change(tot.calls, prev ? prev.calls : null)) },
+        { k: "Website clicks", v: num(tot.website), ...((c) => ({ sub: c.s, tone: c.tone }))(change(tot.website, prev ? prev.website : null)) },
+        { k: "Direction requests", v: num(tot.directions), ...((c) => ({ sub: c.s, tone: c.tone }))(change(tot.directions, prev ? prev.directions : null)) },
+        { k: "Action rate", v: vCur ? pct((aCur / vCur) * 100, 1) : "—", sub: "Actions ÷ profile views", tone: "neutral" },
+        {
+          k: "Average rating",
+          v: rv?.averageRating != null ? `${rv.averageRating.toFixed(1)} / 5` : "—",
+          sub: rv ? `${num(rv.totalCount)} reviews in all` : "Reviews couldn't be loaded",
+          tone: "neutral",
+        },
+        {
+          k: "New reviews",
+          v: rv ? num(newReviews.length) : "—",
+          sub: newReviews.length ? `${newAvg!.toFixed(1)} average · ${replied} of ${newReviews.length} replied` : rv ? "None this period" : "—",
+          tone: "neutral",
+        },
+      ];
+      const tw = (CW - 3 * 3) / 4;
+      ensure(2 * 19 + 3);
+      tiles.forEach((t, i) => {
+        const tx = M + (i % 4) * (tw + 3);
+        const ty = y + Math.floor(i / 4) * 22;
+        doc.setFillColor(...C.soft);
+        doc.setDrawColor(...C.line);
+        doc.setLineWidth(0.2);
+        doc.roundedRect(tx, ty, tw, 19, 2, 2, "FD");
+        label(t.k, tx + 3.5, ty + 5.5);
+        text(t.v, tx + 3.5, ty + 12.3, { size: 13, kind: "display" });
+        text(t.sub, tx + 3.5, ty + 16.4, { size: 6.6, color: t.tone === "neutral" ? C.muted : TONE[t.tone].fg, maxWidth: tw - 6 });
+      });
+      y += 2 * 22 + 6;
+
+      // Daily charts: views by surface, actions by type
+      if (g.daily.length) {
+        ensure(52);
+        const chartW = (CW - 6) / 2;
+        const stacked = (x0: number, title: string, series: { name: string; color: RGB; get: (d: GbpData["daily"][number]) => number }[]) => {
+          const top = y;
+          const h = 40;
+          label(title, x0, top + 1);
+          // Legend beside the title, or on its own line when they'd collide
+          font("regular");
+          doc.setFontSize(6.5);
+          const legendW = series.reduce((t, s) => t + doc.getTextWidth(s.name) + 7.2, 0);
+          font("semibold");
+          doc.setFontSize(6.5);
+          const titleW = doc.getTextWidth(title.toUpperCase()) + title.length * 0.35;
+          const legendY = titleW + legendW + 4 > chartW ? top + 5 : top + 1;
+          const drop = legendY - (top + 1);
+          let lx = x0 + chartW;
+          [...series].reverse().forEach((s) => {
+            font("regular");
+            doc.setFontSize(6.5);
+            lx -= doc.getTextWidth(s.name);
+            text(s.name, lx, legendY, { size: 6.5, color: C.muted });
+            lx -= 3.2;
+            doc.setFillColor(...s.color);
+            doc.roundedRect(lx, legendY - 2.2, 2.2, 2.2, 0.5, 0.5, "F");
+            lx -= 4;
+          });
+          const byDay = Array.from({ length: dim }, (_, i) => {
+            const d = g.daily.find((r) => parseDate(r.date).getDate() === i + 1);
+            return series.map((s) => (d ? s.get(d) : 0));
+          });
+          const maxV = Math.max(1, ...byDay.map((v) => v.reduce((a, b) => a + b, 0)));
+          const mag = Math.pow(10, Math.floor(Math.log10(maxV)));
+          const step = [1, 2, 2.5, 5, 10].map((s) => s * mag).find((s) => s * 4 >= maxV) ?? mag * 10;
+          const axisMax = Math.max(1, step * 4);
+          const plotX = x0 + 11;
+          const plotW = chartW - 11;
+          const plotY = top + 5 + drop;
+          const plotH = h - 9 - drop;
+          for (let i = 0; i <= 4; i++) {
+            const gy = plotY + plotH - (i / 4) * plotH;
+            doc.setDrawColor(...C.line);
+            doc.setLineWidth(0.15);
+            doc.line(plotX, gy, plotX + plotW, gy);
+            text(num((axisMax / 4) * i), plotX - 1.5, gy + 1, { size: 5.8, color: C.faint, align: "right" });
+          }
+          const slot = plotW / dim;
+          const bw = slot * 0.62;
+          byDay.forEach((vals, i) => {
+            const bx = plotX + i * slot + (slot - bw) / 2;
+            let base = plotY + plotH;
+            vals.forEach((v, si) => {
+              const bh = (v / axisMax) * plotH;
+              if (bh <= 0) return;
+              doc.setFillColor(...series[si].color);
+              doc.rect(bx, base - bh, bw, bh, "F");
+              base -= bh + 0.35;
+            });
+            if ((i + 1) % 5 === 0 || i === 0) text(String(i + 1), bx + bw / 2, plotY + plotH + 3.2, { size: 5.8, color: C.faint, align: "center" });
+          });
+        };
+        stacked(M, "Profile views per day", [
+          { name: "Search", color: SEARCH, get: (d) => d.searchMobile + d.searchDesktop },
+          { name: "Maps", color: MAPS, get: (d) => d.mapsMobile + d.mapsDesktop },
+        ]);
+        stacked(M + chartW + 6, "Customer actions per day", [
+          { name: "Calls", color: C.gold, get: (d) => d.calls },
+          { name: "Website", color: SEARCH, get: (d) => d.website },
+          { name: "Directions", color: MAPS, get: (d) => d.directions },
+          { name: "Messages", color: C.meta, get: (d) => d.conversations + d.bookings },
+        ]);
+        y += 40 + 8;
+      }
+
+      // Month-on-month table
+      const curLabel = fmtRange(g.daily[0]?.date ?? `${year}-${String(month).padStart(2, "0")}-01`, g.daily[g.daily.length - 1]?.date ?? `${year}-${String(month).padStart(2, "0")}-01`);
+      const mRows: [string, number, number | null, boolean?][] = [
+        ["Views on Google Search, mobile", tot.searchMobile, prev?.searchMobile ?? null],
+        ["Views on Google Search, desktop", tot.searchDesktop, prev?.searchDesktop ?? null],
+        ["Views on Google Maps, mobile", tot.mapsMobile, prev?.mapsMobile ?? null],
+        ["Views on Google Maps, desktop", tot.mapsDesktop, prev?.mapsDesktop ?? null],
+        ["Total profile views", vCur, prev ? views(prev) : null, true],
+        ["Calls", tot.calls, prev?.calls ?? null],
+        ["Website clicks", tot.website, prev?.website ?? null],
+        ["Direction requests", tot.directions, prev?.directions ?? null],
+        ["Messages", tot.conversations, prev?.conversations ?? null],
+        ["Bookings", tot.bookings, prev?.bookings ?? null],
+        ["Total customer actions", aCur, prev ? actions(prev) : null, true],
+      ];
+      ensure(70);
+      autoTable(doc, {
+        ...plainTable,
+        startY: y,
+        margin: { left: M, right: M, top: 22 },
+        head: [["Metric", "Share", curLabel, prevLabel ?? "Previous", "Change"]],
+        body: mRows.map(([k, cur, before]) => {
+          const c = change(cur, before);
+          return [k, "", num(cur), before === null ? "—" : num(before), before === null ? "—" : c.s.replace(/ vs .*$/, "").replace(/^Same as.*$/, "No change")];
+        }),
+        columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 46 }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" } },
+        didParseCell: (d) => {
+          if (d.section === "head" && d.column.index > 1) d.cell.styles.halign = "right";
+          if (d.section !== "body") return;
+          const [, cur, before, total] = mRows[d.row.index];
+          if (total) {
+            d.cell.styles.fillColor = C.goldTint;
+            d.cell.styles.fontStyle = "bold";
+            d.cell.styles.textColor = C.ink;
+          }
+          if (d.column.index === 4 && before !== null) {
+            const c = change(cur, before);
+            if (c.tone !== "neutral") d.cell.styles.textColor = TONE[c.tone].fg;
+          }
+        },
+        didDrawCell: (d) => {
+          rowRule(d);
+          if (d.section !== "body" || d.column.index !== 1) return;
+          const i = d.row.index;
+          const [, cur, , total] = mRows[i];
+          if (total) return;
+          const whole = i < 4 ? vCur : aCur;
+          const color = i < 2 ? SEARCH : i < 4 ? MAPS : C.gold;
+          const share = whole ? (cur / whole) * 100 : 0;
+          bar(d.cell.x + 2.5, d.cell.y + d.cell.height / 2 - 0.8, d.cell.width - 14, share, color);
+          text(`${share.toFixed(0)}%`, d.cell.x + d.cell.width - 2.4, d.cell.y + d.cell.height / 2 + 1, { size: 6.4, color: C.muted, align: "right" });
+        },
+      });
+      y = finalY() + 4;
+      note("Share: of all profile views (the four view rows) or of all customer actions. Google reports Business Profile figures a few days late, so the latest days can still rise.");
+      y += 5;
+
+      // Search terms (monthly, published after the month ends)
+      section("Searches that showed the profile", "Google Business Profile search terms", 40);
+      if (!g.keywords) {
+        note(`Google publishes search terms once the month is complete${isCurrent ? "; they will appear in the report after the month ends" : ""}.`);
+        y += 5;
+      } else if (!g.keywords.length) {
+        note("Google reported no search terms for this month.");
+        y += 5;
+      } else {
+        const kws = [...g.keywords].sort((a, b) => (b.impressions ?? 0) - (a.impressions ?? 0)).slice(0, 10);
+        const top = Math.max(1, ...kws.map((k) => k.impressions ?? 0));
+        autoTable(doc, {
+          ...plainTable,
+          startY: y,
+          margin: { left: M, right: M, top: 22 },
+          head: [["#", "Search term", "", "Searches"]],
+          body: kws.map((k, i) => [String(i + 1), k.keyword, "", k.impressions !== null ? num(k.impressions) : `< ${num(k.threshold ?? 15)}`]),
+          columnStyles: { 0: { cellWidth: 8, textColor: C.muted }, 1: { cellWidth: 80, textColor: C.ink }, 3: { halign: "right", cellWidth: 24 } },
+          didParseCell: (d) => {
+            if (d.section === "head" && d.column.index === 3) d.cell.styles.halign = "right";
+          },
+          didDrawCell: (d) => {
+            rowRule(d);
+            if (d.section !== "body" || d.column.index !== 2) return;
+            const k = kws[d.row.index];
+            bar(d.cell.x + 2.5, d.cell.y + d.cell.height / 2 - 0.8, d.cell.width - 5, ((k.impressions ?? 0) / top) * 100, SEARCH);
+          },
+        });
+        y = finalY() + 4;
+        note(`Top ${kws.length} of ${g.keywords.length} search terms. Google hides exact counts below a threshold, shown as "< 15".`);
+        y += 5;
+      }
+
+      // Reviews received in the period
+      section("Reviews this period", rv ? `${num(newReviews.length)} new · ${rv.averageRating != null ? `${rv.averageRating.toFixed(1)} / 5 overall` : "no rating yet"}` : undefined, 30);
+      if (!rv) {
+        note(`Reviews couldn't be loaded: ${(g.reviews as { error: string }).error}`);
+        y += 5;
+      } else if (!newReviews.length) {
+        note("No new reviews in this period.");
+        y += 5;
+      } else {
+        const shown = newReviews.slice(0, 8);
+        autoTable(doc, {
+          ...plainTable,
+          startY: y,
+          margin: { left: M, right: M, top: 22 },
+          head: [["Date", "Rating", "Review", "Replied"]],
+          body: shown.map((r) => {
+            const c = (r.comment ?? "").replace(/\s*\(Translated by Google\)[\s\S]*$/, "").replace(/\s+/g, " ").trim();
+            return [
+              parseDate(r.date).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
+              `${r.rating} / 5`,
+              c ? (c.length > 220 ? `${c.slice(0, 217)}…` : c) : "Rating only, no text",
+              r.replied ? "Yes" : "No",
+            ];
+          }),
+          columnStyles: { 0: { cellWidth: 18 }, 1: { cellWidth: 16, fontStyle: "bold", textColor: C.ink }, 3: { cellWidth: 16, halign: "right" } },
+          didParseCell: (d) => {
+            if (d.section === "head" && d.column.index === 3) d.cell.styles.halign = "right";
+            if (d.section !== "body") return;
+            const r = shown[d.row.index];
+            if (d.column.index === 2 && !r.comment) d.cell.styles.textColor = C.faint;
+            if (d.column.index === 3) d.cell.styles.textColor = r.replied ? C.good : C.bad;
+            if (d.column.index === 1) d.cell.styles.textColor = r.rating >= 4 ? C.good : r.rating === 3 ? C.warn : C.bad;
+          },
+          didDrawCell: rowRule,
+        });
+        y = finalY() + 4;
+        note(
+          `${newReviews.length > shown.length ? `The latest ${shown.length} of ${newReviews.length} new reviews. ` : ""}${replied < newReviews.length ? `${newReviews.length - replied} review${newReviews.length - replied === 1 ? "" : "s"} still need${newReviews.length - replied === 1 ? "s" : ""} a reply.` : "Every new review has a reply."}`,
+        );
+        y += 5;
+      }
+    }
+  }
+
   // Landscape pages; pages autoTable adds while drawing them stay landscape.
   const landscape = (draw: () => void) => {
     const orig = doc.addPage.bind(doc);
