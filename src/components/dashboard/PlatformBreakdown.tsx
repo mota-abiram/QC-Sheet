@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Client, CalculatedMetrics } from "@/types/dashboard";
 import { formatCurrency } from "@/utils/calculations";
 import { cn } from "@/lib/utils";
@@ -26,19 +26,14 @@ const cplTone = (actual: number, target: number): { tone: Tone; label: string } 
   return { tone: "destructive", label: "Above target" };
 };
 
-const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
+const TONE_TEXT: Record<Tone, string> = {
+  default: "text-foreground",
+  success: "text-success",
+  warning: "text-warning",
+  destructive: "text-destructive",
+};
 
-const UsageBar = ({ value }: { value: number }) => (
-  <div className="flex items-center justify-end gap-2">
-    <div className="h-1.5 w-20 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
-      <div
-        className={cn("h-full rounded-full", value > 100 ? "bg-destructive" : "bg-primary")}
-        style={{ width: `${Math.min(100, value)}%` }}
-      />
-    </div>
-    <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{Math.round(value)}%</span>
-  </div>
-);
+const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
 
 export const PlatformBreakdown = ({ client }: PlatformBreakdownProps) => {
   const { scope, dailyPerformance } = client;
@@ -62,37 +57,65 @@ export const PlatformBreakdown = ({ client }: PlatformBreakdownProps) => {
   const targetLeads = rows.reduce((t, r) => t + (r.targetCpl > 0 ? r.budget / r.targetCpl : 0), 0);
   const totalTargetCpl = targetLeads > 0 ? total.budget / targetLeads : 0;
 
-  const th = "px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
-  const td = "px-3 py-3 text-right tabular-nums";
-
-  const renderRow = (
+  // One card per platform plus a blended total: spend vs budget as the
+  // headline, then the lead and CPL figures underneath.
+  const renderCard = (
+    key: string,
     label: ReactNode,
     r: { budget: number; spent: number; leads: number; targetCpl: number },
     isTotal = false,
   ) => {
     const cpl = r.leads > 0 ? r.spent / r.leads : 0;
     const status = cplTone(cpl, r.targetCpl);
+    const used = pct(r.spent, r.budget);
+    const leadShare = !isTotal && total.leads > 0 ? Math.round(pct(r.leads, total.leads)) : null;
     return (
-      <tr className={cn("border-t", isTotal && "bg-foreground/[0.03] font-semibold")}>
-        <th scope="row" className="px-3 py-3 text-left font-medium">{label}</th>
-        <td className={td}>{formatCurrency(r.budget)}</td>
-        <td className={td}>{formatCurrency(r.spent)}</td>
-        <td className="px-3 py-3"><UsageBar value={pct(r.spent, r.budget)} /></td>
-        <td className={td}>
-          {r.leads.toLocaleString("en-IN")}
-          {!isTotal && total.leads > 0 && (
-            <span className="ml-1.5 text-xs font-normal text-muted-foreground">{Math.round(pct(r.leads, total.leads))}%</span>
-          )}
-        </td>
-        <td className={cn(td, "text-muted-foreground")}>{r.targetCpl ? formatCurrency(r.targetCpl) : "—"}</td>
-        <td className={td}>{cpl ? formatCurrency(cpl) : "—"}</td>
-        <td className="px-3 py-3 text-right">
-          <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", TONE_PILL[status.tone])}>
+      <article
+        key={key}
+        className={cn(
+          "flex min-w-0 flex-col rounded-2xl border p-4",
+          isTotal ? "bg-foreground/[0.03]" : "bg-card/80",
+          status.tone === "destructive" && "border-destructive/30",
+        )}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h3 className="text-sm font-semibold">{label}</h3>
+          <span className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", TONE_PILL[status.tone])}>
             <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
             {status.label}
           </span>
-        </td>
-      </tr>
+        </div>
+
+        <p className="mt-3 text-xs text-muted-foreground">Spent MTD</p>
+        <p className="font-display text-2xl font-bold tabular-nums">{formatCurrency(r.spent)}</p>
+        <div className="mt-2" title={`${Math.round(used)}% of monthly budget used`}>
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">of {r.budget > 0 ? formatCurrency(r.budget) : "no budget set"}</span>
+            {r.budget > 0 && <span className={cn("font-semibold tabular-nums", used > 100 ? "text-destructive" : "text-foreground")}>{Math.round(used)}% used</span>}
+          </div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+            <div className={cn("h-full rounded-full", used > 100 ? "bg-destructive" : "bg-primary")} style={{ width: `${Math.min(100, used)}%` }} />
+          </div>
+        </div>
+
+        <dl className="mt-4 grid grid-cols-3 gap-2 border-t pt-3 text-xs tabular-nums">
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">Leads</dt>
+            <dd className="mt-0.5 truncate text-sm font-medium">
+              {r.leads.toLocaleString("en-IN")}
+              {leadShare !== null && <span className="ml-1 text-xs font-normal text-muted-foreground">{leadShare}%</span>}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-muted-foreground">Target CPL</dt>
+            <dd className="mt-0.5 truncate text-sm font-medium">{r.targetCpl ? formatCurrency(r.targetCpl) : "—"}</dd>
+          </div>
+          <div className="min-w-0 text-right">
+            <dt className="text-muted-foreground">Actual CPL</dt>
+            <dd className={cn("mt-0.5 truncate text-sm font-semibold", status.tone !== "default" && TONE_TEXT[status.tone])}>{cpl ? formatCurrency(cpl) : "—"}</dd>
+          </div>
+        </dl>
+      </article>
     );
   };
 
@@ -129,35 +152,18 @@ export const PlatformBreakdown = ({ client }: PlatformBreakdownProps) => {
         )}
       </div>
 
-      <div className="-mx-1 overflow-x-auto">
-        <table className="w-full min-w-[760px] text-sm">
-          <thead>
-            <tr>
-              <th scope="col" className={cn(th, "text-left")}>Platform</th>
-              <th scope="col" className={th}>Budget</th>
-              <th scope="col" className={th}>Spent MTD</th>
-              <th scope="col" className={th}>Utilised</th>
-              <th scope="col" className={th}>Leads</th>
-              <th scope="col" className={th}>Target CPL</th>
-              <th scope="col" className={th}>Actual CPL</th>
-              <th scope="col" className={th}>CPL status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <Fragment key={r.key}>
-                {renderRow(
-                  <span className="inline-flex items-center gap-2">
-                    <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", PLATFORM_DOT[r.key])} />
-                    {PLATFORM_LABEL[r.key]}
-                  </span>,
-                  r,
-                )}
-              </Fragment>
-            ))}
-            {rows.length > 1 && renderRow("Total", { ...total, targetCpl: totalTargetCpl }, true)}
-          </tbody>
-        </table>
+      <div className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2", rows.length > 1 && "xl:grid-cols-3")}>
+        {rows.map((r) =>
+          renderCard(
+            r.key,
+            <span className="inline-flex items-center gap-2">
+              <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", PLATFORM_DOT[r.key])} />
+              {PLATFORM_LABEL[r.key]}
+            </span>,
+            r,
+          ),
+        )}
+        {rows.length > 1 && renderCard("total", "Total · blended", { ...total, targetCpl: totalTargetCpl }, true)}
       </div>
     </section>
   );
