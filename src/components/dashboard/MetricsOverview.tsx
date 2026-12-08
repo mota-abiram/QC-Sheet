@@ -168,12 +168,19 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const savePositive = async () => {
     if (!onUpdateScope) return;
     const parsed = positiveInput.trim() === "" ? undefined : Number(positiveInput);
-    if (parsed !== undefined && (isNaN(parsed) || parsed < 0 || parsed > 100)) return;
+    if (parsed !== undefined && (isNaN(parsed) || parsed < 0 || parsed > 100)) {
+      toast.error("Enter a percentage between 0 and 100");
+      return;
+    }
 
     setSavingPositive(true);
     try {
       await onUpdateScope({ ...client.scope, positivePercentage: parsed });
       setIsEditingPositive(false);
+      toast.success(parsed !== undefined ? `Positive % saved: ${parsed}%` : "Positive % cleared");
+    } catch (err) {
+      console.error("Saving positive % failed:", err);
+      toast.error(err instanceof Error ? err.message : "Couldn't save Positive %");
     } finally {
       setSavingPositive(false);
     }
@@ -200,7 +207,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       toast.success(parsed > 0 ? `Positive % target set to ${parsed}%` : "Positive % target cleared");
     } catch (err) {
       console.error("Saving positive % target failed:", err);
-      toast.error("Couldn't save the Positive % target");
+      toast.error(err instanceof Error ? err.message : "Couldn't save the Positive % target");
     } finally {
       setSavingPositiveTarget(false);
     }
@@ -311,10 +318,20 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       saving={savingPositive}
     />
   ) : (
-    <div className="flex items-center justify-end gap-2">
-      {onUpdateScope && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
-      <span>{positivePercentage !== null ? `${positivePercentage}%` : "—"}</span>
-    </div>
+    positivePercentage === null && onUpdateScope ? (
+      <button
+        type="button"
+        onClick={startEditingPositive}
+        className="rounded-full border border-dashed border-foreground/30 px-3 py-1 font-sans text-sm font-semibold text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
+      >
+        + Enter %
+      </button>
+    ) : (
+      <div className="flex items-center justify-end gap-2">
+        {onUpdateScope && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
+        <span>{positivePercentage !== null ? `${positivePercentage}%` : "—"}</span>
+      </div>
+    )
   );
 
   const positiveTargetCell = isEditingPositiveTarget ? (

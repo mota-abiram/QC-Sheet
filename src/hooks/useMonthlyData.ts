@@ -258,7 +258,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
       .maybeSingle();
 
     if (existing) {
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from('client_scopes')
         .update({
           total_scope: updates.totalScope,
@@ -284,9 +284,15 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
           positive_percentage: updates.positivePercentage ?? null,
           positive_percentage_target: updates.positivePercentageTarget,
         })
-        .eq('id', existing.id);
+        .eq('id', existing.id)
+        .select('id');
 
       if (error) throw error;
+      // Row-level security silently skips rows the user can't edit; without
+      // this check a blocked save looked successful and the value vanished.
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error("You don't have permission to edit this client's monthly scope");
+      }
     } else {
       const { error } = await supabase.from('client_scopes').insert([{
         client_id: clientId,
