@@ -88,6 +88,16 @@ export const getWeeksInMonth = (month: number, year: number): WeekInfo[] => {
   return weeks;
 };
 
+// A week's share of a monthly target, split by the days the week actually
+// covers. Allocated cumulatively so the weeks always add up to the monthly
+// target exactly: a 2-a-month activity gets 0,1,0,1,0 rather than 0 every
+// week, and a short final week gets a short-week target.
+export const weekShareOfTarget = (monthlyTarget: number, week: WeekInfo, month: number, year: number): number => {
+  const daysInMonth = getDaysInMonth(new Date(year, month - 1));
+  const upTo = (day: number) => Math.round((monthlyTarget * day) / daysInMonth);
+  return upTo(week.endDate.getDate()) - upTo(week.startDate.getDate() - 1);
+};
+
 export const calculateWeeklyTarget = (monthlyTarget: number, month: number, year: number): number => {
   const daysInMonth = getDaysInMonth(new Date(year, month - 1));
   const dailyTarget = monthlyTarget / daysInMonth;

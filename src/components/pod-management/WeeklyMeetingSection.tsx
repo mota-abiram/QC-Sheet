@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChevronDown, Save, Calendar, Download, Search, FileText, AlertTriangle, CheckCircle, AlertCircle, Info, ExternalLink, Users } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useWeeklyMeetings, WeeklyMeeting, getWeeksInMonth, calculateWeeklyTarget, formatDateLocal } from "@/hooks/useWeeklyMeetings";
+import { useWeeklyMeetings, WeeklyMeeting, getWeeksInMonth, weekShareOfTarget, formatDateLocal } from "@/hooks/useWeeklyMeetings";
 import { supabase } from "@/integrations/supabase/client";
 import { getDaysInMonth } from "date-fns";
 import { toast } from "sonner";
@@ -293,7 +293,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
           activityTypeId,
           name: target.name,
           monthlyTarget: target.monthlyTarget,
-          weeklyTarget: calculateWeeklyTarget(target.monthlyTarget, selectedMonth, selectedYear),
+          weeklyTarget: weekShareOfTarget(target.monthlyTarget, week, selectedMonth, selectedYear),
           delivered: deliveredByActivity[activityTypeId] || 0,
         }));
       }
@@ -1696,87 +1696,258 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
 
             {/* Scope grid: activity × week */}
             <TabsContent value="deliverables" className="mt-5">
-              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Scope by week">
-                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <h3 className="text-lg font-semibold">Scope by week</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Delivered / weekly target · weekly target = monthly scope ÷ {daysInMonth} days × 7
-                    </p>
-                  </div>
-                  <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", PILL[pctTone(scopeStats.percentage)])}>
-                    {scopeStats.totalDelivered}/{scopeStats.totalTarget} · {scopeStats.percentage.toFixed(0)}%
-                  </span>
-                </div>
-                {activityList.length === 0 ? (
-                  <p className="rounded-2xl border border-dashed py-8 text-center text-sm text-muted-foreground">
-                    No activity targets configured for this client
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto rounded-2xl border bg-card/60">
-                    <table className="w-full min-w-[720px] text-sm">
-                      <thead>
-                        <tr className="border-b">
-                          <th scope="col" className={cn(thCls, "text-left")}>Activity</th>
-                          {weeks.map((w) => (
-                            <th key={w.weekNumber} scope="col" className={cn(thCls, "text-center")} title={w.label}>
-                              Week {w.weekNumber}
-                            </th>
-                          ))}
-                          <th scope="col" className={cn(thCls, "bg-foreground/[0.03] text-center")}>Month</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activityList.map((a) => (
-                          <tr key={a.id} className="border-b border-border/60 last:border-0">
-                            <th scope="row" className="px-3 py-2.5 text-left font-medium">{a.name}</th>
-                            {weeks.map((w) => {
-                              const d = (weeklyDeliverables[w.weekNumber] || []).find((x) => x.activityTypeId === a.id);
-                              if (!d || d.weeklyTarget === 0) {
-                                return (
-                                  <td key={w.weekNumber} className="px-3 py-2.5 text-center text-muted-foreground">—</td>
-                                );
-                              }
-                              const pct = (d.delivered / d.weeklyTarget) * 100;
-                              return (
-                                <td key={w.weekNumber} className="px-3 py-2.5 text-center">
-                                  <span className={cn("inline-block min-w-[56px] rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums", PILL[pctTone(pct)])}>
-                                    {d.delivered}/{d.weeklyTarget}
-                                  </span>
-                                </td>
-                              );
-                            })}
-                            <td className="bg-foreground/[0.03] px-3 py-2.5 text-center font-semibold tabular-nums">
-                              {a.delivered}/{a.monthlyTarget}
-                            </td>
-                          </tr>
+              {(() => {
+                const today0 = new Date();
+                today0.setHours(0, 0, 0, 0);
+                const stateOf = (w: (typeof weeks)[number]) =>
+                  w.startDate > today0 ? "upcoming" : w.endDate >= today0 ? "current" : "past";
+                // Targets come from the scope for every week; delivered counts only exist for weeks that have started
+                const cellOf = (week: (typeof weeks)[number], a: (typeof activityList)[number]) => ({
+                  target: weekShareOfTarget(a.monthlyTarget, week, selectedMonth, selectedYear),
+                  delivered: (weeklyDeliverables[week.weekNumber] || []).find((x) => x.activityTypeId === a.id)?.delivered ?? 0,
+                });
+                // Tone of a delivered/target pair: upcoming weeks aren't judged, the
+                // current week only once it's met, past weeks by how close they got.
+                const toneOf = (delivered: number, target: number, state: string) =>
+                  state === "upcoming"
+                    ? "default"
+                    : target <= 0
+                      ? delivered > 0 ? "success" : "default"
+                      : delivered >= target
+                        ? "success"
+                        : state === "current"
+                          ? "default"
+                          : pctTone((delivered / target) * 100);
+                const weekTotals = weeks.map((w) => {
+                  const cells = activityList.map((a) => cellOf(w, a));
+                  return {
+                    week: w,
+                    state: stateOf(w),
+                    target: cells.reduce((n, c) => n + c.target, 0),
+                    delivered: cells.reduce((n, c) => n + c.delivered, 0),
+                  };
+                });
+                const monthDelivered = activityList.reduce((n, a) => n + a.delivered, 0);
+                const monthTarget = activityList.reduce((n, a) => n + a.monthlyTarget, 0);
+                const started = weekTotals.filter((t) => t.state !== "upcoming");
+                // What should be done by today: the whole month for a past month, its elapsed share for this one
+                const dueByNow = isFutureMonth ? 0 : isCurrentMonth ? Math.round((monthTarget * expectedPct) / 100) : monthTarget;
+                const closed = weekTotals.filter((t) => t.state === "past" && t.target > 0);
+                const weeksOnTarget = closed.filter((t) => t.delivered >= t.target).length;
+                const current = weekTotals.find((t) => t.state === "current");
+                const doneActivities = activityList.filter((a) => a.monthlyTarget > 0 && a.delivered >= a.monthlyTarget).length;
+                const daysLeftInWeek = current ? Math.round((current.week.endDate.getTime() - today0.getTime()) / 86400000) + 1 : 0;
+                const short = (w: (typeof weeks)[number]) => w.label.match(/\((.*)\)/)?.[1] ?? "";
+
+                const kpis: { label: string; value: string; of?: string; sub: string; pct: number | null; tone: string }[] = [
+                  {
+                    label: "Delivered so far",
+                    value: String(monthDelivered),
+                    of: dueByNow > 0 ? `/ ${dueByNow} due${isCurrentMonth ? " by today" : ""}` : undefined,
+                    sub: `${monthTarget} in the month's scope`,
+                    pct: dueByNow > 0 ? Math.min(100, (monthDelivered / dueByNow) * 100) : null,
+                    tone: dueByNow > 0 ? pctTone((monthDelivered / dueByNow) * 100) : "default",
+                  },
+                  current
+                    ? {
+                        label: "This week",
+                        value: String(current.delivered),
+                        of: `/ ${current.target}`,
+                        sub: `${short(current.week)} · ${daysLeftInWeek} day${daysLeftInWeek === 1 ? "" : "s"} left`,
+                        pct: current.target > 0 ? (current.delivered / current.target) * 100 : null,
+                        tone: current.target > 0 && current.delivered >= current.target ? "success" : "default",
+                      }
+                    : {
+                        label: "Best week",
+                        value: (() => {
+                          const best = [...started].filter((t) => t.target > 0).sort((a, b) => b.delivered / b.target - a.delivered / a.target)[0];
+                          return best ? `Week ${best.week.weekNumber}` : "—";
+                        })(),
+                        sub: "Highest share of its weekly target",
+                        pct: null,
+                        tone: "default",
+                      },
+                  {
+                    label: "Weeks on target",
+                    value: String(weeksOnTarget),
+                    of: `/ ${closed.length}`,
+                    sub: closed.length ? "Finished weeks that met their target" : "No finished weeks yet",
+                    pct: closed.length ? (weeksOnTarget / closed.length) * 100 : null,
+                    tone: closed.length ? pctTone((weeksOnTarget / closed.length) * 100) : "default",
+                  },
+                  {
+                    label: "Activities complete",
+                    value: String(doneActivities),
+                    of: `/ ${activityList.length}`,
+                    sub: "Met their monthly target",
+                    pct: activityList.length ? (doneActivities / activityList.length) * 100 : null,
+                    tone: "success",
+                  },
+                ];
+
+                const cellBox = (delivered: number, target: number, state: string, emphasis = false) => {
+                  const tone = toneOf(delivered, target, state);
+                  return (
+                    <div
+                      className={cn(
+                        "rounded-xl px-2.5 py-2",
+                        state === "upcoming" ? "bg-foreground/[0.02]" : emphasis ? "bg-foreground/[0.05]" : "bg-foreground/[0.035]",
+                      )}
+                    >
+                      <p className="flex items-baseline justify-center gap-1 tabular-nums">
+                        <span className={cn("font-semibold", state === "upcoming" && "text-muted-foreground/60", emphasis && "font-display text-base")}>
+                          {state === "upcoming" ? "–" : delivered}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">/ {target}</span>
+                      </p>
+                      <div className="mt-1.5">
+                        <Progress value={state === "upcoming" ? 0 : target > 0 ? (delivered / target) * 100 : delivered > 0 ? 100 : 0} tone={tone} />
+                      </div>
+                    </div>
+                  );
+                };
+
+                return (
+                  <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Scope by week">
+                    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-semibold">Scope by week</h3>
+                        <p className="text-sm text-muted-foreground">
+                          Each activity's monthly target split across the weeks by their days
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                        {[
+                          ["bg-success", "Met"],
+                          ["bg-warning", "70–99%"],
+                          ["bg-destructive", "Under 70%"],
+                          ["bg-primary", "In progress"],
+                        ].map(([c, l]) => (
+                          <span key={l} className="flex items-center gap-1.5">
+                            <span className={cn("h-2 w-2 rounded-full", c)} aria-hidden="true" />
+                            {l}
+                          </span>
                         ))}
-                      </tbody>
-                      <tfoot>
-                        <tr className="border-t font-semibold">
-                          <th scope="row" className="px-3 py-2.5 text-left">All activities</th>
-                          {weeks.map((w) => {
-                            const ds = weeklyDeliverables[w.weekNumber] || [];
-                            const t = ds.reduce((s, d) => s + d.weeklyTarget, 0);
-                            const dl = ds.reduce((s, d) => s + d.delivered, 0);
-                            return (
-                              <td key={w.weekNumber} className="px-3 py-2.5 text-center text-xs tabular-nums">
-                                {t > 0 ? `${Math.round((dl / t) * 100)}%` : "—"}
-                              </td>
-                            );
-                          })}
-                          <td className="bg-foreground/[0.03] px-3 py-2.5 text-center text-xs tabular-nums">
-                            {scopeStats.percentage.toFixed(0)}%
-                          </td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Green: at or above target · amber: 70–99% · red: below 70%
-                </p>
-              </section>
+                      </div>
+                    </div>
+
+                    {activityList.length === 0 ? (
+                      <p className="rounded-2xl border border-dashed py-8 text-center text-sm text-muted-foreground">
+                        No activity targets configured for this client
+                      </p>
+                    ) : (
+                      <>
+                        <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+                          {kpis.map((k) => (
+                            <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
+                              <p className={labelCls}>{k.label}</p>
+                              <p className="mt-2 flex items-baseline gap-1.5">
+                                <span className="font-display text-2xl font-bold tabular-nums">{k.value}</span>
+                                {k.of && <span className="text-sm tabular-nums text-muted-foreground">{k.of}</span>}
+                              </p>
+                              {k.pct !== null && (
+                                <div className="mt-2.5">
+                                  <Progress value={k.pct} tone={k.tone} />
+                                </div>
+                              )}
+                              <p className="mt-2 text-xs tabular-nums text-muted-foreground">{k.sub}</p>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Wide screens: activity × week grid */}
+                        <div className="hidden overflow-x-auto rounded-2xl border bg-card/70 md:block">
+                          <table className="w-full min-w-[760px] border-separate border-spacing-0 text-sm">
+                            <thead>
+                              <tr>
+                                <th scope="col" className={cn(thCls, "border-b text-left")}>Activity</th>
+                                {weekTotals.map(({ week, state }) => (
+                                  <th
+                                    key={week.weekNumber}
+                                    scope="col"
+                                    className={cn(thCls, "border-b text-center", state === "current" && "bg-primary/[0.07]")}
+                                  >
+                                    <span className="block">Week {week.weekNumber}</span>
+                                    <span className="block font-normal normal-case tracking-normal">
+                                      {state === "current" ? "This week" : short(week)}
+                                    </span>
+                                  </th>
+                                ))}
+                                <th scope="col" className={cn(thCls, "border-b border-l text-center")}>
+                                  <span className="block">Month</span>
+                                  <span className="block font-normal normal-case tracking-normal">Total</span>
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {activityList.map((a) => (
+                                <tr key={a.id}>
+                                  <th scope="row" className="border-b border-border/60 px-3 py-2 text-left font-medium">
+                                    {a.name}
+                                  </th>
+                                  {weekTotals.map(({ week, state }) => {
+                                    const d = cellOf(week, a);
+                                    return (
+                                      <td
+                                        key={week.weekNumber}
+                                        className={cn("border-b border-border/60 px-1.5 py-2", state === "current" && "bg-primary/[0.07]")}
+                                      >
+                                        {cellBox(d.delivered, d.target, state)}
+                                      </td>
+                                    );
+                                  })}
+                                  <td className="border-b border-l border-border/60 px-2 py-2">
+                                    {cellBox(a.delivered, a.monthlyTarget, isFutureMonth ? "upcoming" : isCurrentMonth ? "current" : "past", true)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <th scope="row" className="px-3 py-2 text-left font-semibold">All activities</th>
+                                {weekTotals.map((t) => (
+                                  <td key={t.week.weekNumber} className={cn("px-1.5 py-2", t.state === "current" && "bg-primary/[0.07]")}>
+                                    {cellBox(t.delivered, t.target, t.state, true)}
+                                  </td>
+                                ))}
+                                <td className="border-l px-2 py-2">
+                                  {cellBox(monthDelivered, monthTarget, isFutureMonth ? "upcoming" : isCurrentMonth ? "current" : "past", true)}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+
+                        {/* Small screens: one card per activity */}
+                        <div className="grid grid-cols-1 gap-3 md:hidden">
+                          {activityList.map((a) => (
+                            <div key={a.id} className="rounded-2xl border bg-card/70 p-4">
+                              <div className="flex items-baseline justify-between gap-2">
+                                <p className="font-medium">{a.name}</p>
+                                <p className="text-sm tabular-nums">
+                                  <span className="font-semibold">{a.delivered}</span>
+                                  <span className="text-muted-foreground"> / {a.monthlyTarget}</span>
+                                </p>
+                              </div>
+                              <div className="mt-3 grid grid-cols-5 gap-1.5">
+                                {weekTotals.map(({ week, state }) => {
+                                  const d = cellOf(week, a);
+                                  return (
+                                    <div key={week.weekNumber}>
+                                      <p className="mb-1 text-center text-[10px] font-semibold uppercase text-muted-foreground">W{week.weekNumber}</p>
+                                      {cellBox(d.delivered, d.target, state)}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                );
+              })()}
             </TabsContent>
 
             {/* Trends: one metric at a time, so scales never mix */}
