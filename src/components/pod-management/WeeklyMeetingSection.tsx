@@ -57,7 +57,12 @@ interface MonthlyScope {
   target: number;
   siteVisitTarget: number;
   costPerSiteVisitTarget: number;
+  budget: number;
+  cplTarget: number;
+  positiveTarget: number;
 }
+
+const EMPTY_SCOPE: MonthlyScope = { target: 0, siteVisitTarget: 0, costPerSiteVisitTarget: 0, budget: 0, cplTarget: 0, positiveTarget: 0 };
 
 export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClients, preSelectedClientId, readOnly = false, onClientChange, onPodChange, sharedPodId }: WeeklyMeetingSectionProps) => {
   const navigate = useNavigate();
@@ -78,7 +83,8 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
   const [compareViewMode, setCompareViewMode] = useState<"graph" | "data">("graph");
   const [alertsExpanded, setAlertsExpanded] = useState(true);
   const [trendMetric, setTrendMetric] = useState<string>("leadsAchieved");
-  const [monthlyScope, setMonthlyScope] = useState<MonthlyScope>({ target: 0, siteVisitTarget: 0, costPerSiteVisitTarget: 0 });
+  const [monthlyScope, setMonthlyScope] = useState<MonthlyScope>(EMPTY_SCOPE);
+  const [activeTab, setActiveTab] = useState("weekly");
   const [podFilteredClients, setPodFilteredClients] = useState<Client[]>(clients);
 
   // Handle POD selection - filter clients based on selected POD
@@ -164,7 +170,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
       
       const { data } = await supabase
         .from("client_scopes")
-        .select("target, site_visit_target, cost_per_site_visit_target")
+        .select("target, site_visit_target, cost_per_site_visit_target, total_scope, average_cpl, positive_percentage_target")
         .eq("client_id", selectedClientId)
         .eq("month", selectedMonth)
         .eq("year", selectedYear)
@@ -175,9 +181,12 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
           target: data.target || 0,
           siteVisitTarget: data.site_visit_target || 0,
           costPerSiteVisitTarget: data.cost_per_site_visit_target || 0,
+          budget: data.total_scope || 0,
+          cplTarget: data.average_cpl || 0,
+          positiveTarget: data.positive_percentage_target || 0,
         });
       } else {
-        setMonthlyScope({ target: 0, siteVisitTarget: 0, costPerSiteVisitTarget: 0 });
+        setMonthlyScope(EMPTY_SCOPE);
       }
     };
 
@@ -734,7 +743,23 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     weeks.map((w) => getMeetingForWeek(w.weekNumber)?.[key] as number | null | undefined).filter((v): v is number => !!v);
   const mean = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0);
   const totalSiteVisits = entered("siteVisitsActual").reduce((a, b) => a + b, 0);
-  const avgCostPerSv = mean(entered("costPerSiteVisitActual"));
+  // Cost per site visit: spend in the weeks that have site visits entered, ÷ those visits
+  const svSpend = weeks.reduce(
+    (sum, w) => sum + ((getMeetingForWeek(w.weekNumber)?.siteVisitsActual ?? 0) > 0 ? calculatedMetrics[w.weekNumber]?.totalSpend || 0 : 0),
+    0,
+  );
+  const costPerSv = totalSiteVisits > 0 && svSpend > 0 ? svSpend / totalSiteVisits : 0;
+  // Lead quality: leads-weighted across the weeks it was entered for
+  const quality = weeks.reduce(
+    (acc, w) => {
+      const q = getMeetingForWeek(w.weekNumber)?.qualityPercentActual;
+      const l = calculatedMetrics[w.weekNumber]?.totalLeads || 0;
+      return q !== null && q !== undefined && l > 0 ? { pos: acc.pos + (q * l) / 100, leads: acc.leads + l } : acc;
+    },
+    { pos: 0, leads: 0 },
+  );
+  const leadQuality = quality.leads > 0 ? (quality.pos / quality.leads) * 100 : null;
+  const savedWeeks = weeks.filter((w) => getMeetingForWeek(w.weekNumber)).length;
   const avgSeo = mean(entered("seoOverview"));
   const avgEngagement = mean(entered("engagementRate"));
   const avgCpm = mean(entered("cpm"));
@@ -746,6 +771,36 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     expectedPct <= 0 ? "default" : pct >= expectedPct ? "success" : pct >= expectedPct * 0.7 ? "warning" : "destructive";
   const leadsPct = monthlyScope.target > 0 ? (totalLeads / monthlyScope.target) * 100 : 0;
   const svPct = monthlyScope.siteVisitTarget > 0 ? (totalSiteVisits / monthlyScope.siteVisitTarget) * 100 : 0;
+  const spendPct = monthlyScope.budget > 0 ? (totalSpend / monthlyScope.budget) * 100 : 0;
+  const isFutureMonth = selectedYear > nowD.getFullYear() || (selectedYear === nowD.getFullYear() && selectedMonth > nowD.getMonth() + 1);
+  const daysElapsed = isCurrentMonth ? Math.max(0, nowD.getDate() - 1) : isFutureMonth ? 0 : daysInMonth;
+  const daysLeft = daysInMonth - daysElapsed;
+  // Status of a count goal (leads, site visits) given the share of the month gone
+  const goalStatus = (pct: number): { label: string; tone: "success" | "warning" | "destructive" | "default" } => {
+    if (pct >= 100) return { label: "Target met", tone: "success" };
+    if (isFutureMonth) return { label: "Not started", tone: "default" };
+    if (!isCurrentMonth) return { label: "Missed", tone: "destructive" };
+    if (expectedPct <= 0) return { label: "Just started", tone: "default" };
+    return pct >= expectedPct
+      ? { label: "On pace", tone: "success" }
+      : pct >= expectedPct * 0.7
+        ? { label: "Slightly behind", tone: "warning" }
+        : { label: "Behind", tone: "destructive" };
+  };
+  // "Need N more · ~M a day", or how it ended for a past month
+  const goalFooter = (actual: number, target: number) => {
+    const gap = Math.max(0, Math.ceil(target - actual));
+    if (gap === 0) return `${Math.round(actual - target).toLocaleString("en-IN")} over target`;
+    if (!isCurrentMonth && !isFutureMonth) return `Short by ${gap.toLocaleString("en-IN")}`;
+    return daysLeft > 0 ? `Need ${gap.toLocaleString("en-IN")} more · ~${Math.ceil(gap / daysLeft)} a day` : `Need ${gap.toLocaleString("en-IN")} more`;
+  };
+  // Activities are judged against the share of the month gone in the current month
+  const activityTone = (pct: number) =>
+    pct >= 100 ? "success" : isCurrentMonth ? (pct >= expectedPct ? "success" : pct >= expectedPct * 0.7 ? "warning" : "destructive") : pctTone(pct);
+  const openWeek = (weekNumber: number) => {
+    setActiveTab("weekly");
+    setExpandedWeeks((prev) => (prev.includes(weekNumber) ? prev : [...prev, weekNumber]));
+  };
 
   // Activities across all weeks, for the scope grid and the monthly table
   const activityList: { id: string; name: string; monthlyTarget: number; delivered: number }[] = [];
@@ -976,7 +1031,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
             )
           )}
 
-          <Tabs defaultValue="weekly" className="w-full">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsList className="h-auto w-full justify-start gap-6 overflow-x-auto rounded-none border-x-0 border-t-0 border-b bg-transparent p-0 backdrop-blur-none">
               <TabsTrigger value="weekly" className={tabTrigger}>Weekly</TabsTrigger>
               <TabsTrigger value="monthly" className={tabTrigger}>Monthly</TabsTrigger>
@@ -1275,52 +1330,353 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
 
             {/* Month summary */}
             <TabsContent value="monthly" className="mt-5 space-y-5">
-              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Monthly summary">
-                <div className="mb-4">
-                  <h3 className="text-lg font-semibold">
-                    {monthName} {selectedYear} summary
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Targets from the monthly scope against the weeks entered so far
-                    {isCurrentMonth && ` · the tick marks where the month should be today (${Math.round(expectedPct)}%)`}
-                  </p>
+              {/* 1. Goals: the month against its targets */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Monthly goals">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">
+                      {monthName} {selectedYear} at a glance
+                    </h3>
+                    <p className="text-sm text-muted-foreground">Month to date against the monthly scope</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full bg-foreground/5 px-2.5 py-1 font-medium tabular-nums text-muted-foreground">
+                      {isCurrentMonth
+                        ? `${daysElapsed} of ${daysInMonth} days done · ${Math.round(expectedPct)}% of the month`
+                        : isFutureMonth
+                          ? "Month not started"
+                          : "Month closed"}
+                    </span>
+                    <span className="rounded-full bg-foreground/5 px-2.5 py-1 font-medium tabular-nums text-muted-foreground">
+                      {savedWeeks} of {weeks.length} weeks entered
+                    </span>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  {[
-                    { label: "Leads", value: totalLeads.toLocaleString("en-IN"), hint: `of ${monthlyScope.target} target`, pct: monthlyScope.target > 0 ? leadsPct : null },
-                    { label: "Site visits", value: totalSiteVisits.toLocaleString("en-IN"), hint: `of ${monthlyScope.siteVisitTarget} target`, pct: monthlyScope.siteVisitTarget > 0 ? svPct : null },
-                    { label: "Spend", value: inr(totalSpend), hint: "From daily performance" },
-                    { label: "CPL", value: avgCpl ? inr(avgCpl) : "—", hint: "Spend ÷ leads" },
-                    {
-                      label: "Avg cost / site visit",
-                      value: avgCostPerSv ? inr(avgCostPerSv) : "—",
-                      hint: monthlyScope.costPerSiteVisitTarget ? `Target ${inr(monthlyScope.costPerSiteVisitTarget)}` : undefined,
-                      hintClass:
-                        avgCostPerSv && monthlyScope.costPerSiteVisitTarget
-                          ? avgCostPerSv <= monthlyScope.costPerSiteVisitTarget
-                            ? "text-success"
-                            : "text-destructive"
-                          : undefined,
-                    },
-                    { label: "Avg SEO overview", value: avgSeo ? avgSeo.toFixed(1) : "—" },
-                    { label: "Avg engagement rate", value: avgEngagement ? `${avgEngagement.toFixed(2)}%` : "—" },
-                    { label: "Avg CPM", value: avgCpm ? inr(avgCpm) : "—" },
-                  ].map((k) => (
-                    <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <p className={labelCls}>{k.label}</p>
-                        {"pct" in k && k.pct !== null && k.pct !== undefined && (
-                          <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums", PILL[paceTone(k.pct)])}>
-                            {Math.round(k.pct)}%
-                          </span>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {(() => {
+                    const goals: {
+                      label: string;
+                      value: string;
+                      of?: string;
+                      pct: number | null;
+                      status?: { label: string; tone: "success" | "warning" | "destructive" | "default" };
+                      footer?: string;
+                      footerTone?: string;
+                      tick?: number | null;
+                      tickTitle?: string;
+                      barTone?: "success" | "warning" | "destructive" | "default";
+                      empty?: string;
+                    }[] = [
+                      {
+                        label: "Leads",
+                        value: totalLeads.toLocaleString("en-IN"),
+                        of: monthlyScope.target > 0 ? `/ ${monthlyScope.target.toLocaleString("en-IN")}` : undefined,
+                        pct: monthlyScope.target > 0 ? leadsPct : null,
+                        status: monthlyScope.target > 0 ? goalStatus(leadsPct) : undefined,
+                        footer: monthlyScope.target > 0 ? goalFooter(totalLeads, monthlyScope.target) : undefined,
+                        tick: isCurrentMonth ? expectedPct : null,
+                        tickTitle: `Expected by today: ${Math.round(expectedPct)}%`,
+                        empty: "No leads target in the scope",
+                      },
+                      {
+                        label: "Site visits",
+                        value: totalSiteVisits.toLocaleString("en-IN"),
+                        of: monthlyScope.siteVisitTarget > 0 ? `/ ${monthlyScope.siteVisitTarget.toLocaleString("en-IN")}` : undefined,
+                        pct: monthlyScope.siteVisitTarget > 0 ? svPct : null,
+                        status: monthlyScope.siteVisitTarget > 0 ? goalStatus(svPct) : undefined,
+                        footer: monthlyScope.siteVisitTarget > 0 ? goalFooter(totalSiteVisits, monthlyScope.siteVisitTarget) : undefined,
+                        tick: isCurrentMonth ? expectedPct : null,
+                        tickTitle: `Expected by today: ${Math.round(expectedPct)}%`,
+                        empty: "No site visit target in the scope",
+                      },
+                      {
+                        label: "Spend",
+                        value: inr(totalSpend),
+                        of: monthlyScope.budget > 0 ? `/ ${inr(monthlyScope.budget)}` : undefined,
+                        pct: monthlyScope.budget > 0 ? spendPct : null,
+                        status:
+                          monthlyScope.budget > 0
+                            ? spendPct > 100
+                              ? { label: "Over budget", tone: "destructive" }
+                              : isCurrentMonth && expectedPct > 0 && spendPct > expectedPct * 1.15
+                                ? { label: "Spending fast", tone: "warning" }
+                                : isCurrentMonth && expectedPct > 0 && spendPct < expectedPct * 0.7
+                                  ? { label: "Underspending", tone: "warning" }
+                                  : { label: `${Math.round(spendPct)}% used`, tone: "default" }
+                            : undefined,
+                        footer:
+                          monthlyScope.budget > 0
+                            ? totalSpend <= monthlyScope.budget
+                              ? `${inr(monthlyScope.budget - totalSpend)} left${isCurrentMonth && daysLeft > 0 ? ` · ~${inr((monthlyScope.budget - totalSpend) / daysLeft)} a day` : ""}`
+                              : `${inr(totalSpend - monthlyScope.budget)} over budget`
+                            : undefined,
+                        tick: isCurrentMonth ? expectedPct : null,
+                        tickTitle: `Expected by today: ${Math.round(expectedPct)}%`,
+                        barTone: spendPct > 100 ? "destructive" : "default",
+                        empty: "No budget in the scope",
+                      },
+                      {
+                        label: "Lead quality",
+                        value: leadQuality !== null ? `${leadQuality.toFixed(1)}%` : "—",
+                        of: monthlyScope.positiveTarget > 0 ? `/ ${monthlyScope.positiveTarget}%` : undefined,
+                        pct: leadQuality,
+                        status:
+                          leadQuality === null
+                            ? { label: "Not entered yet", tone: "default" }
+                            : monthlyScope.positiveTarget > 0
+                              ? leadQuality >= monthlyScope.positiveTarget
+                                ? { label: "On target", tone: "success" }
+                                : leadQuality >= monthlyScope.positiveTarget - 5
+                                  ? { label: "Slightly under", tone: "warning" }
+                                  : { label: "Under target", tone: "destructive" }
+                              : undefined,
+                        footer:
+                          leadQuality === null
+                            ? "Add positive leads in each week"
+                            : `${Math.round(quality.pos).toLocaleString("en-IN")} positive of ${quality.leads.toLocaleString("en-IN")} leads` +
+                              (monthlyScope.positiveTarget > 0
+                                ? ` · ${leadQuality >= monthlyScope.positiveTarget ? "+" : "−"}${Math.abs(leadQuality - monthlyScope.positiveTarget).toFixed(1)} pts`
+                                : ""),
+                        tick: monthlyScope.positiveTarget > 0 ? monthlyScope.positiveTarget : null,
+                        tickTitle: `Target ${monthlyScope.positiveTarget}%`,
+                        barTone:
+                          leadQuality !== null && monthlyScope.positiveTarget > 0
+                            ? leadQuality >= monthlyScope.positiveTarget
+                              ? "success"
+                              : leadQuality >= monthlyScope.positiveTarget - 5
+                                ? "warning"
+                                : "destructive"
+                            : "default",
+                      },
+                    ];
+                    return goals.map((g) => (
+                      <div key={g.label} className="flex flex-col rounded-2xl border bg-card/70 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className={labelCls}>{g.label}</p>
+                          {g.status && (
+                            <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold", PILL[g.status.tone])}>
+                              {g.status.label}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 flex items-baseline gap-1.5">
+                          <span className="font-display text-3xl font-bold tabular-nums">{g.value}</span>
+                          {g.of && <span className="text-sm font-medium tabular-nums text-muted-foreground">{g.of}</span>}
+                        </p>
+                        <div className="flex-1" />
+                        {g.pct !== null ? (
+                          <div className="mt-3">
+                            <div className="relative">
+                              <Progress value={g.pct} tone={g.barTone ?? (g.status ? g.status.tone : "default")} />
+                              {g.tick !== null && g.tick !== undefined && (
+                                <span
+                                  className="absolute -top-1 h-3.5 w-0.5 rounded-full bg-foreground/60"
+                                  style={{ left: `${Math.min(100, g.tick)}%` }}
+                                  title={g.tickTitle}
+                                />
+                              )}
+                            </div>
+                            {g.footer && <p className="mt-2 text-xs tabular-nums text-muted-foreground">{g.footer}</p>}
+                          </div>
+                        ) : (
+                          <p className="mt-3 text-xs text-muted-foreground">{g.footer ?? g.empty}</p>
                         )}
                       </div>
-                      <p className="mt-1.5 font-display text-2xl font-bold tabular-nums">{k.value}</p>
-                      {k.hint && <p className={cn("text-xs text-muted-foreground", "hintClass" in k && k.hintClass)}>{k.hint}</p>}
-                      {"pct" in k && k.pct !== null && k.pct !== undefined && (
+                    ));
+                  })()}
+                </div>
+                {isCurrentMonth && (
+                  <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="inline-block h-3 w-0.5 rounded-full bg-foreground/60" aria-hidden="true" />
+                    The tick marks where the month should be by today; on Lead quality it marks the target
+                  </p>
+                )}
+              </section>
+
+              {/* 2. Efficiency and content, side by side like the week form */}
+              <div className="grid gap-5 lg:grid-cols-5">
+                <section className="glass rounded-3xl p-5 sm:p-6 lg:col-span-3" aria-label="Cost efficiency">
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold">Cost efficiency</h3>
+                    <p className="text-sm text-muted-foreground">What each result cost this month · lower is better</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {[
+                      { label: "Cost per lead", value: avgCpl, target: monthlyScope.cplTarget, sub: "Spend ÷ leads" },
+                      { label: "Cost per site visit", value: costPerSv, target: monthlyScope.costPerSiteVisitTarget, sub: "Spend ÷ site visits" },
+                      { label: "Avg CPM", value: avgCpm, target: 0, sub: "Cost per 1,000 impressions" },
+                    ].map((k) => {
+                      const diff = k.value && k.target ? ((k.value - k.target) / k.target) * 100 : null;
+                      return (
+                        <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
+                          <p className={labelCls}>{k.label}</p>
+                          <p className="mt-2 font-display text-2xl font-bold tabular-nums">{k.value ? inr(k.value) : "—"}</p>
+                          <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                            {k.target ? `Target ${inr(k.target)}` : k.sub}
+                          </p>
+                          {diff !== null && (
+                            <span
+                              className={cn(
+                                "mt-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                                PILL[diff <= 0 ? "success" : diff <= 15 ? "warning" : "destructive"],
+                              )}
+                            >
+                              {Math.abs(Math.round(diff))}% {diff <= 0 ? "under target" : "over target"}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="glass rounded-3xl p-5 sm:p-6 lg:col-span-2" aria-label="Content and SEO">
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold">Content & SEO</h3>
+                    <p className="text-sm text-muted-foreground">Average of the weeks entered</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {[
+                      { label: "SEO overview", value: avgSeo ? avgSeo.toFixed(1) : "—", of: avgSeo ? "/ 100" : undefined, pct: avgSeo || null, n: entered("seoOverview").length },
+                      { label: "Engagement rate", value: avgEngagement ? `${avgEngagement.toFixed(2)}%` : "—", n: entered("engagementRate").length },
+                    ].map((k) => (
+                      <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
+                        <p className={labelCls}>{k.label}</p>
+                        <p className="mt-2 flex items-baseline gap-1.5">
+                          <span className="font-display text-2xl font-bold tabular-nums">{k.value}</span>
+                          {k.of && <span className="text-sm text-muted-foreground">{k.of}</span>}
+                        </p>
+                        {k.pct ? (
+                          <div className="mt-2.5">
+                            <Progress value={k.pct} tone={k.pct >= 70 ? "success" : k.pct >= 50 ? "warning" : "destructive"} />
+                          </div>
+                        ) : null}
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          {k.n > 0 ? `From ${k.n} week${k.n === 1 ? "" : "s"}` : "Not entered yet"}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+
+              {/* 3. Week by week */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Week by week">
+                <div className="mb-4">
+                  <h3 className="text-lg font-semibold">Week by week</h3>
+                  <p className="text-sm text-muted-foreground">Open a week to see or edit its entry</p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                  {weeks.map((week) => {
+                    const meeting = getMeetingForWeek(week.weekNumber);
+                    const calc = calculatedMetrics[week.weekNumber];
+                    const future = week.startDate > nowD;
+                    const leads = future ? null : calc?.totalLeads ?? null;
+                    const lp = leads !== null && weeklyTargets.leadsTarget > 0 ? (leads / weeklyTargets.leadsTarget) * 100 : null;
+                    const [, title = week.label, dates = ""] = week.label.match(/^(Week \d+)\s*\((.*)\)$/) ?? [];
+                    const rows: [string, string][] = [
+                      ["Spend", !future && calc?.totalSpend ? inr(calc.totalSpend) : "—"],
+                      ["CPL", calc?.cpl ? inr(calc.cpl) : "—"],
+                      ["Site visits", meeting?.siteVisitsActual ? String(meeting.siteVisitsActual) : "—"],
+                      ["Lead quality", meeting?.qualityPercentActual ? `${Number(meeting.qualityPercentActual).toFixed(1)}%` : "—"],
+                    ];
+                    return (
+                      <button
+                        key={week.weekNumber}
+                        type="button"
+                        onClick={() => openWeek(week.weekNumber)}
+                        className={cn(
+                          "group rounded-2xl border bg-card/70 p-4 text-left transition-colors hover:border-primary/50 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          future && "opacity-60",
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-semibold">{title}</p>
+                            <p className="text-xs text-muted-foreground">{dates}</p>
+                          </div>
+                          <span
+                            className={cn(
+                              "whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                              meeting ? PILL.success : PILL.default,
+                            )}
+                          >
+                            {meeting ? "Saved" : future ? "Upcoming" : "Not entered"}
+                          </span>
+                        </div>
                         <div className="mt-3">
-                          <div className="relative">
-                            <Progress value={k.pct} tone={paceTone(k.pct)} />
+                          <div className="flex items-baseline justify-between text-xs">
+                            <span className="text-muted-foreground">Leads</span>
+                            <span className="tabular-nums">
+                              <span className="font-display text-lg font-bold">{leads ?? "—"}</span>
+                              <span className="text-muted-foreground"> / {weeklyTargets.leadsTarget}</span>
+                            </span>
+                          </div>
+                          <div className="mt-1.5">
+                            <Progress value={lp ?? 0} tone={lp === null ? "default" : pctTone(lp)} />
+                          </div>
+                        </div>
+                        <dl className="mt-3 space-y-1.5 border-t pt-3 text-xs">
+                          {rows.map(([k, v]) => (
+                            <div key={k} className="flex justify-between gap-2">
+                              <dt className="text-muted-foreground">{k}</dt>
+                              <dd className="font-semibold tabular-nums">{v}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        <p className="mt-3 text-xs font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                          Open week →
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 4. Scope vs deliverable */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Scope versus deliverable">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Scope vs deliverable</h3>
+                    <p className="text-sm text-muted-foreground">Activities delivered this month against the monthly scope</p>
+                  </div>
+                  {activityList.length > 0 &&
+                    (() => {
+                      const delivered = activityList.reduce((n, a) => n + a.delivered, 0);
+                      const target = activityList.reduce((n, a) => n + a.monthlyTarget, 0);
+                      const pct = target > 0 ? (delivered / target) * 100 : 0;
+                      return (
+                        <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums", PILL[activityTone(pct)])}>
+                          {delivered} of {target} delivered · {Math.round(pct)}%
+                        </span>
+                      );
+                    })()}
+                </div>
+                {activityList.length === 0 ? (
+                  <p className="rounded-2xl border border-dashed py-8 text-center text-sm text-muted-foreground">
+                    No activity targets configured for this client
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {activityList.map((a) => {
+                      const pct = a.monthlyTarget > 0 ? (a.delivered / a.monthlyTarget) * 100 : 0;
+                      const tone = activityTone(pct);
+                      const left = Math.max(0, a.monthlyTarget - a.delivered);
+                      return (
+                        <div key={a.id} className="rounded-2xl border bg-card/70 p-4">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-medium leading-snug">{a.name}</p>
+                            <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums", PILL[tone])}>
+                              {Math.round(pct)}%
+                            </span>
+                          </div>
+                          <p className="mt-2 flex items-baseline gap-1.5">
+                            <span className="font-display text-2xl font-bold tabular-nums">{a.delivered}</span>
+                            <span className="text-sm tabular-nums text-muted-foreground">/ {a.monthlyTarget}</span>
+                          </p>
+                          <div className="relative mt-2.5">
+                            <Progress value={pct} tone={tone} />
                             {isCurrentMonth && (
                               <span
                                 className="absolute -top-1 h-3.5 w-0.5 rounded-full bg-foreground/60"
@@ -1329,59 +1685,10 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                               />
                             )}
                           </div>
+                          <p className="mt-2 text-xs tabular-nums text-muted-foreground">{left > 0 ? `${left} to go` : "Done"}</p>
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Scope versus deliverable">
-                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <h3 className="text-lg font-semibold">Scope vs deliverable</h3>
-                    <p className="text-sm text-muted-foreground">Activities delivered this month against the monthly scope</p>
-                  </div>
-                  <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", PILL[pctTone(scopeStats.percentage)])}>
-                    Overall {scopeStats.percentage.toFixed(0)}%
-                  </span>
-                </div>
-                {activityList.length === 0 ? (
-                  <p className="rounded-2xl border border-dashed py-8 text-center text-sm text-muted-foreground">
-                    No activity targets configured for this client
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto rounded-2xl border bg-card/60">
-                    <table className="w-full min-w-[560px] text-sm">
-                      <thead>
-                        <tr className="border-b">
-                          <th scope="col" className={cn(thCls, "text-left")}>Activity</th>
-                          <th scope="col" className={cn(thCls, "text-right")}>Delivered</th>
-                          <th scope="col" className={cn(thCls, "text-right")}>Target</th>
-                          <th scope="col" className={cn(thCls, "text-left")}>Progress</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activityList.map((a) => {
-                          const pct = a.monthlyTarget > 0 ? (a.delivered / a.monthlyTarget) * 100 : 0;
-                          return (
-                            <tr key={a.id} className="border-b border-border/60 last:border-0">
-                              <th scope="row" className="px-3 py-2.5 text-left font-medium">{a.name}</th>
-                              <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{a.delivered}</td>
-                              <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{a.monthlyTarget}</td>
-                              <td className="px-3 py-2.5">
-                                <div className="flex items-center gap-2">
-                                  <div className="w-32">
-                                    <Progress value={pct} tone={pctTone(pct)} />
-                                  </div>
-                                  <span className="w-10 text-xs tabular-nums text-muted-foreground">{Math.round(pct)}%</span>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                      );
+                    })}
                   </div>
                 )}
               </section>
