@@ -6,6 +6,7 @@ import { formatCurrency, getDaysTillYesterday } from "@/utils/calculations";
 import { useState, useEffect, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { PLATFORM_DOT } from "./platform-colors";
 
@@ -110,6 +111,9 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const [isEditingPositive, setIsEditingPositive] = useState(false);
   const [positiveInput, setPositiveInput] = useState("");
   const [savingPositive, setSavingPositive] = useState(false);
+  const [isEditingPositiveTarget, setIsEditingPositiveTarget] = useState(false);
+  const [positiveTargetInput, setPositiveTargetInput] = useState("");
+  const [savingPositiveTarget, setSavingPositiveTarget] = useState(false);
   const [tab, setTab] = useState<string>("overview");
 
   useEffect(() => {
@@ -172,6 +176,33 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       setIsEditingPositive(false);
     } finally {
       setSavingPositive(false);
+    }
+  };
+
+  const startEditingPositiveTarget = () => {
+    const t = client.scope.positivePercentageTarget;
+    setPositiveTargetInput(t && t > 0 ? String(t) : "");
+    setIsEditingPositiveTarget(true);
+  };
+
+  const savePositiveTarget = async () => {
+    if (!onUpdateScope) return;
+    // Empty clears the target (0 = no target).
+    const parsed = positiveTargetInput.trim() === "" ? 0 : Number(positiveTargetInput);
+    if (isNaN(parsed) || parsed < 0 || parsed > 100) {
+      toast.error("Enter a target between 0 and 100");
+      return;
+    }
+    setSavingPositiveTarget(true);
+    try {
+      await onUpdateScope({ ...client.scope, positivePercentageTarget: parsed });
+      setIsEditingPositiveTarget(false);
+      toast.success(parsed > 0 ? `Positive % target set to ${parsed}%` : "Positive % target cleared");
+    } catch (err) {
+      console.error("Saving positive % target failed:", err);
+      toast.error("Couldn't save the Positive % target");
+    } finally {
+      setSavingPositiveTarget(false);
     }
   };
 
@@ -286,6 +317,29 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     </div>
   );
 
+  const positiveTargetCell = isEditingPositiveTarget ? (
+    <InlineEdit
+      label="Positive percentage target"
+      max={100}
+      value={positiveTargetInput}
+      onChange={setPositiveTargetInput}
+      onSave={savePositiveTarget}
+      onCancel={() => setIsEditingPositiveTarget(false)}
+      saving={savingPositiveTarget}
+    />
+  ) : positiveTarget !== null ? (
+    <span className="inline-flex items-center gap-1.5">
+      {positiveTarget}%
+      {onUpdateScope && <EditButton onClick={startEditingPositiveTarget} label="Edit positive percentage target" />}
+    </span>
+  ) : onUpdateScope ? (
+    <button type="button" onClick={startEditingPositiveTarget} className="text-sm font-semibold text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:decoration-foreground">
+      Set target
+    </button>
+  ) : (
+    "—"
+  );
+
   // Per-platform split (Google / Meta) — targets come from the month's scope.
   const platformStats = (["google", "meta"] as const).map((key) => {
     const label = key === "google" ? "Google" : "Meta";
@@ -309,11 +363,12 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   type Row = {
     metric: string;
     hint: string;
-    target: string;
+    target: ReactNode;
     mtdTarget: string;
     actual: ReactNode;
     pace?: { actual: number; target: number; tone: Variant };
     paceLabel?: string;
+    editingTarget?: boolean;
     diff: string;
     status: string;
     tone: Variant;
@@ -423,7 +478,8 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     {
       metric: "Positive %",
       hint: positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet",
-      target: positiveTarget !== null ? `${positiveTarget}%` : "—",
+      target: positiveTargetCell,
+      editingTarget: isEditingPositiveTarget,
       mtdTarget: positiveTarget !== null ? `${positiveTarget}%` : "—",
       actual: positiveCell,
       pace: positiveTarget !== null && positivePercentage !== null ? { actual: positivePercentage, target: positiveTarget, tone: positiveVariant } : undefined,
@@ -492,18 +548,22 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
         </div>
 
         <dl className="mt-3 grid grid-cols-3 gap-2 border-t pt-3 text-xs tabular-nums">
-          <div className="min-w-0">
+          <div className={cn("min-w-0", r.editingTarget && "col-span-3")}>
             <dt className="text-muted-foreground">Monthly target</dt>
-            <dd className="mt-0.5 truncate text-sm font-medium">{r.target}</dd>
+            <dd className={cn("mt-0.5 text-sm font-medium", typeof r.target === "string" && "truncate")}>{r.target}</dd>
           </div>
-          <div className="min-w-0">
-            <dt className="text-muted-foreground">MTD target</dt>
-            <dd className="mt-0.5 truncate text-sm font-medium">{r.mtdTarget}</dd>
-          </div>
-          <div className="min-w-0 text-right">
-            <dt className="text-muted-foreground">Over / under</dt>
-            <dd className={cn("mt-0.5 truncate text-sm font-semibold", TONE_TEXT[r.tone])}>{r.diff}</dd>
-          </div>
+          {!r.editingTarget && (
+            <>
+              <div className="min-w-0">
+                <dt className="text-muted-foreground">MTD target</dt>
+                <dd className="mt-0.5 truncate text-sm font-medium">{r.mtdTarget}</dd>
+              </div>
+              <div className="min-w-0 text-right">
+                <dt className="text-muted-foreground">Over / under</dt>
+                <dd className={cn("mt-0.5 truncate text-sm font-semibold", TONE_TEXT[r.tone])}>{r.diff}</dd>
+              </div>
+            </>
+          )}
         </dl>
       </article>
     );
