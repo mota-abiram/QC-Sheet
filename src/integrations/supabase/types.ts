@@ -130,6 +130,7 @@ export type Database = {
           id: string
           manual_site_visits: number | null
           positive_percentage: number | null
+          positive_percentage_target: number | null
           meta_budget: number
           meta_budget_percentage: number
           meta_cpl: number
@@ -159,6 +160,7 @@ export type Database = {
           id?: string
           manual_site_visits?: number | null
           positive_percentage?: number | null
+          positive_percentage_target?: number | null
           meta_budget?: number
           meta_budget_percentage?: number
           meta_cpl?: number
@@ -188,6 +190,7 @@ export type Database = {
           id?: string
           manual_site_visits?: number | null
           positive_percentage?: number | null
+          positive_percentage_target?: number | null
           meta_budget?: number
           meta_budget_percentage?: number
           meta_cpl?: number

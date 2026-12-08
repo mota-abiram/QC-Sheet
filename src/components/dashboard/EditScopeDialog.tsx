@@ -293,6 +293,20 @@ export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities,
                 min="0"
               />
             </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="positivePercentageTarget">Positive % Target</Label>
+              <Input
+                id="positivePercentageTarget"
+                type="number"
+                value={formData.positivePercentageTarget || ""}
+                onChange={(e) => handleChange("positivePercentageTarget" as keyof ClientScope, e.target.value)}
+                onWheel={(e) => e.currentTarget.blur()}
+                min="0"
+                max="100"
+              />
+              <p className="text-xs text-muted-foreground">Share of leads the client rates as positive</p>
+            </div>
           </div>
 
           <div className="flex gap-2 justify-end">

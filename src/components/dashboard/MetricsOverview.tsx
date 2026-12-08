@@ -262,6 +262,30 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     </div>
   );
 
+  // Positive % is a rate (like CPL), so its MTD target is the monthly target.
+  // Higher is better; the gap is shown in percentage points.
+  const positiveTarget = client.scope.positivePercentageTarget && client.scope.positivePercentageTarget > 0 ? client.scope.positivePercentageTarget : null;
+  const positiveDiff = positiveTarget !== null && positivePercentage !== null ? positivePercentage - positiveTarget : null;
+  const positiveVariant: Variant = positiveDiff === null ? "default" : positiveDiff >= 0 ? "success" : "destructive";
+  const positiveStatus =
+    positiveTarget === null ? "No target set" : positivePercentage === null ? "Not entered yet" : positiveDiff! > 0 ? "Over Target" : positiveDiff! < 0 ? "Under Target" : "On track";
+  const positiveCell = isEditingPositive ? (
+    <InlineEdit
+      label="Positive percentage"
+      max={100}
+      value={positiveInput}
+      onChange={setPositiveInput}
+      onSave={savePositive}
+      onCancel={() => setIsEditingPositive(false)}
+      saving={savingPositive}
+    />
+  ) : (
+    <div className="flex items-center justify-end gap-2">
+      {onUpdateScope && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
+      <span>{positivePercentage !== null ? `${positivePercentage}%` : "—"}</span>
+    </div>
+  );
+
   // Per-platform split (Google / Meta) — targets come from the month's scope.
   const platformStats = (["google", "meta"] as const).map((key) => {
     const label = key === "google" ? "Google" : "Meta";
@@ -289,6 +313,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     mtdTarget: string;
     actual: ReactNode;
     pace?: { actual: number; target: number; tone: Variant };
+    paceLabel?: string;
     diff: string;
     status: string;
     tone: Variant;
@@ -395,6 +420,18 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       status: cpsvDiff !== null ? cpsvDiffLabel : cpsvTarget === null ? "No target set" : "No site visits yet",
       tone: cpsvDiff !== null ? cpsvDiffVariant : "default",
     },
+    {
+      metric: "Positive %",
+      hint: positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet",
+      target: positiveTarget !== null ? `${positiveTarget}%` : "—",
+      mtdTarget: positiveTarget !== null ? `${positiveTarget}%` : "—",
+      actual: positiveCell,
+      pace: positiveTarget !== null && positivePercentage !== null ? { actual: positivePercentage, target: positiveTarget, tone: positiveVariant } : undefined,
+      paceLabel: "Actual vs target",
+      diff: positiveDiff !== null ? `${Math.abs(Math.round(positiveDiff * 10) / 10)} pts` : "—",
+      status: positiveStatus,
+      tone: positiveVariant,
+    },
   ];
 
   const offTarget = (rows: Row[]) => rows.filter((r) => r.tone === "destructive").length;
@@ -442,7 +479,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
           {pacePct !== null ? (
             <div title={`${Math.round(pacePct)}% of MTD target`}>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">Pace vs MTD target</span>
+                <span className="text-muted-foreground">{r.paceLabel ?? "Pace vs MTD target"}</span>
                 <span className={cn("font-semibold tabular-nums", TONE_TEXT[r.pace!.tone])}>{Math.round(pacePct)}%</span>
               </div>
               <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
@@ -524,26 +561,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
         <TabsPrimitive.Content value="overview" className="focus-visible:outline-none">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {overviewRows.map(renderCard)}
-            {renderInfoCard(
-              "Positive %",
-              isEditingPositive ? (
-                <InlineEdit
-                  label="Positive percentage"
-                  max={100}
-                  value={positiveInput}
-                  onChange={setPositiveInput}
-                  onSave={savePositive}
-                  onCancel={() => setIsEditingPositive(false)}
-                  saving={savingPositive}
-                />
-              ) : positivePercentage !== null ? (
-                `${positivePercentage}%`
-              ) : (
-                "—"
-              ),
-              positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet",
-              onUpdateScope && !isEditingPositive ? <EditButton onClick={startEditingPositive} label="Edit positive percentage" /> : undefined,
-            )}
           </div>
         </TabsPrimitive.Content>
 

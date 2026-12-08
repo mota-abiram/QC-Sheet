@@ -30,6 +30,7 @@ export interface ClientScope {
   manualSiteVisits?: number;
   hotstarSpend?: number;
   positivePercentage?: number;
+  positivePercentageTarget?: number;
 }
 
 export interface DailyPerformance {

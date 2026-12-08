@@ -107,6 +107,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
         manualSiteVisits: scopeData.manual_site_visits ?? undefined,
         hotstarSpend: scopeData.hotstar_spend ?? undefined,
         positivePercentage: scopeData.positive_percentage ?? undefined,
+        positivePercentageTarget: scopeData.positive_percentage_target ?? undefined,
       });
     } else {
       setScope(null);
@@ -281,6 +282,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
           manual_site_visits: updates.manualSiteVisits ?? null,
           hotstar_spend: updates.hotstarSpend ?? null,
           positive_percentage: updates.positivePercentage ?? null,
+          positive_percentage_target: updates.positivePercentageTarget,
         })
         .eq('id', existing.id);
 
@@ -311,6 +313,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
         manual_site_visits: updates.manualSiteVisits ?? null,
         hotstar_spend: updates.hotstarSpend ?? null,
         positive_percentage: updates.positivePercentage ?? null,
+        positive_percentage_target: updates.positivePercentageTarget,
       }]);
 
       if (error) throw error;
