@@ -121,17 +121,7 @@ const qcSpendFor = (platform: Platform, src?: QcSpendSource): QcSpend | null => 
 };
 
 /** Compact platform balance: name + runway, available funds, then 3 spend stats. */
-const FundsRow = ({
-  platform,
-  funds,
-  qc,
-  lastTopUp,
-}: {
-  platform: Platform;
-  funds: PlatformFundsDetail;
-  qc: QcSpend | null;
-  lastTopUp: Payment | null;
-}) => {
+const FundsRow = ({ platform, funds, qc }: { platform: Platform; funds: PlatformFundsDetail; qc: QcSpend | null }) => {
   const label = PLATFORM_LABEL[platform];
 
   // SpendFlow first; where its sync has nothing (0 or missing), fall back to QC Sheet.
@@ -180,26 +170,6 @@ const FundsRow = ({
             {funds.postpaid ? "Billed after spend" : money(funds.availableFunds)}
           </div>
           <div className="mt-1 text-[11px] text-muted-foreground">{funds.postpaid ? "Postpaid account" : "Available funds"}</div>
-          {!funds.postpaid && (
-            <div className="mt-1.5 text-xs">
-              <span className="text-muted-foreground">Last funds added </span>
-              {lastTopUp ? (
-                <span className="font-semibold tabular-nums">
-                  {formatDate(lastTopUp.date)}
-                  {lastTopUp.amount !== null && (
-                    <span className="font-normal text-muted-foreground">
-                      {" · "}
-                      {lastTopUp.source === "detected" ? "≈ " : ""}
-                      {formatCurrency(lastTopUp.amount)} + GST
-                    </span>
-                  )}
-                  {lastTopUp.source === "detected" && <DetectedTag />}
-                </span>
-              ) : (
-                <span className="text-muted-foreground">— none recorded</span>
-              )}
-            </div>
-          )}
         </div>
         <div className="grid min-w-[260px] flex-1 grid-cols-3 gap-3 text-right sm:max-w-[340px]">
           <Stat label="Daily budget" value={money(dailyBudget.value)} fromQc={dailyBudget.fromQc} />
@@ -394,7 +364,6 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
                 platform={p}
                 funds={data.platforms[p]!}
                 qc={qcSpendFor(p, qcSpend)}
-                lastTopUp={[...(data.payments ?? [])].filter((pay) => pay.platform === p).sort(byNewest)[0] ?? null}
               />
             ))}
           </div>

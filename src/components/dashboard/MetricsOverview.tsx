@@ -6,6 +6,7 @@ import { formatCurrency, getDaysTillYesterday } from "@/utils/calculations";
 import { useState, useEffect, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import * as TabsPrimitive from "@radix-ui/react-tabs";
 
 interface MetricsOverviewProps {
   client: Client;
@@ -132,6 +133,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const [isEditingPositive, setIsEditingPositive] = useState(false);
   const [positiveInput, setPositiveInput] = useState("");
   const [savingPositive, setSavingPositive] = useState(false);
+  const [tab, setTab] = useState<string>("overview");
 
   useEffect(() => {
     const fetchSiteVisits = async () => {
@@ -316,15 +318,14 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     diff: string;
     status: string;
     tone: Variant;
-    sub?: boolean;
   };
 
   const platformBudgetRows: Row[] = platformStats.map((p) => {
     const gap = p.budgetMTD - p.spend; // positive = underspent
     const tone: Variant = p.budget > 0 ? (gap > 0 ? "destructive" : gap < 0 ? "warning" : "default") : "default";
     return {
-      metric: `${p.label} spend`,
-      hint: p.share !== null ? `${p.share}% of budget` : "",
+      metric: "Budget",
+      hint: p.share !== null ? `${p.share}% of total budget · excl. GST` : "excl. GST",
       target: p.budget > 0 ? formatCurrency(p.budget) : "—",
       mtdTarget: p.budget > 0 ? formatCurrency(p.budgetMTD) : "—",
       actual: formatCurrency(p.spend),
@@ -332,7 +333,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       diff: p.budget > 0 ? formatCurrency(shownGap(p.budgetMTD, p.spend)) : "—",
       status: p.budget > 0 ? (gap > 0 ? "Underspent" : gap < 0 ? "Overspent" : "On track") : "No budget set",
       tone,
-      sub: true,
     };
   });
 
@@ -340,8 +340,8 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     const diff = p.leads - p.leadMTD;
     const tone: Variant = p.leadTarget > 0 ? (diff < 0 ? "destructive" : diff > 0 ? "success" : "default") : "default";
     return {
-      metric: `${p.label} leads`,
-      hint: "",
+      metric: "Leads",
+      hint: `${p.label} Ads`,
       target: p.leadTarget > 0 ? p.leadTarget.toLocaleString() : "—",
       mtdTarget: p.leadTarget > 0 ? Math.round(p.leadMTD).toLocaleString() : "—",
       actual: p.leads.toLocaleString(),
@@ -349,7 +349,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       diff: p.leadTarget > 0 ? shownGap(p.leads, p.leadMTD).toLocaleString() : "—",
       status: p.leadTarget > 0 ? (diff < 0 ? "Under Target" : diff > 0 ? "Over Target" : "On track") : "No target set",
       tone,
-      sub: true,
     };
   });
 
@@ -357,7 +356,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     const diff = p.cplTarget !== null && p.cpl !== null ? p.cpl - p.cplTarget : null;
     const tone: Variant = diff === null ? "default" : diff <= 0 ? "success" : "destructive";
     return {
-      metric: `${p.label} CPL`,
+      metric: "CPL",
       hint: `${formatCurrency(p.spend)} ÷ ${p.leads.toLocaleString()}`,
       target: p.cplTarget !== null ? formatCurrency(p.cplTarget) : "—",
       mtdTarget: p.cplTarget !== null ? formatCurrency(p.cplTarget) : "—",
@@ -365,11 +364,10 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       diff: diff !== null && p.cpl !== null && p.cplTarget !== null ? formatCurrency(shownGap(p.cpl, p.cplTarget)) : "—",
       status: diff === null ? (p.cplTarget === null ? "No target set" : "No leads yet") : diff > 0 ? "Over Target" : diff < 0 ? "Under Target" : "On track",
       tone,
-      sub: true,
     };
   });
 
-  const rows: Row[] = [
+  const overviewRows: Row[] = [
     {
       metric: "Budget",
       hint: "Campaign spend · excl. GST",
@@ -381,7 +379,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       status: budgetDiffLabel,
       tone: budgetDiffVariant,
     },
-    ...platformBudgetRows,
     {
       metric: "Leads",
       hint: "Google + Meta",
@@ -393,7 +390,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       status: hasLeadTarget ? leadDiffLabel : "No target set",
       tone: hasLeadTarget ? leadDiffVariant : "default",
     },
-    ...platformLeadRows,
     {
       metric: "CPL",
       hint: "Spend ÷ Leads",
@@ -404,7 +400,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       status: cplDiff !== null ? cplDiffLabel : cplTarget === null ? "No target set" : "No leads yet",
       tone: cplMTDVariant,
     },
-    ...platformCplRows,
     {
       metric: "Site Visits",
       hint: client.scope.manualSiteVisits !== undefined ? "Manually entered" : "From weekly meetings",
@@ -428,6 +423,69 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     },
   ];
 
+  const offTarget = (rows: Row[]) => rows.filter((r) => r.tone === "destructive").length;
+  const tabs = [
+    { value: "overview", label: "Overview", dot: null as string | null, alerts: offTarget(overviewRows) },
+    ...platformStats.map((p, idx) => ({
+      value: p.key,
+      label: `${p.label} Ads`,
+      dot: p.key === "google" ? "bg-[hsl(217_89%_61%)]" : "bg-[hsl(262_60%_58%)]",
+      alerts: offTarget([platformBudgetRows[idx], platformLeadRows[idx], platformCplRows[idx]]),
+    })),
+  ];
+  // A platform tab can vanish when switching clients; fall back to Overview.
+  const activeTab = tabs.some((t) => t.value === tab) ? tab : "overview";
+
+  // A render function (not a component) so inline editors keep focus.
+  const renderTable = (rows: Row[]) => (
+    <div className="overflow-x-auto rounded-2xl border bg-card/80">
+      <table className="w-full min-w-[880px] table-fixed text-sm tabular-nums">
+        <colgroup>
+          <col className="w-[24%]" />
+          <col className="w-[12%]" />
+          <col className="w-[12%]" />
+          <col className="w-[13%]" />
+          <col className="w-[14%]" />
+          <col className="w-[11%]" />
+          <col className="w-[14%]" />
+        </colgroup>
+        <thead>
+          <tr className="border-b bg-foreground/[0.03] text-[11px] uppercase tracking-wider text-muted-foreground">
+            <th scope="col" className="px-5 py-3 text-left font-semibold">Metric</th>
+            <th scope="col" className="px-5 py-3 text-right font-semibold">Monthly target</th>
+            <th scope="col" className="px-5 py-3 text-right font-semibold">MTD target</th>
+            <th scope="col" className="px-5 py-3 text-right font-semibold">MTD actual</th>
+            <th scope="col" className="px-5 py-3 text-left font-semibold">Pace</th>
+            <th scope="col" className="px-5 py-3 text-right font-semibold">Over / Under</th>
+            <th scope="col" className="px-5 py-3 text-left font-semibold">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={r.metric} className={cn("h-14 transition-colors hover:bg-foreground/[0.025]", i > 0 && "border-t")}>
+              <th scope="row" className="px-5 text-left align-middle font-normal">
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <span className="shrink-0 font-semibold">{r.metric}</span>
+                  <span className="truncate text-xs text-muted-foreground" title={r.hint}>{r.hint}</span>
+                </div>
+              </th>
+              <td className="px-5 text-right align-middle text-muted-foreground">{r.target}</td>
+              <td className="px-5 text-right align-middle">{r.mtdTarget}</td>
+              <td className="px-5 text-right align-middle text-[15px] font-semibold">
+                <div className="flex items-center justify-end">{r.actual}</div>
+              </td>
+              <td className="px-5 align-middle">{r.pace && <PaceBar {...r.pace} />}</td>
+              <td className={cn("px-5 text-right align-middle font-semibold", TONE_TEXT[r.tone])}>{r.diff}</td>
+              <td className="px-5 align-middle">
+                <StatusPill tone={r.tone}>{r.status}</StatusPill>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
     <section className="glass rounded-3xl p-5 sm:p-6" aria-label="QC scorecard">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
@@ -445,123 +503,141 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
         </div>
       </div>
 
-      {/* Headline KPIs */}
-      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi
-          label="Spend MTD · excl. GST"
-          value={formatCurrency(metrics.amountSpent)}
-          sub={
-            <>
-              {budgetPct !== null ? `${budgetPct}% of ${formatCurrency(budgetMTDTarget)} MTD target · ` : ""}
-              <span className={TONE_TEXT[budgetDiffVariant]}>{budgetDiffLabel}</span>
-            </>
-          }
-        />
-        <Kpi
-          label="Leads MTD"
-          value={metrics.totalLeads.toLocaleString()}
-          sub={
-            hasLeadTarget ? (
-              <>
-                {leadPct !== null ? `${leadPct}% of ${Math.round(leadMTDTarget)} MTD target · ` : ""}
-                <span className={TONE_TEXT[leadDiffVariant]}>{leadDiffLabel}</span>
-              </>
-            ) : (
-              "No lead target set"
-            )
-          }
-        >
-          {platformStats.length > 1 && (
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {platformStats.map((p) => `${p.label} ${p.leads}`).join(" · ")}
-            </span>
-          )}
-        </Kpi>
-        <Kpi
-          label="CPL MTD"
-          value={cplMTD !== null ? formatCurrency(cplMTD) : "—"}
-          tone={cplMTDVariant}
-          sub={cplMTDTarget !== null ? `Target ${formatCurrency(cplMTDTarget)} · ${cplMTDLabel}` : cplMTDLabel}
-        />
-        <Kpi
-          label="Positive %"
-          value={
-            isEditingPositive ? (
-              <InlineEdit
-                label="Positive percentage"
-                max={100}
-                value={positiveInput}
-                onChange={setPositiveInput}
-                onSave={savePositive}
-                onCancel={() => setIsEditingPositive(false)}
-                saving={savingPositive}
-              />
-            ) : positivePercentage !== null ? (
-              `${positivePercentage}%`
-            ) : (
-              "—"
-            )
-          }
-          sub={positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet"}
-        >
-          {onUpdateScope && !isEditingPositive && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
-        </Kpi>
-      </div>
+      <TabsPrimitive.Root value={activeTab} onValueChange={setTab}>
+        {/* Underline tabs: a second level under the page's pill tabs */}
+        <TabsPrimitive.List aria-label="Scorecard view" className="mb-5 flex gap-6 border-b">
+          {tabs.map((t) => (
+            <TabsPrimitive.Trigger
+              key={t.value}
+              value={t.value}
+              className="-mb-px inline-flex items-center gap-2 border-b-2 border-transparent pb-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:font-semibold data-[state=active]:text-foreground"
+            >
+              {t.dot && <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", t.dot)} />}
+              {t.label}
+              {t.alerts > 0 && (
+                <span className="rounded-full bg-destructive/10 px-1.5 text-[11px] font-semibold tabular-nums text-destructive" title={`${t.alerts} metric${t.alerts === 1 ? "" : "s"} off target`}>
+                  {t.alerts}
+                </span>
+              )}
+            </TabsPrimitive.Trigger>
+          ))}
+        </TabsPrimitive.List>
 
-      {/* Scorecard table — every numeric column right-aligned on one line */}
-      <div className="overflow-x-auto rounded-2xl border bg-card/80">
-        <table className="w-full min-w-[880px] table-fixed text-sm tabular-nums">
-          <colgroup>
-            <col className="w-[24%]" />
-            <col className="w-[12%]" />
-            <col className="w-[12%]" />
-            <col className="w-[13%]" />
-            <col className="w-[14%]" />
-            <col className="w-[11%]" />
-            <col className="w-[14%]" />
-          </colgroup>
-          <thead>
-            <tr className="border-b bg-foreground/[0.03] text-[11px] uppercase tracking-wider text-muted-foreground">
-              <th scope="col" className="px-5 py-3 text-left font-semibold">Metric</th>
-              <th scope="col" className="px-5 py-3 text-right font-semibold">Monthly target</th>
-              <th scope="col" className="px-5 py-3 text-right font-semibold">MTD target</th>
-              <th scope="col" className="px-5 py-3 text-right font-semibold">MTD actual</th>
-              <th scope="col" className="px-5 py-3 text-left font-semibold">Pace</th>
-              <th scope="col" className="px-5 py-3 text-right font-semibold">Over / Under</th>
-              <th scope="col" className="px-5 py-3 text-left font-semibold">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr
-                key={r.metric}
-                className={cn(
-                  "transition-colors hover:bg-foreground/[0.025]",
-                  i > 0 && (r.sub ? "border-t border-dashed border-foreground/[0.06]" : "border-t"),
-                  r.sub ? "h-11 bg-foreground/[0.015]" : "h-14",
-                )}
-              >
-                <th scope="row" className={cn("px-5 text-left align-middle font-normal", r.sub && "pl-10")}>
-                  <div className="flex min-w-0 items-baseline gap-2">
-                    <span className={cn("shrink-0", r.sub ? "text-[13px] font-medium text-foreground/80" : "font-semibold")}>{r.metric}</span>
-                    <span className="truncate text-xs text-muted-foreground" title={r.hint}>{r.hint}</span>
-                  </div>
-                </th>
-                <td className="px-5 text-right align-middle text-muted-foreground">{r.target}</td>
-                <td className="px-5 text-right align-middle">{r.mtdTarget}</td>
-                <td className={cn("px-5 text-right align-middle font-semibold", r.sub ? "text-[13px]" : "text-[15px]")}>
-                  <div className="flex items-center justify-end">{r.actual}</div>
-                </td>
-                <td className="px-5 align-middle">{r.pace && <PaceBar {...r.pace} />}</td>
-                <td className={cn("px-5 text-right align-middle font-semibold", TONE_TEXT[r.tone])}>{r.diff}</td>
-                <td className="px-5 align-middle">
-                  <StatusPill tone={r.tone}>{r.status}</StatusPill>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+        <TabsPrimitive.Content value="overview" className="focus-visible:outline-none">
+          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Kpi
+              label="Spend MTD · excl. GST"
+              value={formatCurrency(metrics.amountSpent)}
+              sub={
+                <>
+                  {budgetPct !== null ? `${budgetPct}% of ${formatCurrency(budgetMTDTarget)} MTD target · ` : ""}
+                  <span className={TONE_TEXT[budgetDiffVariant]}>{budgetDiffLabel}</span>
+                </>
+              }
+            />
+            <Kpi
+              label="Leads MTD"
+              value={metrics.totalLeads.toLocaleString()}
+              sub={
+                hasLeadTarget ? (
+                  <>
+                    {leadPct !== null ? `${leadPct}% of ${Math.round(leadMTDTarget)} MTD target · ` : ""}
+                    <span className={TONE_TEXT[leadDiffVariant]}>{leadDiffLabel}</span>
+                  </>
+                ) : (
+                  "No lead target set"
+                )
+              }
+            >
+              {platformStats.length > 1 && (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {platformStats.map((p) => `${p.label} ${p.leads}`).join(" · ")}
+                </span>
+              )}
+            </Kpi>
+            <Kpi
+              label="CPL MTD"
+              value={cplMTD !== null ? formatCurrency(cplMTD) : "—"}
+              tone={cplMTDVariant}
+              sub={cplMTDTarget !== null ? `Target ${formatCurrency(cplMTDTarget)} · ${cplMTDLabel}` : cplMTDLabel}
+            />
+            <Kpi
+              label="Positive %"
+              value={
+                isEditingPositive ? (
+                  <InlineEdit
+                    label="Positive percentage"
+                    max={100}
+                    value={positiveInput}
+                    onChange={setPositiveInput}
+                    onSave={savePositive}
+                    onCancel={() => setIsEditingPositive(false)}
+                    saving={savingPositive}
+                  />
+                ) : positivePercentage !== null ? (
+                  `${positivePercentage}%`
+                ) : (
+                  "—"
+                )
+              }
+              sub={positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet"}
+            >
+              {onUpdateScope && !isEditingPositive && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
+            </Kpi>
+          </div>
+          {renderTable(overviewRows)}
+        </TabsPrimitive.Content>
+
+        {platformStats.map((p, idx) => {
+          const budgetRow = platformBudgetRows[idx];
+          const leadRow = platformLeadRows[idx];
+          const cplRow = platformCplRows[idx];
+          const spendPct = p.budgetMTD > 0 ? Math.round((p.spend / p.budgetMTD) * 100) : null;
+          const leadPctP = p.leadMTD > 0 ? Math.round((p.leads / p.leadMTD) * 100) : null;
+          return (
+            <TabsPrimitive.Content key={p.key} value={p.key} className="focus-visible:outline-none">
+              <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Kpi
+                  label="Spend MTD · excl. GST"
+                  value={formatCurrency(p.spend)}
+                  sub={
+                    <>
+                      {spendPct !== null ? `${spendPct}% of ${formatCurrency(p.budgetMTD)} MTD target · ` : ""}
+                      <span className={TONE_TEXT[budgetRow.tone]}>{budgetRow.status}</span>
+                    </>
+                  }
+                />
+                <Kpi
+                  label="Leads MTD"
+                  value={p.leads.toLocaleString()}
+                  sub={
+                    p.leadTarget > 0 ? (
+                      <>
+                        {leadPctP !== null ? `${leadPctP}% of ${Math.round(p.leadMTD)} MTD target · ` : ""}
+                        <span className={TONE_TEXT[leadRow.tone]}>{leadRow.status}</span>
+                      </>
+                    ) : (
+                      "No lead target set"
+                    )
+                  }
+                />
+                <Kpi
+                  label="CPL MTD"
+                  value={p.cpl !== null ? formatCurrency(p.cpl) : "—"}
+                  tone={cplRow.tone}
+                  sub={p.cplTarget !== null ? `Target ${formatCurrency(p.cplTarget)} · ${cplRow.status}` : cplRow.status}
+                />
+                <Kpi
+                  label="Share of budget"
+                  value={p.share !== null ? `${p.share}%` : "—"}
+                  sub={p.budget > 0 ? `${formatCurrency(p.budget)} of ${formatCurrency(client.scope.totalScope)}` : "No budget set"}
+                />
+              </div>
+              {renderTable([budgetRow, leadRow, cplRow])}
+            </TabsPrimitive.Content>
+          );
+        })}
+      </TabsPrimitive.Root>
     </section>
   );
 };
