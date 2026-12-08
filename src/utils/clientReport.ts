@@ -87,15 +87,22 @@ type Style = { font: string; size: number; title: number; sub: number; section: 
 const CALIBRI: Style = { font: "Calibri", size: 12, title: 12, sub: 12, section: 12, note: 12 };
 const ARIAL: Style = { font: "Arial", size: 10, title: 16, sub: 11, section: 11, note: 9 };
 
+// Indian digit grouping (₹4,63,981; 1,00,00,000). Excel number formats allow
+// two conditions, so crores and lakhs get their own sections; numbers under a
+// lakh use ordinary grouping, which is the same there. Negatives of a lakh or
+// more (only possible in the reconciliation differences) fall back to western
+// grouping, e.g. -100,000.
+const indian = (prefix: string, dec: string) =>
+  `[>=10000000]${prefix}##\\,##\\,##\\,##0${dec};[>=100000]${prefix}##\\,##\\,##0${dec};${prefix}#,##0${dec}`;
 const FMT = {
-  inr0: '"₹"#,##0',
-  inr2: '"₹"#,##0.00',
-  int: "#,##0",
+  inr0: indian('"₹"', ""),
+  inr2: indian('"₹"', ".00"),
+  int: indian("", ""),
   dec2: "#,##0.00",
   pct: "0.0%",
   pctSigned: "+0.0%;-0.0%;0.0%",
 };
-const inrText = (v: number) => `₹${Math.round(v).toLocaleString("en-US")}`;
+const inrText = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
 const pctText = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 const fill = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
