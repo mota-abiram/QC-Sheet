@@ -271,6 +271,7 @@ export type Database = {
           name: string
           poc: string
           sheet_column_mappings: Json | null
+          spendflow_name: string | null
           updated_at: string
           whatsapp_group_id: string | null
         }
@@ -292,6 +293,7 @@ export type Database = {
           name: string
           poc: string
           sheet_column_mappings?: Json | null
+          spendflow_name?: string | null
           updated_at?: string
           whatsapp_group_id?: string | null
         }
@@ -313,6 +315,7 @@ export type Database = {
           name?: string
           poc?: string
           sheet_column_mappings?: Json | null
+          spendflow_name?: string | null
           updated_at?: string
           whatsapp_group_id?: string | null
         }

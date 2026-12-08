@@ -123,7 +123,9 @@ export const useFundsRunway = (
   googleAdsCustomerId?: string,
   metaAdAccountId?: string,
   name?: string,
-  displayName?: string
+  displayName?: string,
+  /** Client name in SpendFlow, when it differs from ours. */
+  spendflowName?: string
 ): FundsRunway | null => {
   const [runway, setRunway] = useState<FundsRunway | null>(null);
 
@@ -131,15 +133,15 @@ export const useFundsRunway = (
     const google = digits(googleAdsCustomerId);
     const meta = digits(metaAdAccountId);
 
-    if (!google && !meta && !name && !displayName) {
+    if (!google && !meta && !name && !displayName && !spendflowName) {
       setRunway(null);
       return;
     }
 
     let cancelled = false;
 
-    Promise.all([fetchRunway(), hashName(name), hashName(displayName)])
-      .then(([data, hashedName, hashedDisplayName]) => {
+    Promise.all([fetchRunway(), hashName(name), hashName(displayName), hashName(spendflowName)])
+      .then(([data, hashedName, hashedDisplayName, hashedSpendflowName]) => {
         if (cancelled) return;
 
         // Google customer IDs are one-to-one with a funds-tracker client, but
@@ -152,7 +154,7 @@ export const useFundsRunway = (
         const byMeta = meta
           ? data.clients.filter((c) => c.metaAdAccountIds.includes(meta))
           : [];
-        const hashes = [hashedName, hashedDisplayName].filter(Boolean);
+        const hashes = [hashedSpendflowName, hashedName, hashedDisplayName].filter(Boolean);
         const byName = data.clients.filter(
           (c) => c.nameHash && hashes.includes(c.nameHash)
         );
@@ -179,7 +181,7 @@ export const useFundsRunway = (
     return () => {
       cancelled = true;
     };
-  }, [googleAdsCustomerId, metaAdAccountId, name, displayName]);
+  }, [googleAdsCustomerId, metaAdAccountId, name, displayName, spendflowName]);
 
   return runway;
 };

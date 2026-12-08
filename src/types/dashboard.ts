@@ -75,6 +75,8 @@ export interface Client {
   googleAdsCustomerId?: string;
   googleAdsLoginCustomerId?: string;
   metaAdAccountId?: string;
+  /** Client name in SpendFlow (the funds tracker), when it differs from ours. */
+  spendflowName?: string;
   metaTokenIndex?: number;
   gaPropertyId?: string;
   clientType?: ClientType;

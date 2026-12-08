@@ -27,7 +27,7 @@ export const budgetTrackerClientUrl = (client: Client, tab: "google" | "meta"): 
   const url = new URL("open", BUDGET_TRACKER_URL);
   if (client.googleAdsCustomerId) url.searchParams.set("google", client.googleAdsCustomerId);
   if (client.metaAdAccountId) url.searchParams.set("meta", client.metaAdAccountId);
-  for (const name of new Set([client.name, client.displayName].filter(Boolean))) {
+  for (const name of new Set([client.spendflowName, client.name, client.displayName].filter(Boolean))) {
     url.searchParams.append("name", name);
   }
   url.searchParams.set("tab", tab);
@@ -99,7 +99,8 @@ export const ClientHeader = ({
     client.googleAdsCustomerId,
     client.metaAdAccountId,
     client.name,
-    client.displayName
+    client.displayName,
+    client.spendflowName
   );
   const [isEditingRating, setIsEditingRating] = useState(false);
   const [clientSearch, setClientSearch] = useState("");

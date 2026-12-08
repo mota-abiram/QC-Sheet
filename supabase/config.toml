@@ -35,3 +35,6 @@ verify_jwt = false
 
 [functions.fetch-meta-creatives]
 verify_jwt = false
+
+[functions.client-funds]
+verify_jwt = false

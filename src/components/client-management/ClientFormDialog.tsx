@@ -113,6 +113,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsCustomerId: "",
       googleAdsLoginCustomerId: "",
       metaAdAccountId: "",
+      spendflowName: "",
       metaTokenIndex: undefined,
       gaPropertyId: "",
       googleSheetsApiKey: "",
@@ -258,6 +259,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           googleAdsCustomerId: client.googleAdsCustomerId || "",
           googleAdsLoginCustomerId: client.googleAdsLoginCustomerId || "",
           metaAdAccountId: client.metaAdAccountId || "",
+          spendflowName: client.spendflowName || "",
           metaTokenIndex: client.metaTokenIndex,
           gaPropertyId: client.gaPropertyId || "",
           googleSheetsApiKey: "",
@@ -287,6 +289,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         googleAdsCustomerId: "",
         googleAdsLoginCustomerId: "",
         metaAdAccountId: "",
+        spendflowName: "",
         metaTokenIndex: undefined,
         gaPropertyId: "",
         googleSheetsApiKey: "",
@@ -333,6 +336,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsCustomerId: data.googleAdsCustomerId?.replace(/-/g, "").trim() || undefined,
       googleAdsLoginCustomerId: data.googleAdsLoginCustomerId?.replace(/\D/g, "").trim() || undefined,
       metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
+      spendflowName: data.spendflowName?.trim() || undefined,
       metaTokenIndex: data.metaTokenIndex === undefined || data.metaTokenIndex === ""
         ? undefined
         : Number(data.metaTokenIndex),
@@ -688,6 +692,15 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                       </p>
                     </>
                   )}
+                </div>
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="spendflowName">SpendFlow client name (Optional)</Label>
+                  <Input id="spendflowName" {...register("spendflowName")} placeholder="e.g. Nifty" />
+                  <p className="text-xs text-muted-foreground">
+                    Only needed when this client has a different name in SpendFlow. Links its ad funds
+                    without changing where its data comes from.
+                  </p>
                 </div>
 
                 <div className="space-y-2 col-span-2">
