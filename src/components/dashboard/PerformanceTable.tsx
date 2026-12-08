@@ -139,20 +139,46 @@ export const PerformanceTable = ({ dailyPerformance, clientName, scope }: Perfor
     null,
   );
 
-  const th = "px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap";
-  const td = "px-3 py-2.5 text-right tabular-nums whitespace-nowrap";
-  const groupStart = "border-l border-border/60";
-  const totalBg = "bg-foreground/[0.03]";
-
   const money = (v: number) => formatCurrency(v);
-  const cplCell = (spend: number, leads: number, target?: number) => {
+  const cplValue = (spend: number, leads: number, target?: number, big = false) => {
     const v = cpl(spend, leads);
     return (
-      <span className={cn("font-medium", cplClass(v, target))} title={cplTitle(v, target)}>
+      <span className={cn(big ? "font-semibold" : "font-medium", cplClass(v, target))} title={cplTitle(v, target)}>
         {v ? money(v) : "—"}
       </span>
     );
   };
+
+  // Spend · leads · CPL for one platform, as a compact row inside a card.
+  const platformRow = (key: "google" | "meta", spend: number, leads: number, target?: number) => (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 text-xs tabular-nums">
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", PLATFORM_DOT[key])} />
+        <span className="truncate">{PLATFORM_LABEL[key].replace(" Ads", "")}</span>
+      </span>
+      <span className="text-right">{money(spend)}</span>
+      <span className="w-14 text-right">{leads} leads</span>
+      <span className="w-16 text-right">{cplValue(spend, leads, target)}</span>
+    </div>
+  );
+
+  // Headline figures shared by the day cards and the month-to-date card.
+  const headline = (spend: number, leads: number) => (
+    <dl className="mt-3 grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.2fr)] gap-2 tabular-nums">
+      <div className="min-w-0">
+        <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Spend</dt>
+        <dd className="truncate font-display text-lg font-bold">{money(spend)}</dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Leads</dt>
+        <dd className="font-display text-lg font-bold">{leads}</dd>
+      </div>
+      <div className="min-w-0 text-right">
+        <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">CPL</dt>
+        <dd className="truncate font-display text-lg">{cplValue(spend, leads, scope?.averageCPL, true)}</dd>
+      </div>
+    </dl>
+  );
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
@@ -173,106 +199,68 @@ export const PerformanceTable = ({ dailyPerformance, clientName, scope }: Perfor
         </div>
 
         <CollapsibleContent>
-          <div className="mt-5 max-h-[560px] overflow-auto rounded-2xl border bg-card/60">
-            <table className="w-full min-w-[1000px] border-collapse text-sm">
-              <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_hsl(var(--border))]">
-                <tr>
-                  <th rowSpan={2} scope="col" className={cn(th, "text-left align-bottom")}>Date</th>
-                  {(["google", "meta"] as const).map((k) => (
-                    <th key={k} colSpan={3} scope="colgroup" className={cn("px-3 pt-3 pb-1 text-left text-xs font-semibold", groupStart)}>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", PLATFORM_DOT[k])} />
-                        {PLATFORM_LABEL[k]}
-                      </span>
-                    </th>
-                  ))}
-                  <th colSpan={3} scope="colgroup" className={cn("px-3 pt-3 pb-1 text-left text-xs font-semibold", groupStart, totalBg)}>
-                    Total
-                  </th>
-                  <th rowSpan={2} scope="col" className={cn(th, "align-bottom")}>
-                    <span className="sr-only">Report</span>
-                  </th>
-                </tr>
-                <tr>
-                  {[0, 1, 2].map((g) =>
-                    ["Spend", "Leads", "CPL"].map((h, i) => (
-                      <th key={`${g}-${h}`} scope="col" className={cn(th, i === 0 && groupStart, g === 2 && totalBg)}>
-                        {h}
-                      </th>
-                    )),
+          <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {withData.length > 0 && (
+              <li className="flex min-w-0 flex-col rounded-2xl border border-primary/40 bg-primary/[0.06] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">Month to date</h3>
+                  <span className="text-xs text-muted-foreground">{withData.length} days</span>
+                </div>
+                {headline(totals.gs + totals.ms, totals.gl + totals.ml)}
+                <div className="mt-auto space-y-1.5 border-t pt-3">
+                  {platformRow("google", totals.gs, totals.gl, scope?.googleCPL)}
+                  {platformRow("meta", totals.ms, totals.ml, scope?.metaCPL)}
+                </div>
+              </li>
+            )}
+            {rows.map((day) => {
+              const d = shortDate(day.date);
+              const has = hasData(day);
+              const isBest = best?.date === day.date;
+              return (
+                <li
+                  key={day.date}
+                  className={cn(
+                    "group flex min-w-0 flex-col rounded-2xl border p-4 transition-colors",
+                    has ? "bg-card/80 hover:bg-card" : "border-dashed bg-transparent",
                   )}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((day) => {
-                  const d = shortDate(day.date);
-                  const has = hasData(day);
-                  const ts = day.googleSpend + day.metaSpend;
-                  const tl = day.googleLeads + day.metaLeads;
-                  const isBest = best?.date === day.date;
-                  return (
-                    <tr key={day.date} className="group border-t border-border/60 transition-colors hover:bg-foreground/[0.025]">
-                      <th scope="row" className="px-3 py-2.5 text-left font-normal whitespace-nowrap">
-                        <span className="font-medium tabular-nums">{d.day}</span>
-                        <span className={cn("ml-2 text-xs", d.weekend ? "text-primary" : "text-muted-foreground")}>{d.weekday}</span>
-                        {isBest && (
-                          <span className="ml-2 rounded-full bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success">Best day</span>
-                        )}
-                      </th>
-                      {has ? (
-                        <>
-                          <td className={cn(td, groupStart)}>{money(day.googleSpend)}</td>
-                          <td className={td}>{day.googleLeads}</td>
-                          <td className={td}>{cplCell(day.googleSpend, day.googleLeads, scope?.googleCPL)}</td>
-                          <td className={cn(td, groupStart)}>{money(day.metaSpend)}</td>
-                          <td className={td}>{day.metaLeads}</td>
-                          <td className={td}>{cplCell(day.metaSpend, day.metaLeads, scope?.metaCPL)}</td>
-                          <td className={cn(td, groupStart, totalBg, "font-semibold")}>{money(ts)}</td>
-                          <td className={cn(td, totalBg, "font-semibold")}>{tl}</td>
-                          <td className={cn(td, totalBg)}>{cplCell(ts, tl, scope?.averageCPL)}</td>
-                        </>
-                      ) : (
-                        <td colSpan={9} className={cn("px-3 py-2.5 text-center text-xs text-muted-foreground", groupStart)}>
-                          No data entered for this day
-                        </td>
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm font-semibold tabular-nums">
+                      {d.day}
+                      <span className={cn("text-xs font-normal", d.weekend ? "text-primary" : "text-muted-foreground")}>{d.weekday}</span>
+                      {isBest && (
+                        <span className="rounded-full bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success">Best day</span>
                       )}
-                      <td className="px-2 py-1.5 text-right">
-                        {has && (
-                          <div className="flex items-center justify-end gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleCopy(day)} title="Copy report text" aria-label={`Copy report for ${d.day}`}>
-                              {copiedDate === day.date ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
-                            </Button>
-                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleShare(day)} title="Share on WhatsApp" aria-label={`Share report for ${d.day} on WhatsApp`}>
-                              <Share2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              {withData.length > 0 && (
-                <tfoot className="sticky bottom-0 bg-card shadow-[0_-1px_0_hsl(var(--border))]">
-                  <tr className="font-semibold">
-                    <th scope="row" className="px-3 py-3 text-left">Month to date</th>
-                    <td className={cn(td, groupStart)}>{money(totals.gs)}</td>
-                    <td className={td}>{totals.gl}</td>
-                    <td className={td}>{cplCell(totals.gs, totals.gl, scope?.googleCPL)}</td>
-                    <td className={cn(td, groupStart)}>{money(totals.ms)}</td>
-                    <td className={td}>{totals.ml}</td>
-                    <td className={td}>{cplCell(totals.ms, totals.ml, scope?.metaCPL)}</td>
-                    <td className={cn(td, groupStart, totalBg)}>{money(totals.gs + totals.ms)}</td>
-                    <td className={cn(td, totalBg)}>{totals.gl + totals.ml}</td>
-                    <td className={cn(td, totalBg)}>{cplCell(totals.gs + totals.ms, totals.gl + totals.ml, scope?.averageCPL)}</td>
-                    <td />
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
+                    </h3>
+                    {has && (
+                      <div className="-mr-1.5 -mt-1.5 flex shrink-0 items-center opacity-60 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleCopy(day)} title="Copy report text" aria-label={`Copy report for ${d.day}`}>
+                          {copiedDate === day.date ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleShare(day)} title="Share on WhatsApp" aria-label={`Share report for ${d.day} on WhatsApp`}>
+                          <Share2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  {has ? (
+                    <>
+                      {headline(day.googleSpend + day.metaSpend, day.googleLeads + day.metaLeads)}
+                      <div className="mt-auto space-y-1.5 border-t pt-3">
+                        {platformRow("google", day.googleSpend, day.googleLeads, scope?.googleCPL)}
+                        {platformRow("meta", day.metaSpend, day.metaLeads, scope?.metaCPL)}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="flex flex-1 items-center justify-center py-6 text-xs text-muted-foreground">No data entered for this day</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
           {scope && (
-            <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span>CPL against target:</span>
               <span className="text-success">● on target</span>
               <span className="text-warning">● up to 15% above</span>
