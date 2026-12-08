@@ -12,6 +12,11 @@
 
 import jsPDF from "jspdf";
 import autoTable, { type CellHookData } from "jspdf-autotable";
+import type { GoogleCampaign, MetaCampaign } from "./clientReport";
+import { wilson } from "./wilson";
+
+type Side<T> = T | { error: string } | null;
+const hasData = <T extends object>(s: Side<T>): s is T => !!s && !("error" in s);
 
 export interface PdfReportInput {
   clientName: string;
@@ -41,6 +46,17 @@ export interface PdfReportInput {
     notes: string | null;
   }[];
   activities: { name: string; target: number; entries: { date: string; count: number }[] }[];
+  /** Project details shown under the title. */
+  client?: { location?: string | null; configuration?: string | null };
+  /** Positive leads per channel from weekly meetings; null when none were entered. */
+  positive?: { meta: number | null; google: number | null };
+  /** Site visits entered for the month as a whole; overrides the weekly sum. */
+  siteVisitsOverride?: number | null;
+  /** Ad accounts and campaign-level numbers (the campaign-report function). */
+  google?: Side<{ accountId: string; accountName: string; currency: string; campaigns: GoogleCampaign[] }>;
+  meta?: Side<{ accountId: string; accountName: string; businessName: string; currency: string; campaigns: MetaCampaign[] }>;
+  /** Written by the account manager in the download dialog; generated when empty. */
+  analysis?: { takeaways: string[]; nextSteps: string[] };
 }
 
 export interface PdfAssets {
@@ -100,10 +116,11 @@ const shareOf = (monthly: number, from: number, to: number, dim: number) =>
 
 export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): jsPDF {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  const W = doc.internal.pageSize.getWidth();
-  const H = doc.internal.pageSize.getHeight();
+  // Page size changes on landscape pages (the campaign tables)
+  let W = doc.internal.pageSize.getWidth();
+  let H = doc.internal.pageSize.getHeight();
   const M = 14; // page margin
-  const CW = W - 2 * M; // content width
+  let CW = W - 2 * M; // content width
 
   // ── Fonts ──────────────────────────────────────────────────────────────
   const hasFonts = !!assets.fonts;
@@ -173,14 +190,16 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
     const l = ds.reduce((t, d) => t + d.googleLeads + d.metaLeads, 0);
     return { ...w, spend: s, leads: l, started: !isFuture && (!isCurrent || w.from <= Math.max(elapsed, today.getDate())), m: meetingFor(w.n) };
   });
-  const siteVisits = input.weekly.reduce((t, w) => t + (w.siteVisits || 0), 0);
+  const siteVisits = input.siteVisitsOverride ?? input.weekly.reduce((t, w) => t + (w.siteVisits || 0), 0);
   const svSpend = weekNums.filter((w) => (w.m?.siteVisits || 0) > 0).reduce((t, w) => t + w.spend, 0);
-  const costPerSv = siteVisits && svSpend ? svSpend / siteVisits : null;
+  // A month-level site-visit count covers all spend; weekly counts only the weeks that recorded visits
+  const costPerSv = !siteVisits ? null : input.siteVisitsOverride != null ? spend / siteVisits : svSpend ? svSpend / siteVisits : null;
+  const posTotal = input.positive && (input.positive.meta !== null || input.positive.google !== null) ? (input.positive.meta ?? 0) + (input.positive.google ?? 0) : null;
   const q = weekNums.reduce(
     (a, w) => (w.m?.quality != null && w.leads > 0 ? { pos: a.pos + (w.m.quality * w.leads) / 100, l: a.l + w.leads } : a),
     { pos: 0, l: 0 },
   );
-  const quality = q.l ? (q.pos / q.l) * 100 : null;
+  const quality = posTotal !== null && leads > 0 ? (posTotal / leads) * 100 : q.l ? (q.pos / q.l) * 100 : null;
   const daysLeft = dim - elapsed;
 
   // Status of a count goal against the share of the month gone
@@ -223,8 +242,11 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
   };
 
   let y = 0;
-  const newPage = () => {
-    doc.addPage();
+  const newPage = (orientation: "portrait" | "landscape" = "portrait") => {
+    doc.addPage("a4", orientation);
+    W = doc.internal.pageSize.getWidth();
+    H = doc.internal.pageSize.getHeight();
+    CW = W - 2 * M;
     // Running header on continuation pages
     text(input.clientName, M, 11, { size: 8, kind: "semibold", color: C.body });
     text(`Monthly Performance Report · ${MONTHS[month - 1]} ${year}`, W - M, 11, { size: 8, color: C.muted, align: "right" });
@@ -279,6 +301,30 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
   text(periodTxt, titleX, y + 17.5, { size: 8.5, color: C.body });
   text(`Prepared ${today.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}`, W - M, y + 17.5, { size: 7.5, color: C.muted, align: "right" });
   y += 22;
+  // Project and ad-account details, as on the sheet's summary tab
+  const fmtGoogleId = (id: string) => (/^\d{10}$/.test(id) ? `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : id);
+  const details: [string, string][] = [];
+  if (input.client?.location) details.push(["Location", input.client.location]);
+  if (input.client?.configuration) details.push(["Configuration", input.client.configuration]);
+  if (input.meta && hasData(input.meta))
+    details.push(["Meta business account", `${input.meta.businessName ? `${input.meta.businessName} · ` : ""}${input.meta.accountName} (act_${input.meta.accountId.replace(/^act_/, "")})`]);
+  if (input.google && hasData(input.google)) details.push(["Google Ads account", `${input.google.accountName} (${fmtGoogleId(input.google.accountId)})`]);
+  if (details.length) {
+    doc.setDrawColor(...C.line);
+    doc.setLineWidth(0.25);
+    doc.line(M, y, W - M, y);
+    const colW = CW / details.length;
+    let rowH = 0;
+    details.forEach(([k, v], i) => {
+      label(k, M + i * colW, y + 5.5);
+      font("regular");
+      doc.setFontSize(7.8);
+      const lines = doc.splitTextToSize(v, colW - 4) as string[];
+      text(lines.join("\n"), M + i * colW, y + 9.6, { size: 7.8, color: C.ink });
+      rowH = Math.max(rowH, 9.6 + (lines.length - 1) * 3.4);
+    });
+    y += rowH + 4;
+  }
   doc.setDrawColor(...C.line);
   doc.setLineWidth(0.25);
   doc.line(M, y, W - M, y);
@@ -377,7 +423,7 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
         pct: quality,
         tick: qTarget || null,
         color: quality !== null && qTarget ? TONE[quality >= qTarget ? "good" : quality >= qTarget - 5 ? "warn" : "bad"].fg : C.gold,
-        note: quality !== null ? `From ${input.weekly.filter((w) => w.quality != null).length} weekly meeting(s)` : "Add positive leads in weekly meetings",
+        note: posTotal !== null && leads > 0 ? `${num(posTotal)} positive of ${num(leads)} leads` : quality !== null ? `From ${input.weekly.filter((w) => w.quality != null).length} weekly meeting(s)` : "Add positive leads in weekly meetings",
       },
     ];
     const gap = 4;
@@ -560,6 +606,335 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
       const end = chart(M + chartW + 6, "Spend per day", (d) => [d.googleSpend, d.metaSpend], compact);
       y = end + 8;
     }
+  }
+
+  // ── Shared numbers for the sheet-style sections ───────────────────────
+  const finalY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
+  const div = (a: number, b: number) => (b > 0 ? a / b : null);
+  const pm = input.positive?.meta ?? null;
+  const pg = input.positive?.google ?? null;
+  const pAll = pm === null && pg === null ? null : (pm ?? 0) + (pg ?? 0);
+  const fmtOr = (v: number | null | undefined, f: (n: number) => string) => (v === null || v === undefined || !isFinite(v) ? "—" : f(v));
+  const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
+  const humanize = (t: string) =>
+    t
+      .toLowerCase()
+      .split("_")
+      .filter(Boolean)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(" ");
+  const META_RESULT: Record<string, string> = {
+    OUTCOME_LEADS: "Leads",
+    LEAD_GENERATION: "Leads",
+    OUTCOME_TRAFFIC: "Traffic",
+    LINK_CLICKS: "Link clicks",
+    OUTCOME_AWARENESS: "Awareness",
+    OUTCOME_ENGAGEMENT: "Engagement",
+    OUTCOME_SALES: "Sales",
+    CONVERSIONS: "Conversions",
+  };
+  const daysInPeriod = Math.max(1, elapsed || dim);
+  const metaData = input.meta && hasData(input.meta) ? input.meta : null;
+  const googleData = input.google && hasData(input.google) ? input.google : null;
+  const metaTot = metaData?.campaigns.reduce(
+    (t, c) => ({ budget: t.budget + c.dailyBudget, spend: t.spend + c.spend, imp: t.imp + c.impressions, clicks: t.clicks + c.linkClicks, leads: t.leads + c.leads }),
+    { budget: 0, spend: 0, imp: 0, clicks: 0, leads: 0 },
+  );
+  const gTot = googleData?.campaigns.reduce(
+    (t, c) => ({ budget: t.budget + c.dailyBudget, cost: t.cost + c.cost, imp: t.imp + c.impressions, clicks: t.clicks + c.clicks, conv: t.conv + c.conversions, inv: t.inv + c.invalidClicks }),
+    { budget: 0, cost: 0, imp: 0, clicks: 0, conv: 0, inv: 0 },
+  );
+  const acctCpa = gTot ? div(gTot.cost, gTot.conv) : null;
+  const plainTable = {
+    theme: "plain" as const,
+    styles: { font: TABLE_FONT, fontSize: 7.8, cellPadding: { top: 2.2, bottom: 2.2, left: 2.4, right: 2.4 }, textColor: C.body, valign: "middle" as const },
+    headStyles: { fontStyle: "bold" as const, fontSize: 6.6, textColor: C.muted, fillColor: C.soft },
+    footStyles: { fontStyle: "bold" as const, textColor: C.ink, fillColor: C.goldTint },
+  };
+  const rowRule = (d: CellHookData) => {
+    if (d.section !== "body") return;
+    doc.setDrawColor(...C.line);
+    doc.setLineWidth(0.2);
+    doc.line(d.cell.x, d.cell.y + d.cell.height, d.cell.x + d.cell.width, d.cell.y + d.cell.height);
+  };
+  const note = (s: string) => {
+    font("regular");
+    doc.setFontSize(7);
+    const lines = doc.splitTextToSize(s, CW) as string[];
+    ensure(lines.length * 3.2 + 2);
+    text(lines.join("\n"), M, y, { size: 7, color: C.muted });
+    y += lines.length * 3.2 + 1.5;
+  };
+
+  // ── Channel summary (sheet: Overall Monthly Summary) ──────────────────
+  if (input.sections.includes("channels")) {
+    section("Channel summary", "Meta Ads, Google Ads and combined", 70);
+    const rows: [string, number | null, number | null, number | null, (n: number) => string][] = [
+      ["Amount spent", mSpend, gSpend, spend, inr],
+      ["Leads", mLeads, gLeads, leads, num],
+      ["Cost per lead", div(mSpend, mLeads), div(gSpend, gLeads), div(spend, leads), inr],
+      ["Positive leads", pm, pg, pAll, num],
+      ["Positive rate", pm !== null ? div(pm, mLeads) : null, pg !== null ? div(pg, gLeads) : null, pAll !== null ? div(pAll, leads) : null, pct1],
+      ["Cost per positive lead", pm ? div(mSpend, pm) : null, pg ? div(gSpend, pg) : null, pAll ? div(spend, pAll) : null, inr],
+      ["Site visits", null, null, siteVisits || null, num],
+      ["Cost per site visit", null, null, siteVisits ? div(spend, siteVisits) : null, inr],
+      ["Positive lead to site visit", null, null, siteVisits && pAll ? div(siteVisits, pAll) : null, pct1],
+    ];
+    autoTable(doc, {
+      ...plainTable,
+      startY: y,
+      margin: { left: M, right: M, top: 22 },
+      head: [["Metric", "Meta Ads", "Google Ads", "Combined"]],
+      body: rows.map(([l, a, b, c, f]) => [l, fmtOr(a, f), fmtOr(b, f), fmtOr(c, f)]),
+      columnStyles: { 0: { textColor: C.ink, cellWidth: 62 }, 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right", fontStyle: "bold", textColor: C.ink } },
+      didParseCell: (d) => {
+        if (d.section === "head" && d.column.index > 0) d.cell.styles.halign = "right";
+        if (d.section === "head" && d.column.index === 1) d.cell.styles.textColor = C.meta;
+        if (d.section === "head" && d.column.index === 2) d.cell.styles.textColor = C.google;
+      },
+      didDrawCell: rowRule,
+    });
+    y = finalY() + 4;
+    note("Site visits are recorded for the project as a whole, not per channel. Positive leads come from the client's feedback in weekly meetings.");
+    y += 5;
+
+    section("Targets vs actual", undefined, 50);
+    const posRate = pAll !== null ? div(pAll, leads) : null;
+    const tRows: { label: string; target: string; actual: string; ach: number | null; better: "up" | "down" | null; diff?: string }[] = [
+      { label: "Budget", target: budget ? inr(budget) : "—", actual: inr(spend), ach: budget ? (spend / budget) * 100 : null, better: null },
+      { label: "Leads", target: leadsTarget ? num(leadsTarget) : "—", actual: num(leads), ach: leadsTarget ? (leads / leadsTarget) * 100 : null, better: "up" },
+      {
+        label: "Cost per lead",
+        target: cplTarget ? `${inr(cplTarget)}${cplImplied ? "*" : ""}` : "—",
+        actual: fmtOr(cpl, inr),
+        ach: null,
+        better: "down",
+        diff: cpl !== null && cplTarget ? `${cpl <= cplTarget ? "" : "+"}${Math.round(((cpl - cplTarget) / cplTarget) * 100)}% vs target` : undefined,
+      },
+      {
+        label: "Site visits",
+        target: scope?.siteVisitTarget ? num(scope.siteVisitTarget) : "—",
+        actual: num(siteVisits),
+        ach: scope?.siteVisitTarget ? (siteVisits / scope.siteVisitTarget) * 100 : null,
+        better: "up",
+      },
+      {
+        label: "Positive rate",
+        target: scope?.positiveTarget ? `${scope.positiveTarget}%` : "—",
+        actual: fmtOr(posRate, pct1),
+        ach: null,
+        better: "up",
+        diff: posRate !== null && scope?.positiveTarget ? `${posRate * 100 >= scope.positiveTarget ? "+" : ""}${(posRate * 100 - scope.positiveTarget).toFixed(1)} pts vs target` : undefined,
+      },
+    ];
+    autoTable(doc, {
+      ...plainTable,
+      startY: y,
+      margin: { left: M, right: M, top: 22 },
+      head: [["Metric", "Monthly target", "Actual", "Achievement", ""]],
+      body: tRows.map((r) => [r.label, r.target, r.actual, r.ach !== null ? pct(r.ach) : r.diff ?? "—", ""]),
+      columnStyles: { 0: { textColor: C.ink, cellWidth: 46 }, 1: { halign: "right" }, 2: { halign: "right", fontStyle: "bold", textColor: C.ink }, 3: { halign: "right" }, 4: { cellWidth: 52 } },
+      didParseCell: (d) => {
+        if (d.section === "head" && d.column.index > 0) d.cell.styles.halign = "right";
+        if (d.section === "body" && d.column.index === 3) {
+          const r = tRows[d.row.index];
+          const tone: Tone | null =
+            r.ach !== null && r.better === "up" ? paceStatus(r.ach).tone : r.diff ? (r.diff.startsWith("+") === (r.better === "up") ? "good" : "bad") : null;
+          if (tone) d.cell.styles.textColor = TONE[tone].fg;
+        }
+      },
+      didDrawCell: (d) => {
+        rowRule(d);
+        if (d.section === "body" && d.column.index === 4) {
+          const r = tRows[d.row.index];
+          if (r.ach !== null)
+            bar(d.cell.x + 4, d.cell.y + d.cell.height / 2 - 0.8, d.cell.width - 8, r.ach, r.better === null ? C.gold : TONE[paceStatus(r.ach).tone].fg, isCurrent ? expected : null);
+        }
+      },
+    });
+    y = finalY() + 4;
+    note(
+      `Achievement = actual ÷ monthly target${isCurrent ? "; the tick shows where the month should be by today" : ""}. For cost per lead and positive rate the two figures are compared directly.${cplImplied ? " *No cost-per-lead target is set, so the target shown is the budget ÷ the leads target." : ""}`,
+    );
+    y += 6;
+  }
+
+  // ── Lead quality & site visits (sheet: Quality Analysis) ──────────────
+  if (input.sections.includes("quality")) {
+    section("Lead quality by channel", "Positive leads from the client's feedback", 55);
+    const qRows: [string, number, number | null, RGB][] = [
+      ["Meta Ads", mLeads, pm, C.meta],
+      ["Google Ads", gLeads, pg, C.google],
+      ["Combined", leads, pAll, C.ink],
+    ];
+    if (pAll === null) {
+      note("No positive leads were entered in this month's weekly meetings, so lead quality can't be shown yet.");
+      y += 4;
+    } else {
+      const maxHigh = Math.max(
+        0.1,
+        ...qRows.map(([, n, p]) => (p !== null ? wilson(p, n)?.[1] ?? 0 : 0)),
+        scope?.positiveTarget ? scope.positiveTarget / 100 : 0,
+      );
+      const axisMax = Math.min(1, Math.ceil((maxHigh + 0.05) * 10) / 10);
+      autoTable(doc, {
+        ...plainTable,
+        startY: y,
+        margin: { left: M, right: M, top: 22 },
+        head: [["Channel", "Leads", "Positive", "Not positive", "Positive rate", "95% range", "Share of positives", `Range (0–${Math.round(axisMax * 100)}%)`]],
+        body: qRows.map(([l, n, p]) => {
+          const ci = p !== null ? wilson(p, n) : null;
+          return [
+            l,
+            num(n),
+            fmtOr(p, num),
+            p !== null ? num(n - p) : "—",
+            p !== null ? fmtOr(div(p, n), pct1) : "—",
+            ci ? `${pct1(ci[0])} – ${pct1(ci[1])}` : "—",
+            p !== null && pAll ? fmtOr(div(p, pAll), pct1) : "—",
+            "",
+          ];
+        }),
+        columnStyles: {
+          0: { textColor: C.ink, fontStyle: "bold", cellWidth: 24 },
+          1: { halign: "right" },
+          2: { halign: "right" },
+          3: { halign: "right" },
+          4: { halign: "right", fontStyle: "bold", textColor: C.ink },
+          5: { halign: "right", cellWidth: 28 },
+          6: { halign: "right" },
+          7: { cellWidth: 44 },
+        },
+        didParseCell: (d) => {
+          if (d.section === "head" && d.column.index > 0 && d.column.index < 7) d.cell.styles.halign = "right";
+          if (d.section === "body" && d.row.index === 2) d.cell.styles.fillColor = C.goldTint;
+        },
+        didDrawCell: (d) => {
+          rowRule(d);
+          if (d.section !== "body" || d.column.index !== 7) return;
+          const [, n, p, col] = qRows[d.row.index];
+          const ci = p !== null ? wilson(p, n) : null;
+          if (!ci || p === null) return;
+          const x0 = d.cell.x + 3;
+          const w = d.cell.width - 6;
+          const cy = d.cell.y + d.cell.height / 2;
+          const xs = (v: number) => x0 + (Math.min(v, axisMax) / axisMax) * w;
+          doc.setDrawColor(...C.track);
+          doc.setLineWidth(0.4);
+          doc.line(x0, cy, x0 + w, cy);
+          if (scope?.positiveTarget) {
+            doc.setFillColor(...C.faint);
+            doc.rect(xs(scope.positiveTarget / 100) - 0.15, cy - 2, 0.3, 4, "F");
+          }
+          doc.setDrawColor(...col);
+          doc.setLineWidth(1.1);
+          doc.line(xs(ci[0]), cy, xs(ci[1]), cy);
+          doc.setFillColor(...col);
+          doc.setDrawColor(255, 255, 255);
+          doc.setLineWidth(0.4);
+          doc.circle(xs(p / n), cy, 1.1, "FD");
+        },
+      });
+      y = finalY() + 4;
+      note(
+        `95% range (Wilson interval, z = 1.96): how far the positive rate could move by chance with this many leads. Where two channels' ranges overlap, the difference between them may not be real.${scope?.positiveTarget ? ` The grey mark is the ${scope.positiveTarget}% target.` : ""}`,
+      );
+      y += 5;
+    }
+
+    section("Site visits and conversion", undefined, 34);
+    const tiles: [string, string, string][] = [
+      ["Site visits", num(siteVisits), scope?.siteVisitTarget ? `Target ${num(scope.siteVisitTarget)}` : "No target set"],
+      ["Lead to site visit", fmtOr(siteVisits ? div(siteVisits, leads) : null, pct1), `${num(siteVisits)} of ${num(leads)} leads`],
+      ["Positive to site visit", fmtOr(siteVisits && pAll ? div(siteVisits, pAll) : null, pct1), pAll !== null ? `${num(siteVisits)} of ${num(pAll)} positive` : "Positive leads not entered"],
+      ["Cost per site visit", fmtOr(siteVisits ? div(spend, siteVisits) : null, inr), scope?.costPerSvTarget ? `Target ${inr(scope.costPerSvTarget)}` : "Spend ÷ site visits"],
+    ];
+    const tw = (CW - 3 * 3) / 4;
+    tiles.forEach(([k, v, sub], i) => {
+      const tx = M + i * (tw + 3);
+      doc.setFillColor(...C.soft);
+      doc.setDrawColor(...C.line);
+      doc.setLineWidth(0.2);
+      doc.roundedRect(tx, y, tw, 19, 2, 2, "FD");
+      label(k, tx + 3.5, y + 5.5);
+      text(v, tx + 3.5, y + 12.3, { size: 13, kind: "display" });
+      text(sub, tx + 3.5, y + 16.4, { size: 6.6, color: C.muted, maxWidth: tw - 6 });
+    });
+    y += 19 + 10;
+  }
+
+  // ── Analysis & next steps (sheet: Analysis & Next Steps) ──────────────
+  if (input.sections.includes("analysis")) {
+    const written = input.analysis;
+    const takeaways = written?.takeaways.filter((t) => t.trim()) ?? [];
+    const steps = written?.nextSteps.filter((t) => t.trim()) ?? [];
+    const autoTake: string[] = [];
+    const autoSteps: string[] = [];
+    const mCpl = div(mSpend, mLeads);
+    const gCpl = div(gSpend, gLeads);
+    if (leads)
+      autoTake.push(
+        `${num(leads)} leads at ${fmtOr(cpl, inr)} each${mCpl !== null && gCpl !== null ? `; Meta at ${inr(mCpl)} per lead against Google at ${inr(gCpl)}` : ""}.`,
+      );
+    if (pAll !== null && leads) {
+      const ciM = pm !== null ? wilson(pm, mLeads) : null;
+      const ciG = pg !== null ? wilson(pg, gLeads) : null;
+      const overlap = ciM && ciG ? ciM[0] <= ciG[1] && ciG[0] <= ciM[1] : true;
+      autoTake.push(
+        `${num(pAll)} positive leads, a ${pct1(pAll / leads)} positive rate${pm !== null && pg !== null && mLeads && gLeads ? ` (Meta ${pct1(pm / mLeads)}, Google ${pct1(pg / gLeads)}${overlap ? "; the ranges overlap, so neither channel is clearly better on quality" : "; the gap is larger than chance alone would explain"})` : ""}.`,
+      );
+    }
+    if (siteVisits)
+      autoTake.push(
+        `${num(siteVisits)} site visits at ${inr(spend / siteVisits)} each${pAll ? `; ${pct1(siteVisits / pAll)} of positive leads visited` : ""}${scope?.siteVisitTarget ? ` (target ${num(scope.siteVisitTarget)})` : ""}.`,
+      );
+    if (googleData && acctCpa) {
+      const ranked = googleData.campaigns.filter((c) => c.conversions >= 1).map((c) => ({ c, rel: c.cost / c.conversions / acctCpa - 1 }));
+      const best = [...ranked].sort((a, b) => a.rel - b.rel)[0];
+      const worst = [...ranked].sort((a, b) => b.rel - a.rel)[0];
+      if (best && best.rel < -0.15) {
+        autoTake.push(`${best.c.name} is the most efficient Google campaign: ${inr(best.c.cost / best.c.conversions)} per conversion, ${Math.round(-best.rel * 100)}% below the account.`);
+        if (best.c.statusReasons.some((r) => /BUDGET/i.test(r))) autoSteps.push(`Raise the budget on ${best.c.name}: it is limited by budget and converts ${Math.round(-best.rel * 100)}% cheaper than the account.`);
+      }
+      if (worst && worst.rel > 0.2) autoSteps.push(`Review ${worst.c.name}: its cost per conversion is ${Math.round(worst.rel * 100)}% above the account average.`);
+      const invalid = googleData.campaigns.filter((c) => c.clicks > 100 && c.invalidClicks / c.clicks > 0.1).sort((a, b) => b.invalidClicks / b.clicks - a.invalidClicks / a.clicks);
+      if (invalid.length) {
+        autoTake.push(`Invalid clicks are high on ${invalid.length} Google campaign${invalid.length === 1 ? "" : "s"} (up to ${pct1(invalid[0].invalidClicks / invalid[0].clicks)} on ${invalid[0].name}).`);
+        autoSteps.push(`Add placement and audience exclusions on ${invalid[0].name} to cut invalid clicks (${pct1(invalid[0].invalidClicks / invalid[0].clicks)} of clicks).`);
+      }
+    }
+    if (metaData && metaTot && metaTot.budget > 0) {
+      const used = metaTot.spend / daysInPeriod / metaTot.budget;
+      if (used < 0.7) autoSteps.push(`Meta is spending ${pct1(used)} of its ad-set daily budgets; widen audiences or lift bid limits so the budget is used.`);
+    }
+    if (leadsTarget && isCurrent && leads < leadsTarget && daysLeft > 0 && paceStatus((leads / leadsTarget) * 100).tone !== "good")
+      autoSteps.push(`Leads are behind pace: about ${num(Math.ceil((leadsTarget - leads) / daysLeft))} a day are needed for the rest of the month to reach ${num(leadsTarget)}.`);
+    if (pAll && siteVisits / pAll < 0.25) autoSteps.push("Follow up positive leads faster and offer fixed visit slots; under a quarter of them are turning into site visits.");
+    if (!autoSteps.length) autoSteps.push("Keep the current allocation and review again at the next weekly meeting.");
+
+    const list = (heading: string, items: string[], auto: boolean) => {
+      font("regular");
+      doc.setFontSize(8.3);
+      const wrapped = items.slice(0, 8).map((t) => doc.splitTextToSize(t, CW - 12) as string[]);
+      ensure(14 + wrapped.slice(0, 2).reduce((t, l) => t + l.length * 3.9 + 2, 0));
+      label(heading, M, y, C.gold);
+      if (auto) text("Generated from this month's numbers", W - M, y, { size: 6.6, color: C.faint, align: "right" });
+      y += 5;
+      wrapped.forEach((lines, i) => {
+        ensure(lines.length * 3.9 + 3);
+        doc.setFillColor(...C.goldTint);
+        doc.circle(M + 2.4, y - 1.1, 2.3, "F");
+        text(String(i + 1), M + 2.4, y - 0.1, { size: 6.8, kind: "bold", color: C.gold, align: "center" });
+        text(lines.join("\n"), M + 8, y, { size: 8.3, color: C.body });
+        y += lines.length * 3.9 + 2.6;
+      });
+      y += 4;
+    };
+    section("Analysis and next steps", undefined, 40);
+    y += 1;
+    list("Key takeaways", takeaways.length ? takeaways : autoTake, !takeaways.length);
+    list(steps.length ? "Recommended next steps" : "Suggested next steps", steps.length ? steps : autoSteps, !steps.length);
+    y += 2;
   }
 
   // ── Daily performance table ─────────────────────────────────────────────
@@ -781,10 +1156,199 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10;
   }
 
+  // ── Campaign reports (sheet: Meta / Google Campaign Report) ───────────
+  // Landscape pages; pages autoTable adds while drawing them stay landscape.
+  const landscape = (draw: () => void) => {
+    const orig = doc.addPage.bind(doc);
+    (doc as unknown as { addPage: (...a: unknown[]) => jsPDF }).addPage = (...a: unknown[]) => {
+      const r = a.length ? (orig as (...x: unknown[]) => jsPDF)(...a) : orig("a4", "landscape");
+      W = doc.internal.pageSize.getWidth();
+      H = doc.internal.pageSize.getHeight();
+      CW = W - 2 * M;
+      return r;
+    };
+    try {
+      draw();
+    } finally {
+      (doc as unknown as { addPage: typeof orig }).addPage = orig;
+    }
+  };
+  const periodShort = `${MONTHS[month - 1].slice(0, 3)} 1–${isCurrent ? elapsed : dim}, ${year}`;
+  const unavailable = (side: Side<object> | undefined, platform: string) =>
+    side === undefined || side === null
+      ? `No ${platform} account is connected for this client.`
+      : "error" in side
+        ? `${platform} campaign data couldn't be loaded: ${side.error}`
+        : null;
+  const campTable = {
+    theme: "plain" as const,
+    styles: { font: TABLE_FONT, fontSize: 6.6, cellPadding: { top: 1.8, bottom: 1.8, left: 1.4, right: 1.4 }, textColor: C.body, valign: "middle" as const, halign: "right" as const, overflow: "linebreak" as const },
+    headStyles: { fontStyle: "bold" as const, fontSize: 5.9, textColor: C.muted, fillColor: C.soft, valign: "bottom" as const },
+    footStyles: { fontStyle: "bold" as const, textColor: C.ink, fillColor: C.goldTint },
+  };
+
+  if (input.sections.includes("meta") && input.meta !== undefined) {
+    landscape(() => {
+      newPage("landscape");
+      section(`Meta Ads — campaign report`, metaData ? `${metaData.accountName} · ${periodShort}` : periodShort, 30);
+      const why = unavailable(input.meta, "Meta Ads");
+      if (why || !metaData || !metaTot) {
+        note(why ?? "No Meta campaign data.");
+        return;
+      }
+      const cols = ["Campaign", "Result type", "Status", "Ad set daily budget", "Spend", "Avg. daily spend", "% of daily budget", "Impressions", "Reach", "Frequency", "CPM", "Link clicks", "Link CTR", "Cost / link click", "Leads", "Cost / lead", "Link click to lead"];
+      const row = (c: MetaCampaign) => {
+        const avg = c.spend / daysInPeriod;
+        return [
+          c.name,
+          META_RESULT[c.objective] ?? humanize(c.objective),
+          humanize(c.status),
+          c.dailyBudget ? inr(c.dailyBudget) : "—",
+          inr(c.spend),
+          inr(avg),
+          fmtOr(div(avg, c.dailyBudget), pct1),
+          num(c.impressions),
+          num(c.reach),
+          c.frequency ? c.frequency.toFixed(2) : "—",
+          fmtOr(div(c.spend * 1000, c.impressions), inr),
+          num(c.linkClicks),
+          fmtOr(div(c.linkClicks * 100, c.impressions), (v) => `${v.toFixed(2)}%`),
+          fmtOr(div(c.spend, c.linkClicks), (v) => `${R}${v.toFixed(2)}`),
+          num(c.leads),
+          fmtOr(div(c.spend, c.leads), inr),
+          fmtOr(div(c.leads, c.linkClicks), pct1),
+        ];
+      };
+      const t = metaTot;
+      const avg = t.spend / daysInPeriod;
+      autoTable(doc, {
+        ...campTable,
+        startY: y,
+        margin: { left: M, right: M, top: 22, bottom: 18 },
+        head: [cols],
+        body: [...metaData.campaigns].sort((a, b) => b.spend - a.spend).map(row),
+        foot: [[
+          `Total · ${metaData.campaigns.length} campaign${metaData.campaigns.length === 1 ? "" : "s"}`, "", "", t.budget ? inr(t.budget) : "—", inr(t.spend), inr(avg), fmtOr(div(avg, t.budget), pct1), num(t.imp), "—", "—",
+          fmtOr(div(t.spend * 1000, t.imp), inr), num(t.clicks), fmtOr(div(t.clicks * 100, t.imp), (v) => `${v.toFixed(2)}%`), fmtOr(div(t.spend, t.clicks), (v) => `${R}${v.toFixed(2)}`),
+          num(t.leads), fmtOr(div(t.spend, t.leads), inr), fmtOr(div(t.leads, t.clicks), pct1),
+        ]],
+        columnStyles: { 0: { halign: "left", textColor: C.ink, cellWidth: 52 }, 1: { halign: "left", cellWidth: 14 }, 2: { halign: "left", cellWidth: 13 }, 14: { fontStyle: "bold", textColor: C.ink }, 15: { fontStyle: "bold", textColor: C.ink } },
+        didParseCell: (d) => {
+          if (d.column.index <= 2) d.cell.styles.halign = "left";
+        },
+        didDrawCell: rowRule,
+      });
+      y = finalY() + 4;
+      note("Reach is not summed in the total because the same people can be reached by more than one campaign. Average daily spend is over the days in the period.");
+      y += 6;
+
+      // Funnel: impressions → link clicks → leads → positive leads
+      section("Meta lead funnel", "Positive leads from the client's feedback", 34);
+      const steps: [string, number | null][] = [
+        ["Impressions", t.imp],
+        ["Link clicks", t.clicks],
+        ["Leads", t.leads],
+        ["Positive leads", pm],
+      ];
+      const bw = (CW - 3 * 12) / 4;
+      steps.forEach(([k, v], i) => {
+        const bx = M + i * (bw + 12);
+        doc.setFillColor(...(i === 3 ? C.goldTint : C.soft));
+        doc.setDrawColor(...C.line);
+        doc.setLineWidth(0.2);
+        doc.roundedRect(bx, y, bw, 17, 2, 2, "FD");
+        label(k, bx + 4, y + 5.5);
+        text(v === null ? "—" : num(v), bx + 4, y + 13, { size: 14, kind: "display" });
+        if (i > 0) {
+          const prev = steps[i - 1][1];
+          const rate = v !== null && prev ? v / prev : null;
+          const ax = bx - 12;
+          doc.setDrawColor(...C.faint);
+          doc.setLineWidth(0.3);
+          doc.line(ax + 1.5, y + 11, ax + 10, y + 11);
+          doc.setFillColor(...C.faint);
+          doc.triangle(ax + 10.5, y + 11, ax + 9, y + 10.1, ax + 9, y + 11.9, "F");
+          text(rate === null ? "—" : rate < 0.001 ? `${(rate * 100).toFixed(2)}%` : pct1(rate), ax + 6, y + 8.6, { size: 6.4, kind: "semibold", color: C.body, align: "center" });
+        }
+      });
+      y += 17 + 4;
+      note("The figure above each arrow is the conversion from the previous stage.");
+      y += 4;
+    });
+  }
+
+  if (input.sections.includes("google") && input.google !== undefined) {
+    landscape(() => {
+      newPage("landscape");
+      section(`Google Ads — campaign report`, googleData ? `${googleData.accountName} · ${periodShort}` : periodShort, 30);
+      const why = unavailable(input.google, "Google Ads");
+      if (why || !googleData || !gTot) {
+        note(why ?? "No Google Ads campaign data.");
+        return;
+      }
+      const cols = ["Campaign", "Type", "Status", "Daily budget", "Cost", "% of Google spend", "Impressions", "Clicks", "CTR", "Avg. CPC", "Conversions*", "Conv. per click", "Cost / conv.", "Cost / conv. vs account", "Invalid clicks", "Invalid % of clicks"];
+      const sorted = [...googleData.campaigns].sort((a, b) => b.cost - a.cost);
+      const rel = (c: GoogleCampaign) => (c.conversions > 0 && acctCpa ? c.cost / c.conversions / acctCpa - 1 : null);
+      autoTable(doc, {
+        ...campTable,
+        startY: y,
+        margin: { left: M, right: M, top: 22, bottom: 18 },
+        head: [cols],
+        body: sorted.map((c) => {
+          const r = rel(c);
+          return [
+            c.name,
+            humanize(c.type),
+            humanize(c.status) + (c.statusReasons.length ? `: ${c.statusReasons.map(humanize).join(", ").toLowerCase()}` : ""),
+            c.dailyBudget ? inr(c.dailyBudget) : "—",
+            inr(c.cost),
+            fmtOr(div(c.cost, gTot.cost), pct1),
+            num(c.impressions),
+            num(c.clicks),
+            fmtOr(div(c.clicks * 100, c.impressions), (v) => `${v.toFixed(2)}%`),
+            fmtOr(div(c.cost, c.clicks), (v) => `${R}${v.toFixed(2)}`),
+            c.conversions.toFixed(2),
+            fmtOr(div(c.conversions * 100, c.clicks), (v) => `${v.toFixed(2)}%`),
+            fmtOr(div(c.cost, c.conversions), inr),
+            r === null ? "—" : `${r >= 0 ? "+" : ""}${(r * 100).toFixed(1)}%`,
+            num(c.invalidClicks),
+            fmtOr(div(c.invalidClicks, c.clicks), pct1),
+          ];
+        }),
+        foot: [[
+          `Total · ${googleData.campaigns.length} campaign${googleData.campaigns.length === 1 ? "" : "s"}`, "", "", gTot.budget ? inr(gTot.budget) : "—", inr(gTot.cost), gTot.cost ? "100%" : "—", num(gTot.imp), num(gTot.clicks),
+          fmtOr(div(gTot.clicks * 100, gTot.imp), (v) => `${v.toFixed(2)}%`), fmtOr(div(gTot.cost, gTot.clicks), (v) => `${R}${v.toFixed(2)}`), gTot.conv.toFixed(2),
+          fmtOr(div(gTot.conv * 100, gTot.clicks), (v) => `${v.toFixed(2)}%`), fmtOr(acctCpa, inr), "", num(gTot.inv), fmtOr(div(gTot.inv, gTot.clicks), pct1),
+        ]],
+        columnStyles: { 0: { halign: "left", textColor: C.ink, cellWidth: 50 }, 1: { halign: "left", cellWidth: 15 }, 2: { halign: "left", cellWidth: 30 }, 12: { fontStyle: "bold", textColor: C.ink } },
+        didParseCell: (d) => {
+          if (d.column.index <= 2) d.cell.styles.halign = "left";
+          if (d.section !== "body") return;
+          const c = sorted[d.row.index];
+          // Cost per conversion vs the account: green when cheaper, red when 15%+ dearer
+          if (d.column.index === 13) {
+            const r = rel(c);
+            if (r !== null) d.cell.styles.textColor = r <= 0 ? C.good : r > 0.15 ? C.bad : C.warn;
+          }
+          if (d.column.index === 15 && c.clicks > 0 && c.invalidClicks / c.clicks > 0.1) {
+            d.cell.styles.textColor = C.bad;
+            d.cell.styles.fontStyle = "bold";
+          }
+        },
+        didDrawCell: rowRule,
+      });
+      y = finalY() + 4;
+      note("*Conversions are as counted by Google Ads and can differ from leads recorded in the CRM. Cost / conv. vs account compares each campaign with the account's average cost per conversion: green is cheaper, red 15% or more dearer. Invalid clicks above 10% are in red.");
+      y += 4;
+    });
+  }
+
   // ── Running header (tables that broke onto new pages) and footer ────────
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i);
+    W = doc.internal.pageSize.getWidth();
+    H = doc.internal.pageSize.getHeight();
     if (i > 1) {
       // Blank out and redraw so pages added by autoTable match pages added by newPage
       doc.setFillColor(255, 255, 255);

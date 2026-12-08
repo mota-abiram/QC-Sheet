@@ -6,6 +6,9 @@
 // buildClientReport() is pure (data in, workbook out) so it can be tested
 // without Supabase; the dashboard gathers the data and downloads the file.
 import ExcelJS from "exceljs";
+import { wilson } from "./wilson";
+
+export { wilson };
 
 export interface GoogleCampaign {
   name: string;
@@ -120,16 +123,6 @@ function dataRow(ws: ExcelJS.Worksheet, row: number, values: Cell[], formats: (s
 }
 
 const div = (a: number, b: number) => (b > 0 ? a / b : null);
-
-/** Wilson score interval: better than the normal approximation at small n. */
-export function wilson(positive: number, n: number, z = 1.96): [number, number] | null {
-  if (n <= 0) return null;
-  const p = positive / n;
-  const denom = 1 + (z * z) / n;
-  const centre = (p + (z * z) / (2 * n)) / denom;
-  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
-  return [Math.max(0, centre - half), Math.min(1, centre + half)];
-}
 
 const humanize = (s: string) =>
   s

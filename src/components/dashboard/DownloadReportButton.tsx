@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Download, FileText, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -19,15 +20,25 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 
 const REPORT_SECTIONS = [
   { id: "summary", label: "Executive summary, highlights, platforms & charts" },
+  { id: "channels", label: "Channel summary & targets vs actual" },
+  { id: "quality", label: "Lead quality & site visits" },
+  { id: "analysis", label: "Key takeaways & next steps" },
   { id: "daily", label: "Daily performance table" },
   { id: "weekly", label: "Week by week, with meeting notes" },
   { id: "activities", label: "Marketing activities" },
   { id: "scope", label: "Scope by week" },
+  { id: "meta", label: "Meta Ads campaign report" },
+  { id: "google", label: "Google Ads campaign report" },
 ];
+
+// One item per line; blank lines dropped
+const lines = (s: string) => s.split("\n").map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean);
 
 export const DownloadReportButton = ({ clientId, clientName, month, year }: DownloadReportButtonProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [selectedSections, setSelectedSections] = useState<string[]>(["summary", "daily", "weekly", "activities"]);
+  const [selectedSections, setSelectedSections] = useState<string[]>(REPORT_SECTIONS.map((s) => s.id));
+  const [takeaways, setTakeaways] = useState("");
+  const [nextSteps, setNextSteps] = useState("");
   const [generating, setGenerating] = useState(false);
   const [format, setFormat] = useState<"excel" | "pdf">("excel");
 
@@ -157,10 +168,20 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
     setGenerating(true);
 
     try {
-      const [scopeRes, perfRes, activitiesRes, activityTypesRes, weeklyRes, clientRes] = await Promise.all([
+      const pad = (v: number) => String(v).padStart(2, "0");
+      const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const monthStart = new Date(year, month - 1, 1);
+      const monthEnd = new Date(year, month, 0);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const end = monthEnd < today ? monthEnd : today;
+      // Campaign tables come from the connected ad accounts, month to date
+      const wantsCampaigns = end >= monthStart && selectedSections.some((s) => ["meta", "google", "analysis"].includes(s));
+
+      const [scopeRes, perfRes, activitiesRes, activityTypesRes, weeklyRes, clientRes, campaignsRes] = await Promise.all([
         supabase
           .from("client_scopes")
-          .select("total_scope, google_budget, meta_budget, target, average_cpl, site_visit_target, cost_per_site_visit_target, positive_percentage_target")
+          .select("total_scope, google_budget, meta_budget, target, average_cpl, site_visit_target, cost_per_site_visit_target, positive_percentage_target, manual_site_visits")
           .eq("client_id", clientId)
           .eq("month", month)
           .eq("year", year)
@@ -176,12 +197,15 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         supabase.from("client_activity_types").select("activity_type_id, target_count, activity_types(display_name)").eq("client_id", clientId),
         supabase
           .from("weekly_meetings")
-          .select("week_number, site_visits_actual, quality_percent_actual, seo_overview, engagement_rate, cpm, notes")
+          .select("week_number, site_visits_actual, quality_percent_actual, seo_overview, engagement_rate, cpm, notes, positive_leads_meta, positive_leads_google")
           .eq("client_id", clientId)
           .eq("month", month)
           .eq("year", year)
           .order("week_number"),
-        supabase.from("clients").select("logo_url").eq("id", clientId).maybeSingle(),
+        supabase.from("clients").select("logo_url, display_name, location, configuration").eq("id", clientId).maybeSingle(),
+        wantsCampaigns
+          ? supabase.functions.invoke("campaign-report", { body: { clientId, startDate: iso(monthStart), endDate: iso(end) } })
+          : Promise.resolve(null),
       ]);
       const failed = [scopeRes, perfRes, activitiesRes, activityTypesRes, weeklyRes].find((r) => r.error);
       if (failed?.error) throw new Error(failed.error.message);
@@ -190,6 +214,14 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       const nOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
       const scope = scopeRes.data;
       const entries = activitiesRes.data ?? [];
+      const weeklyRows = weeklyRes.data ?? [];
+      const sumWeekly = (k: "positive_leads_meta" | "positive_leads_google") => {
+        const vals = weeklyRows.map((w) => w[k]).filter((v): v is number => v !== null && v !== undefined);
+        return vals.length ? vals.reduce((a, b) => a + Number(b), 0) : null;
+      };
+      const campaigns = campaignsRes && !campaignsRes.error ? (campaignsRes.data as { google: unknown; meta: unknown } | null) : null;
+      const sideError = { error: campaignsRes?.error?.message ?? "Campaign data unavailable" };
+      const displayName = clientRes.data?.display_name || clientName;
 
       // Fonts and logos are optional: the report still renders without them
       const [{ buildPdfReport, pdfReportFileName }, fonts, agencyLogo, clientLogo] = await Promise.all([
@@ -203,7 +235,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
 
       const doc = buildPdfReport(
         {
-          clientName,
+          clientName: displayName,
           month,
           year,
           today: new Date(),
@@ -227,7 +259,13 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
             metaSpend: n(d.meta_spend),
             metaLeads: n(d.meta_leads),
           })),
-          weekly: (weeklyRes.data ?? []).map((w) => ({
+          client: { location: clientRes.data?.location, configuration: clientRes.data?.configuration },
+          positive: { meta: sumWeekly("positive_leads_meta"), google: sumWeekly("positive_leads_google") },
+          siteVisitsOverride: nOrNull(scope?.manual_site_visits),
+          google: (wantsCampaigns ? (campaigns ? campaigns.google : sideError) : null) as never,
+          meta: (wantsCampaigns ? (campaigns ? campaigns.meta : sideError) : null) as never,
+          analysis: lines(takeaways).length || lines(nextSteps).length ? { takeaways: lines(takeaways), nextSteps: lines(nextSteps) } : undefined,
+          weekly: weeklyRows.map((w) => ({
             weekNumber: w.week_number,
             siteVisits: nOrNull(w.site_visits_actual),
             quality: nOrNull(w.quality_percent_actual),
@@ -245,8 +283,10 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         { fonts, agencyLogo, clientLogo },
       );
 
-      doc.save(pdfReportFileName(clientName, month, year));
-      toast.success("Report downloaded");
+      doc.save(pdfReportFileName(displayName, month, year));
+      const campaignFailed = wantsCampaigns && (!campaigns || [campaigns.google, campaigns.meta].some((x) => x && typeof x === "object" && "error" in x));
+      if (campaignFailed) toast.warning("Report downloaded, but some campaign data couldn't be loaded.");
+      else toast.success("Report downloaded");
       setDialogOpen(false);
     } catch (err) {
       console.error("PDF generation error:", err);
@@ -270,7 +310,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       </Button>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FileText className="h-5 w-5" />
@@ -336,6 +376,21 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
                 Clear All
               </Button>
             </div>
+            {selectedSections.includes("analysis") && (
+              <div className="space-y-3 border-t pt-3">
+                <p className="text-xs text-muted-foreground">
+                  Optional. One point per line. Left blank, takeaways and next steps are generated from the month's numbers.
+                </p>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pdf-takeaways" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Key takeaways</Label>
+                  <Textarea id="pdf-takeaways" rows={3} value={takeaways} onChange={(e) => setTakeaways(e.target.value)} placeholder="Google drove 83% of positive leads…" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pdf-next" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Next steps</Label>
+                  <Textarea id="pdf-next" rows={3} value={nextSteps} onChange={(e) => setNextSteps(e.target.value)} placeholder="Shift ₹20k from Demand Gen to Search…" />
+                </div>
+              </div>
+            )}
             </>
             )}
           </div>
