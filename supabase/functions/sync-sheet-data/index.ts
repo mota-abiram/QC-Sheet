@@ -239,8 +239,47 @@ Deno.serve(async (req) => {
       clientId,
       writeGoogle = true,
       writeMeta = true,
-    }: { clientId: string; writeGoogle?: boolean; writeMeta?: boolean } = await req.json();
+    }: { clientId?: string; writeGoogle?: boolean; writeMeta?: boolean } = await req.json().catch(() => ({}));
     clientIdForLog = clientId;
+
+    // Scheduled fan-out: with no clientId, the cron (SYNC_SECRET only) syncs
+    // every client that has a sheet, writing just the side(s) with no ad
+    // account connected (the same rule the dashboard uses). Each client runs
+    // as its own invocation so one bad sheet can't fail the rest.
+    if (!clientId) {
+      const syncSecret = Deno.env.get('SYNC_SECRET');
+      if (!syncSecret || req.headers.get('Authorization') !== `Bearer ${syncSecret}`) {
+        throw new Error('Client ID is required');
+      }
+      const { data: sheetClients, error: listError } = await supabaseClient
+        .from('clients')
+        .select('id, google_ads_customer_id, meta_ad_account_id')
+        .not('google_sheets_url', 'is', null);
+      if (listError) throw listError;
+
+      const selfUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/sync-sheet-data`;
+      const results: { clientId: string; ok: boolean }[] = [];
+      for (const c of sheetClients ?? []) {
+        const body = { clientId: c.id, writeGoogle: !c.google_ads_customer_id, writeMeta: !c.meta_ad_account_id };
+        if (!body.writeGoogle && !body.writeMeta) continue;
+        try {
+          const res = await fetch(selfUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncSecret}` },
+            body: JSON.stringify(body),
+          });
+          const out = await res.json().catch(() => ({}));
+          results.push({ clientId: c.id, ok: res.ok && out?.success !== false });
+        } catch (err) {
+          console.error('Sheet fan-out failed for client', c.id, err);
+          results.push({ clientId: c.id, ok: false });
+        }
+      }
+      return new Response(
+        JSON.stringify({ success: results.every((r) => r.ok), synced: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).map((r) => r.clientId) }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // Skip entirely if the caller doesn't want either side written (defensive; the
     // Dashboard only invokes this when at least one side needs the sheet).
