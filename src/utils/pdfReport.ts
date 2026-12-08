@@ -14,6 +14,7 @@ import jsPDF from "jspdf";
 import autoTable, { type CellHookData } from "jspdf-autotable";
 import type { GoogleCampaign, MetaCampaign } from "./clientReport";
 import { wilson } from "./wilson";
+import { generateInsights } from "./reportInsights";
 
 type Side<T> = T | { error: string } | null;
 const hasData = <T extends object>(s: Side<T>): s is T => !!s && !("error" in s);
@@ -897,49 +898,19 @@ export function buildPdfReport(input: PdfReportInput, assets: PdfAssets = {}): j
     const written = input.analysis;
     const takeaways = written?.takeaways.filter((t) => t.trim()) ?? [];
     const steps = written?.nextSteps.filter((t) => t.trim()) ?? [];
-    const autoTake: string[] = [];
-    const autoSteps: string[] = [];
-    const mCpl = div(mSpend, mLeads);
-    const gCpl = div(gSpend, gLeads);
-    if (leads)
-      autoTake.push(
-        `${num(leads)} leads at ${fmtOr(cpl, inr)} each${mCpl !== null && gCpl !== null ? `; Meta at ${inr(mCpl)} per lead against Google at ${inr(gCpl)}` : ""}.`,
-      );
-    if (pAll !== null && leads) {
-      const ciM = pm !== null ? wilson(pm, mLeads) : null;
-      const ciG = pg !== null ? wilson(pg, gLeads) : null;
-      const overlap = ciM && ciG ? ciM[0] <= ciG[1] && ciG[0] <= ciM[1] : true;
-      autoTake.push(
-        `${num(pAll)} positive leads, a ${pct1(pAll / leads)} positive rate${pm !== null && pg !== null && mLeads && gLeads ? ` (Meta ${pct1(pm / mLeads)}, Google ${pct1(pg / gLeads)}${overlap ? "; the ranges overlap, so neither channel is clearly better on quality" : "; the gap is larger than chance alone would explain"})` : ""}.`,
-      );
-    }
-    if (siteVisits)
-      autoTake.push(
-        `${num(siteVisits)} site visits at ${inr(spend / siteVisits)} each${pAll ? `; ${pct1(siteVisits / pAll)} of positive leads visited` : ""}${scope?.siteVisitTarget ? ` (target ${num(scope.siteVisitTarget)})` : ""}.`,
-      );
-    if (googleData && acctCpa) {
-      const ranked = googleData.campaigns.filter((c) => c.conversions >= 1).map((c) => ({ c, rel: c.cost / c.conversions / acctCpa - 1 }));
-      const best = [...ranked].sort((a, b) => a.rel - b.rel)[0];
-      const worst = [...ranked].sort((a, b) => b.rel - a.rel)[0];
-      if (best && best.rel < -0.15) {
-        autoTake.push(`${best.c.name} is the most efficient Google campaign: ${inr(best.c.cost / best.c.conversions)} per conversion, ${Math.round(-best.rel * 100)}% below the account.`);
-        if (best.c.statusReasons.some((r) => /BUDGET/i.test(r))) autoSteps.push(`Raise the budget on ${best.c.name}: it is limited by budget and converts ${Math.round(-best.rel * 100)}% cheaper than the account.`);
-      }
-      if (worst && worst.rel > 0.2) autoSteps.push(`Review ${worst.c.name}: its cost per conversion is ${Math.round(worst.rel * 100)}% above the account average.`);
-      const invalid = googleData.campaigns.filter((c) => c.clicks > 100 && c.invalidClicks / c.clicks > 0.1).sort((a, b) => b.invalidClicks / b.clicks - a.invalidClicks / a.clicks);
-      if (invalid.length) {
-        autoTake.push(`Invalid clicks are high on ${invalid.length} Google campaign${invalid.length === 1 ? "" : "s"} (up to ${pct1(invalid[0].invalidClicks / invalid[0].clicks)} on ${invalid[0].name}).`);
-        autoSteps.push(`Add placement and audience exclusions on ${invalid[0].name} to cut invalid clicks (${pct1(invalid[0].invalidClicks / invalid[0].clicks)} of clicks).`);
-      }
-    }
-    if (metaData && metaTot && metaTot.budget > 0) {
-      const used = metaTot.spend / daysInPeriod / metaTot.budget;
-      if (used < 0.7) autoSteps.push(`Meta is spending ${pct1(used)} of its ad-set daily budgets; widen audiences or lift bid limits so the budget is used.`);
-    }
-    if (leadsTarget && isCurrent && leads < leadsTarget && daysLeft > 0 && paceStatus((leads / leadsTarget) * 100).tone !== "good")
-      autoSteps.push(`Leads are behind pace: about ${num(Math.ceil((leadsTarget - leads) / daysLeft))} a day are needed for the rest of the month to reach ${num(leadsTarget)}.`);
-    if (pAll && siteVisits / pAll < 0.25) autoSteps.push("Follow up positive leads faster and offer fixed visit slots; under a quarter of them are turning into site visits.");
-    if (!autoSteps.length) autoSteps.push("Keep the current allocation and review again at the next weekly meeting.");
+    const { takeaways: autoTake, nextSteps: autoSteps } = generateInsights({
+      meta: { spend: mSpend, leads: mLeads },
+      google: { spend: gSpend, leads: gLeads },
+      positive: { meta: pm, google: pg },
+      siteVisits,
+      siteVisitTarget: scope?.siteVisitTarget || 0,
+      googleCampaigns: googleData?.campaigns ?? null,
+      metaCampaigns: metaData?.campaigns ?? null,
+      daysInPeriod,
+      leadsPace:
+        leadsTarget && isCurrent && daysLeft > 0 && paceStatus((leads / leadsTarget) * 100).tone !== "good" ? { target: leadsTarget, daysLeft } : null,
+      inr,
+    });
 
     const list = (heading: string, items: string[], auto: boolean) => {
       font("regular");

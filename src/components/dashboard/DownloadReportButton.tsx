@@ -92,6 +92,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         periodLabel: `${fmtDay(monthStart)} – ${fmtDay(end)}, ${year}`,
         monthLabel: `${MONTHS[month - 1].slice(0, 3)}${year}`,
         daysInPeriod,
+        daysInMonth: monthEnd.getDate(),
         google: (campaigns ? campaigns.google : sideError) as never,
         meta: (campaigns ? campaigns.meta : sideError) as never,
         totals: {
@@ -107,6 +108,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
           siteVisits: Number(scope?.site_visit_target) || 0,
           positivePct: Number(scope?.positive_percentage_target) || null,
         },
+        analysis: lines(takeaways).length || lines(nextSteps).length ? { takeaways: lines(takeaways), nextSteps: lines(nextSteps) } : undefined,
       });
 
       const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
@@ -379,7 +381,9 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
                 Clear All
               </Button>
             </div>
-            {selectedSections.includes("analysis") && (
+            </>
+            )}
+            {(format === "excel" || selectedSections.includes("analysis")) && (
               <div className="space-y-3 border-t pt-3">
                 <p className="text-xs text-muted-foreground">
                   Optional. One point per line. Left blank, takeaways and next steps are generated from the month's numbers.
@@ -393,8 +397,6 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
                   <Textarea id="pdf-next" rows={3} value={nextSteps} onChange={(e) => setNextSteps(e.target.value)} placeholder="Shift ₹20k from Demand Gen to Search…" />
                 </div>
               </div>
-            )}
-            </>
             )}
           </div>
           <DialogFooter>
