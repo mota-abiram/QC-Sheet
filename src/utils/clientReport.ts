@@ -205,6 +205,19 @@ function head(ws: ExcelJS.Worksheet, S: Style, row: number, labels: string[], he
   return row + 1;
 }
 
+/**
+ * Height for a row whose wrapped cells must show in full: the most lines any
+ * of them needs in its column at this font size. Campaign names break at odd
+ * places (hyphens, brackets), so the estimate leaves some slack.
+ */
+function rowHeight(ws: ExcelJS.Worksheet, S: Style, cells: [number, string][], minLines = 1) {
+  const lines = cells.map(([col, text]) => {
+    const perLine = ((ws.getColumn(col).width ?? 10) - 1) * 0.85 * (11 / S.size);
+    return Math.ceil(text.length / Math.max(4, perLine));
+  });
+  return Math.max(minLines, ...lines) * S.size * 1.3 + 6;
+}
+
 type CellOpts = { fmt?: string | null; bold?: boolean; input?: boolean; fill?: string | null; left?: boolean; wrap?: boolean; italic?: boolean };
 
 /** One bordered table cell. */
@@ -306,7 +319,7 @@ function metaTable(ws: ExcelJS.Worksheet, S: Style, row: number, d: ClientReport
     put(ws, S, r, 15, c.leads, { fmt: FMT.int, input: true });
     put(ws, S, r, 16, safe(`E${r}/O${r}`, div(c.spend, c.leads)), { fmt: FMT.inr2 });
     put(ws, S, r, 17, safe(`O${r}/L${r}`, div(c.leads, c.linkClicks)), { fmt: "0.00%" });
-    ws.getRow(r).height = c.name.length > 40 ? S.size * 2.6 + 4 : S.size * 1.6 + 4;
+    ws.getRow(r).height = rowHeight(ws, S, [[1, c.name]], 1);
     r++;
   }
   const last = r - 1;
@@ -376,8 +389,7 @@ function googleTable(ws: ExcelJS.Worksheet, S: Style, row: number, d: ClientRepo
     put(ws, S, r, 14, safe(`M${r}/M$${total}-1`, rel), { fmt: FMT.pctSigned, fill: rel === null ? null : rel < 0 ? C.good : C.bad });
     put(ws, S, r, 15, c.invalidClicks, { fmt: FMT.int, input: true });
     put(ws, S, r, 16, safe(`O${r}/H${r}`, inv), { fmt: FMT.pct, fill: inv !== null && inv > 0.1 ? C.bad : null });
-    const tall = Math.max(c.name.length / 30, st.text.length / 26);
-    ws.getRow(r).height = Math.max(2, Math.ceil(tall)) * S.size * 1.3 + 6;
+    ws.getRow(r).height = rowHeight(ws, S, [[1, c.name], [3, st.text]], 2);
     r++;
   }
   const last = r - 1;
