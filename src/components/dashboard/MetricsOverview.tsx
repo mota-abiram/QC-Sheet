@@ -108,9 +108,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
 
   // Positive % has no API source either — the team enters it from the client's
   // own feedback on lead quality.
-  const [isEditingPositive, setIsEditingPositive] = useState(false);
-  const [positiveInput, setPositiveInput] = useState("");
-  const [savingPositive, setSavingPositive] = useState(false);
   const [isEditingPositiveTarget, setIsEditingPositiveTarget] = useState(false);
   const [positiveTargetInput, setPositiveTargetInput] = useState("");
   const [savingPositiveTarget, setSavingPositiveTarget] = useState(false);
@@ -159,32 +156,6 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   };
 
   const positivePercentage = client.scope.positivePercentage ?? null;
-
-  const startEditingPositive = () => {
-    setPositiveInput(positivePercentage !== null ? String(positivePercentage) : "");
-    setIsEditingPositive(true);
-  };
-
-  const savePositive = async () => {
-    if (!onUpdateScope) return;
-    const parsed = positiveInput.trim() === "" ? undefined : Number(positiveInput);
-    if (parsed !== undefined && (isNaN(parsed) || parsed < 0 || parsed > 100)) {
-      toast.error("Enter a percentage between 0 and 100");
-      return;
-    }
-
-    setSavingPositive(true);
-    try {
-      await onUpdateScope({ ...client.scope, positivePercentage: parsed });
-      setIsEditingPositive(false);
-      toast.success(parsed !== undefined ? `Positive % saved: ${parsed}%` : "Positive % cleared");
-    } catch (err) {
-      console.error("Saving positive % failed:", err);
-      toast.error(err instanceof Error ? err.message : "Couldn't save Positive %");
-    } finally {
-      setSavingPositive(false);
-    }
-  };
 
   const startEditingPositiveTarget = () => {
     const t = client.scope.positivePercentageTarget;
@@ -306,34 +277,9 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const positiveDiff = positiveTarget !== null && positivePercentage !== null ? positivePercentage - positiveTarget : null;
   const positiveVariant: Variant = positiveDiff === null ? "default" : positiveDiff >= 0 ? "success" : "destructive";
   const positiveStatus =
-    positiveTarget === null ? "No target set" : positivePercentage === null ? "Not entered yet" : positiveDiff! > 0 ? "Over Target" : positiveDiff! < 0 ? "Under Target" : "On track";
-  const positiveCell = isEditingPositive ? (
-    <InlineEdit
-      label="Positive percentage"
-      max={100}
-      value={positiveInput}
-      onChange={setPositiveInput}
-      onSave={savePositive}
-      onCancel={() => setIsEditingPositive(false)}
-      saving={savingPositive}
-    />
-  ) : (
-    positivePercentage === null && onUpdateScope ? (
-      <button
-        type="button"
-        onClick={startEditingPositive}
-        className="rounded-full border border-dashed border-foreground/30 px-3 py-1 font-sans text-sm font-semibold text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
-      >
-        + Enter %
-      </button>
-    ) : (
-      <div className="flex items-center justify-end gap-2">
-        {onUpdateScope && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
-        <span>{positivePercentage !== null ? `${positivePercentage}%` : "—"}</span>
-      </div>
-    )
-  );
-
+    positiveTarget === null ? "No target set" : positivePercentage === null ? "Target set" : positiveDiff! > 0 ? "Over Target" : positiveDiff! < 0 ? "Under Target" : "On track";
+  // Positive % is target-only on the dashboard: the pencil sets the month's
+  // target, the same way the Site Visits pencil sets its figure.
   const positiveTargetCell = isEditingPositiveTarget ? (
     <InlineEdit
       label="Positive percentage target"
@@ -344,17 +290,11 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
       onCancel={() => setIsEditingPositiveTarget(false)}
       saving={savingPositiveTarget}
     />
-  ) : positiveTarget !== null ? (
-    <span className="inline-flex items-center gap-1.5">
-      {positiveTarget}%
-      {onUpdateScope && <EditButton onClick={startEditingPositiveTarget} label="Edit positive percentage target" />}
-    </span>
-  ) : onUpdateScope ? (
-    <button type="button" onClick={startEditingPositiveTarget} className="text-sm font-semibold text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:decoration-foreground">
-      Set target
-    </button>
   ) : (
-    "—"
+    <div className="flex items-center justify-end gap-2">
+      {onUpdateScope && <EditButton onClick={startEditingPositiveTarget} label="Edit positive percentage target" />}
+      <span>{positiveTarget !== null ? `${positiveTarget}%` : "—"}</span>
+    </div>
   );
 
   // Per-platform split (Google / Meta) — targets come from the month's scope.
@@ -386,6 +326,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     pace?: { actual: number; target: number; tone: Variant };
     paceLabel?: string;
     editingTarget?: boolean;
+    actualLabel?: string;
     diff: string;
     status: string;
     tone: Variant;
@@ -494,11 +435,11 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     },
     {
       metric: "Positive %",
-      hint: positivePercentage !== null ? "Lead quality · manually entered" : "Lead quality · not entered yet",
-      target: positiveTargetCell,
-      editingTarget: isEditingPositiveTarget,
+      hint: "Lead quality target",
+      target: positiveTarget !== null ? `${positiveTarget}%` : "—",
       mtdTarget: positiveTarget !== null ? `${positiveTarget}%` : "—",
-      actual: positiveCell,
+      actual: positiveTargetCell,
+      actualLabel: "Target this month",
       pace: positiveTarget !== null && positivePercentage !== null ? { actual: positivePercentage, target: positiveTarget, tone: positiveVariant } : undefined,
       paceLabel: "Actual vs target",
       diff: positiveDiff !== null ? `${Math.abs(Math.round(positiveDiff * 10) / 10)} pts` : "—",
@@ -546,7 +487,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
         <div className="mt-3 font-display text-2xl font-bold tabular-nums">
           <div className="flex items-center">{r.actual}</div>
         </div>
-        <p className="text-xs text-muted-foreground">Month to date</p>
+        <p className="text-xs text-muted-foreground">{r.actualLabel ?? "Month to date"}</p>
 
         <div className="mt-3 min-h-[28px]">
           {pacePct !== null ? (
