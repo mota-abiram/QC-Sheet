@@ -8,6 +8,7 @@ import { LOW_FUNDS_DAYS } from "@/hooks/useFundsRunway";
 import { budgetTrackerClientUrl } from "@/components/dashboard/ClientHeader";
 import { formatCurrency } from "@/utils/calculations";
 import { cn } from "@/lib/utils";
+import { PLATFORM_DOT } from "./platform-colors";
 
 type Platform = "google" | "meta";
 
@@ -37,7 +38,6 @@ interface ClientFundsResponse {
 export const AD_FUNDS_SECTION_ID = "client-funds";
 
 const PLATFORM_LABEL: Record<Platform, string> = { google: "Google Ads", meta: "Meta Ads" };
-const PLATFORM_DOT: Record<Platform, string> = { google: "bg-[hsl(217_89%_61%)]", meta: "bg-[hsl(262_60%_58%)]" };
 
 const money = (v: number | null) => (v === null ? "—" : formatCurrency(v));
 

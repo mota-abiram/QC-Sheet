@@ -1,21 +1,19 @@
-import { DailyPerformance } from "@/types/dashboard";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { chartTooltipStyle, chartLegendStyle } from "./chart-tooltip";
+import { useState } from "react";
+import * as TabsPrimitive from "@radix-ui/react-tabs";
 import {
-  LineChart,
+  ComposedChart,
   Line,
-  BarChart,
   Bar,
-  PieChart,
-  Pie,
-  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer,
 } from "recharts";
+import { DailyPerformance } from "@/types/dashboard";
+import { formatCurrency } from "@/utils/calculations";
+import { cn } from "@/lib/utils";
+import { PLATFORM_DOT, PLATFORM_HEX, compactINR } from "./platform-colors";
 
 interface PerformanceChartsProps {
   dailyPerformance: DailyPerformance[];
@@ -26,6 +24,73 @@ interface PerformanceChartsProps {
   selectedYear: number;
 }
 
+type View = "spend" | "leads";
+
+interface Point {
+  day: number;
+  label: string;
+  projected: boolean;
+  googleSpend?: number;
+  metaSpend?: number;
+  googleLeads?: number;
+  metaLeads?: number;
+  projGoogleSpend?: number;
+  projMetaSpend?: number;
+  projGoogleLeads?: number;
+  projMetaLeads?: number;
+}
+
+const AXIS_TICK = { fontSize: 11, fill: "hsl(var(--muted-foreground))" };
+
+const ChartTooltip = ({
+  active,
+  payload,
+  view,
+}: {
+  active?: boolean;
+  payload?: { payload: Point }[];
+  view: View;
+}) => {
+  if (!active || !payload?.length) return null;
+  const p = payload[0].payload;
+  const g = view === "spend" ? (p.googleSpend ?? p.projGoogleSpend) : (p.googleLeads ?? p.projGoogleLeads);
+  const m = view === "spend" ? (p.metaSpend ?? p.projMetaSpend) : (p.metaLeads ?? p.projMetaLeads);
+  if (g === undefined && m === undefined) return null;
+  const fmt = (v: number) => (view === "spend" ? formatCurrency(v) : v.toLocaleString("en-IN"));
+  return (
+    <div className="min-w-[170px] rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <span className="font-semibold">{p.label}</span>
+        {p.projected && <span className="rounded bg-foreground/5 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">Projected</span>}
+      </div>
+      {[
+        { key: "google" as const, name: "Google", v: g },
+        { key: "meta" as const, name: "Meta", v: m },
+      ].map((r) => (
+        <div key={r.key} className="flex items-center justify-between gap-4 py-0.5">
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", PLATFORM_DOT[r.key])} />
+            {r.name}
+          </span>
+          <span className="font-medium tabular-nums">{r.v === undefined ? "—" : fmt(r.v)}</span>
+        </div>
+      ))}
+      <div className="mt-1 flex justify-between border-t pt-1 font-semibold">
+        <span>Total</span>
+        <span className="tabular-nums">{fmt((g ?? 0) + (m ?? 0))}</span>
+      </div>
+    </div>
+  );
+};
+
+const Summary = ({ label, value, hint }: { label: string; value: string; hint?: string }) => (
+  <div>
+    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+    <p className="mt-0.5 text-lg font-semibold tabular-nums">{value}</p>
+    {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+  </div>
+);
+
 export const PerformanceCharts = ({
   dailyPerformance,
   googleBudget,
@@ -34,215 +99,186 @@ export const PerformanceCharts = ({
   selectedMonth,
   selectedYear,
 }: PerformanceChartsProps) => {
-  // Get today's date to determine cutoff for actual vs predicted
+  const [view, setView] = useState<View>("spend");
+
   const today = new Date();
   const isCurrentMonth = today.getMonth() + 1 === selectedMonth && today.getFullYear() === selectedYear;
   const currentDay = isCurrentMonth ? today.getDate() : daysInMonth;
-  
-  // Calculate average daily values from actual data
-  const daysElapsed = dailyPerformance.length;
-  const totalGoogleSpend = dailyPerformance.reduce((sum, day) => sum + day.googleSpend, 0);
-  const totalMetaSpend = dailyPerformance.reduce((sum, day) => sum + day.metaSpend, 0);
-  const totalGoogleLeads = dailyPerformance.reduce((sum, day) => sum + day.googleLeads, 0);
-  const totalMetaLeads = dailyPerformance.reduce((sum, day) => sum + day.metaLeads, 0);
-  
-  const avgGoogleSpend = daysElapsed > 0 ? totalGoogleSpend / daysElapsed : 0;
-  const avgMetaSpend = daysElapsed > 0 ? totalMetaSpend / daysElapsed : 0;
-  const avgGoogleLeads = daysElapsed > 0 ? totalGoogleLeads / daysElapsed : 0;
-  const avgMetaLeads = daysElapsed > 0 ? totalMetaLeads / daysElapsed : 0;
 
-  // Create a map of existing performance data by date
-  const performanceMap = new Map(
-    dailyPerformance.map((day) => [day.date, day])
-  );
+  const daysWithData = dailyPerformance.length;
+  const sum = (k: "googleSpend" | "metaSpend" | "googleLeads" | "metaLeads") =>
+    dailyPerformance.reduce((t, d) => t + (d[k] || 0), 0);
+  const totals = { googleSpend: sum("googleSpend"), metaSpend: sum("metaSpend"), googleLeads: sum("googleLeads"), metaLeads: sum("metaLeads") };
+  const avg = (v: number) => (daysWithData > 0 ? v / daysWithData : 0);
 
-  // Generate chart data only up to current day (actual) + predicted for rest
-  const chartData = [];
-  
+  const byDate = new Map(dailyPerformance.map((d) => [d.date, d]));
+  const monthShort = new Date(selectedYear, selectedMonth - 1, 1).toLocaleDateString("en-IN", { month: "short" });
+
+  // The projection starts from the last day that has data (usually yesterday).
+  let lastDataDay = 0;
+  for (let day = 1; day <= currentDay; day++) {
+    if (byDate.has(`${selectedYear}-${String(selectedMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`)) lastDataDay = day;
+  }
+
+  const hasFuture = isCurrentMonth && lastDataDay > 0 && lastDataDay < daysInMonth;
+  const data: Point[] = [];
   for (let day = 1; day <= daysInMonth; day++) {
-    const dateStr = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const displayDate = new Date(selectedYear, selectedMonth - 1, day).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-    
-    const existingData = performanceMap.get(dateStr);
-    const isActual = day <= currentDay && existingData;
-    const isPredicted = day > currentDay;
-    
-    if (isActual) {
-      // Actual data
-      chartData.push({
-        date: displayDate,
+    const date = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const label = `${String(day).padStart(2, "0")} ${monthShort}`;
+    const d = byDate.get(date);
+    if (day <= lastDataDay || (day <= currentDay && !hasFuture)) {
+      data.push({
         day,
-        googleSpend: existingData.googleSpend,
-        metaSpend: existingData.metaSpend,
-        googleLeads: existingData.googleLeads,
-        metaLeads: existingData.metaLeads,
-        totalSpend: existingData.googleSpend + existingData.metaSpend,
-        isActual: true,
-        isPredicted: false,
-        // For predicted line continuity, add predicted values on last actual day
-        predictedGoogleSpend: day === currentDay ? existingData.googleSpend : undefined,
-        predictedMetaSpend: day === currentDay ? existingData.metaSpend : undefined,
-        predictedGoogleLeads: day === currentDay ? existingData.googleLeads : undefined,
-        predictedMetaLeads: day === currentDay ? existingData.metaLeads : undefined,
+        label,
+        projected: false,
+        googleSpend: d?.googleSpend,
+        metaSpend: d?.metaSpend,
+        googleLeads: d?.googleLeads,
+        metaLeads: d?.metaLeads,
+        // Join the projected line to the last actual point.
+        projGoogleSpend: day === lastDataDay && hasFuture && d ? d.googleSpend : undefined,
+        projMetaSpend: day === lastDataDay && hasFuture && d ? d.metaSpend : undefined,
       });
-    } else if (isPredicted) {
-      // Predicted data (future days)
-      chartData.push({
-        date: displayDate,
+    } else if (!hasFuture) {
+      data.push({ day, label, projected: false });
+    } else {
+      data.push({
         day,
-        googleSpend: undefined,
-        metaSpend: undefined,
-        googleLeads: undefined,
-        metaLeads: undefined,
-        totalSpend: undefined,
-        isActual: false,
-        isPredicted: true,
-        predictedGoogleSpend: avgGoogleSpend,
-        predictedMetaSpend: avgMetaSpend,
-        predictedGoogleLeads: Math.round(avgGoogleLeads),
-        predictedMetaLeads: Math.round(avgMetaLeads),
+        label,
+        projected: true,
+        projGoogleSpend: avg(totals.googleSpend),
+        projMetaSpend: avg(totals.metaSpend),
+        projGoogleLeads: Math.round(avg(totals.googleLeads)),
+        projMetaLeads: Math.round(avg(totals.metaLeads)),
       });
     }
   }
 
-  const budgetData = [
-    { name: "Google Ads", value: googleBudget, color: "hsl(var(--chart-1))" },
-    { name: "Meta Ads", value: metaBudget, color: "hsl(var(--chart-2))" },
-  ];
+  const hasProjection = hasFuture;
+  const totalSpend = totals.googleSpend + totals.metaSpend;
+  const totalLeads = totals.googleLeads + totals.metaLeads;
+  const remainingDays = daysInMonth - lastDataDay;
+  const projectedSpend = totalSpend + avg(totalSpend) * remainingDays;
+  const projectedLeads = totalLeads + Math.round(avg(totalLeads)) * remainingDays;
+  const peak = dailyPerformance.reduce<DailyPerformance | null>((best, d) => {
+    const v = view === "spend" ? d.googleSpend + d.metaSpend : d.googleLeads + d.metaLeads;
+    const b = best ? (view === "spend" ? best.googleSpend + best.metaSpend : best.googleLeads + best.metaLeads) : -1;
+    return v > b ? d : best;
+  }, null);
+  const peakValue = peak ? (view === "spend" ? peak.googleSpend + peak.metaSpend : peak.googleLeads + peak.metaLeads) : 0;
+  const peakLabel = peak ? new Date(`${peak.date}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : undefined;
+
+  const spend = view === "spend";
+  const fmt = (v: number) => (spend ? formatCurrency(v) : Math.round(v).toLocaleString("en-IN"));
+  const tickEvery = daysInMonth > 20 ? 5 : 2;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <Card className="transition-shadow duration-200 hover:shadow-md">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            Daily Spend Trend
-            <span className="text-xs font-normal text-muted-foreground">
-              (Solid: Actual, Dotted: Predicted)
+    <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Daily trends">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Daily trends</h2>
+          <p className="text-sm text-muted-foreground">
+            Day-by-day {spend ? "spend (excl. GST)" : "leads"} by platform
+            {hasProjection && " · rest of month projected from the daily average"}
+          </p>
+        </div>
+        {/* Legend: identity is in the dot + name, projection in the line style */}
+        <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+          {(["google", "meta"] as const).map((k) => (
+            <span key={k} className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", PLATFORM_DOT[k])} />
+              {k === "google" ? "Google" : "Meta"}
             </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-              <XAxis dataKey="date" className="text-xs" />
-              <YAxis className="text-xs" />
-              <Tooltip
-                contentStyle={chartTooltipStyle}
-                formatter={(value: number, name: string) => {
-                  if (value === undefined) return ['-', name];
-                  return [`₹${value.toLocaleString()}`, name];
-                }}
-              />
-              <Legend wrapperStyle={chartLegendStyle} />
-              {/* Actual spend lines */}
-              <Line
-                type="monotone"
-                dataKey="googleSpend"
-                stroke="hsl(var(--chart-1))"
-                name="Google Spend"
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                connectNulls={false}
-              />
-              <Line
-                type="monotone"
-                dataKey="metaSpend"
-                stroke="hsl(var(--chart-2))"
-                name="Meta Spend"
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                connectNulls={false}
-              />
-              {/* Predicted spend lines (dotted) */}
-              <Line
-                type="monotone"
-                dataKey="predictedGoogleSpend"
-                stroke="hsl(var(--chart-1))"
-                name="Google (Predicted)"
-                strokeWidth={2}
-                strokeDasharray="5 5"
-                dot={false}
-                connectNulls={true}
-              />
-              <Line
-                type="monotone"
-                dataKey="predictedMetaSpend"
-                stroke="hsl(var(--chart-2))"
-                name="Meta (Predicted)"
-                strokeWidth={2}
-                strokeDasharray="5 5"
-                dot={false}
-                connectNulls={true}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      <Card className="transition-shadow duration-200 hover:shadow-md">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            Leads Per Day
-            <span className="text-xs font-normal text-muted-foreground">
-              (Solid: Actual, Faded: Predicted)
+          ))}
+          {hasProjection && (
+            <span className="inline-flex items-center gap-1.5">
+              {spend ? (
+                <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" /></svg>
+              ) : (
+                <span aria-hidden="true" className="h-2 w-3 rounded-sm bg-foreground/20" />
+              )}
+              Projected
             </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-              <XAxis dataKey="date" className="text-xs" />
-              <YAxis className="text-xs" />
-              <Tooltip
-                contentStyle={chartTooltipStyle}
-              />
-              <Legend wrapperStyle={chartLegendStyle} />
-              {/* Actual leads */}
-              <Bar dataKey="googleLeads" fill="hsl(var(--chart-1))" name="Google Leads" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="metaLeads" fill="hsl(var(--chart-2))" name="Meta Leads" radius={[4, 4, 0, 0]} />
-              {/* Predicted leads (with opacity) */}
-              <Bar dataKey="predictedGoogleLeads" fill="hsl(var(--chart-1) / 0.4)" name="Google (Predicted)" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="predictedMetaLeads" fill="hsl(var(--chart-2) / 0.4)" name="Meta (Predicted)" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
+          )}
+        </div>
+      </div>
 
-      <Card className="lg:col-span-2 transition-shadow duration-200 hover:shadow-md">
-        <CardHeader>
-          <CardTitle>Budget Allocation</CardTitle>
-        </CardHeader>
-        <CardContent className="flex justify-center">
-          <ResponsiveContainer width="100%" height={300}>
-            <PieChart>
-              <Pie
-                data={budgetData}
-                cx="50%"
-                cy="50%"
-                labelLine={false}
-                label={({ name, percent }) =>
-                  `${name}: ${(percent * 100).toFixed(0)}%`
-                }
-                outerRadius={100}
-                fill="hsl(var(--muted))"
-                dataKey="value"
-              >
-                {budgetData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
-                ))}
-              </Pie>
-              <Tooltip
-                contentStyle={chartTooltipStyle}
-              />
-            </PieChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-    </div>
+      <TabsPrimitive.Root value={view} onValueChange={(v) => setView(v as View)}>
+        <TabsPrimitive.List aria-label="Trend metric" className="mb-5 flex gap-6 border-b">
+          {[
+            { value: "spend", label: "Spend" },
+            { value: "leads", label: "Leads" },
+          ].map((t) => (
+            <TabsPrimitive.Trigger
+              key={t.value}
+              value={t.value}
+              className="-mb-px border-b-2 border-transparent pb-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:font-semibold data-[state=active]:text-foreground"
+            >
+              {t.label}
+            </TabsPrimitive.Trigger>
+          ))}
+        </TabsPrimitive.List>
+      </TabsPrimitive.Root>
+
+      <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Summary label={spend ? "Spend MTD" : "Leads MTD"} value={fmt(spend ? totalSpend : totalLeads)} />
+        <Summary
+          label="Daily average"
+          value={spend ? formatCurrency(avg(totalSpend)) : avg(totalLeads).toFixed(1)}
+          hint={`${daysWithData} day${daysWithData === 1 ? "" : "s"} of data`}
+        />
+        <Summary label="Best day" value={peak ? fmt(peakValue) : "—"} hint={peakLabel} />
+        <Summary
+          label="Month-end projection"
+          value={daysWithData > 0 ? fmt(spend ? projectedSpend : projectedLeads) : "—"}
+          hint={spend && googleBudget + metaBudget > 0 ? `of ${formatCurrency(googleBudget + metaBudget)} budget` : undefined}
+        />
+      </div>
+
+      <div className="h-[300px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap="20%">
+            <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.6} />
+            <XAxis
+              dataKey="day"
+              tick={AXIS_TICK}
+              tickLine={false}
+              axisLine={{ stroke: "hsl(var(--border))" }}
+              ticks={data.filter((p) => p.day === 1 || p.day % tickEvery === 0).map((p) => p.day)}
+              tickFormatter={(d: number) => `${d} ${monthShort}`}
+            />
+            <YAxis
+              tick={AXIS_TICK}
+              tickLine={false}
+              axisLine={false}
+              width={52}
+              allowDecimals={false}
+              tickFormatter={(v: number) => (spend ? compactINR(v) : String(v))}
+            />
+            <Tooltip
+              content={<ChartTooltip view={view} />}
+              cursor={spend ? { stroke: "hsl(var(--muted-foreground))", strokeWidth: 1, strokeDasharray: "3 3" } : { fill: "hsl(var(--foreground) / 0.04)" }}
+            />
+            {spend ? (
+              <>
+                <Line type="monotone" dataKey="googleSpend" stroke={PLATFORM_HEX.google} strokeWidth={2} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "hsl(var(--card))" }} connectNulls={false} isAnimationActive={false} />
+                <Line type="monotone" dataKey="metaSpend" stroke={PLATFORM_HEX.meta} strokeWidth={2} dot={false} activeDot={{ r: 4, strokeWidth: 2, stroke: "hsl(var(--card))" }} connectNulls={false} isAnimationActive={false} />
+                <Line type="monotone" dataKey="projGoogleSpend" stroke={PLATFORM_HEX.google} strokeOpacity={0.6} strokeWidth={2} strokeDasharray="4 3" dot={false} activeDot={false} connectNulls isAnimationActive={false} />
+                <Line type="monotone" dataKey="projMetaSpend" stroke={PLATFORM_HEX.meta} strokeOpacity={0.6} strokeWidth={2} strokeDasharray="4 3" dot={false} activeDot={false} connectNulls isAnimationActive={false} />
+              </>
+            ) : (
+              <>
+                {/* Stacked per day; a surface-coloured stroke gives the 2px gap between segments */}
+                <Bar dataKey="googleLeads" stackId="leads" fill={PLATFORM_HEX.google} stroke="hsl(var(--card))" strokeWidth={1} isAnimationActive={false} />
+                <Bar dataKey="metaLeads" stackId="leads" fill={PLATFORM_HEX.meta} stroke="hsl(var(--card))" strokeWidth={1} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="projGoogleLeads" stackId="leads" fill={PLATFORM_HEX.google} fillOpacity={0.25} stroke="hsl(var(--card))" strokeWidth={1} isAnimationActive={false} />
+                <Bar dataKey="projMetaLeads" stackId="leads" fill={PLATFORM_HEX.meta} fillOpacity={0.25} stroke="hsl(var(--card))" strokeWidth={1} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+              </>
+            )}
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Exact daily figures are in the table below.</p>
+    </section>
   );
 };

@@ -7,6 +7,7 @@ import { useState, useEffect, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { PLATFORM_DOT } from "./platform-colors";
 
 interface MetricsOverviewProps {
   client: Client;
@@ -429,7 +430,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     ...platformStats.map((p, idx) => ({
       value: p.key,
       label: `${p.label} Ads`,
-      dot: p.key === "google" ? "bg-[hsl(217_89%_61%)]" : "bg-[hsl(262_60%_58%)]",
+      dot: PLATFORM_DOT[p.key],
       alerts: offTarget([platformBudgetRows[idx], platformLeadRows[idx], platformCplRows[idx]]),
     })),
   ];
