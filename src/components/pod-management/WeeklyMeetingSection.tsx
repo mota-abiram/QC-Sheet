@@ -14,7 +14,7 @@ import { useWeeklyMeetings, WeeklyMeeting, getWeeksInMonth, weekShareOfTarget, f
 import { supabase } from "@/integrations/supabase/client";
 import { getDaysInMonth } from "date-fns";
 import { toast } from "sonner";
-import { LineChart as RechartsLineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { ComposedChart, Bar, Line, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 import { Pod, PodClient } from '@/hooks/usePods';
 import { MonthlyComparison } from "./MonthlyComparison";
@@ -82,7 +82,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
   const [compareYear, setCompareYear] = useState<number | null>(null);
   const [compareViewMode, setCompareViewMode] = useState<"graph" | "data">("graph");
   const [alertsExpanded, setAlertsExpanded] = useState(true);
-  const [trendMetric, setTrendMetric] = useState<string>("leadsAchieved");
+  const [trendMetric, setTrendMetric] = useState<string>("leads");
   const [monthlyScope, setMonthlyScope] = useState<MonthlyScope>(EMPTY_SCOPE);
   const [activeTab, setActiveTab] = useState("weekly");
   const [podFilteredClients, setPodFilteredClients] = useState<Client[]>(clients);
@@ -367,17 +367,13 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     return value === null || value === undefined ? "" : String(value);
   };
 
-  // Calculate weekly targets from monthly scope
-  const getWeeklyTargets = () => {
-    const daysInMonth = getDaysInMonth(new Date(selectedYear, selectedMonth - 1));
-    return {
-      leadsTarget: Math.round((monthlyScope.target / daysInMonth) * 7),
-      siteVisitTarget: Math.round((monthlyScope.siteVisitTarget / daysInMonth) * 7),
-      costPerSiteVisitTarget: monthlyScope.costPerSiteVisitTarget,
-    };
-  };
-
-  const weeklyTargets = getWeeklyTargets();
+  // A week's targets: the monthly scope split by the days the week covers,
+  // so a short final week gets a short-week target.
+  const targetsFor = (week: { startDate: Date; endDate: Date; weekNumber: number; label: string }) => ({
+    leadsTarget: weekShareOfTarget(monthlyScope.target, week, selectedMonth, selectedYear),
+    siteVisitTarget: weekShareOfTarget(monthlyScope.siteVisitTarget, week, selectedMonth, selectedYear),
+    costPerSiteVisitTarget: monthlyScope.costPerSiteVisitTarget,
+  });
 
   const getScopeVsDeliverableStats = () => {
     let totalTarget = 0;
@@ -407,13 +403,13 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
       const weekDeliverables = weeklyDeliverables[week.weekNumber] || [];
 
       // Check leads achieved vs target
-      if (weekCalc?.totalLeads !== undefined && weeklyTargets.leadsTarget > 0) {
-        const percentage = (weekCalc.totalLeads / weeklyTargets.leadsTarget) * 100;
+      if (weekCalc?.totalLeads !== undefined && targetsFor(week).leadsTarget > 0) {
+        const percentage = (weekCalc.totalLeads / targetsFor(week).leadsTarget) * 100;
         if (percentage < 70) {
           alerts.push({
             weekNumber: week.weekNumber,
             type: "error",
-            message: `Leads at ${percentage.toFixed(0)}% of target (${weekCalc.totalLeads}/${weeklyTargets.leadsTarget})`,
+            message: `Leads at ${percentage.toFixed(0)}% of target (${weekCalc.totalLeads}/${targetsFor(week).leadsTarget})`,
             metric: "Leads",
           });
         }
@@ -447,30 +443,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     });
 
     return alerts;
-  }, [weeks, meetings, calculatedMetrics, weeklyDeliverables, weeklyTargets, monthlyScope]);
-
-  const getChartData = () => {
-    return weeks.map(week => {
-      const meeting = getMeetingForWeek(week.weekNumber);
-      const weekCalc = calculatedMetrics[week.weekNumber];
-      const compareMeeting = compareMeetings?.find(m => m.weekNumber === week.weekNumber);
-      
-      return {
-        name: `W${week.weekNumber}`,
-        leadsTarget: weeklyTargets.leadsTarget,
-        leadsAchieved: weekCalc?.totalLeads ?? meeting?.leadsAchieved ?? null,
-        siteVisits: meeting?.siteVisitsActual ?? null,
-        cplCalculated: weekCalc?.cpl ?? null,
-        costPerSiteVisit: meeting?.costPerSiteVisitActual ?? null,
-        seoOverview: meeting?.seoOverview ?? null,
-        engagementRate: meeting?.engagementRate ?? null,
-        cpm: meeting?.cpm ?? null,
-        // Compare data
-        leadsAchievedCompare: compareMeeting?.leadsAchieved ?? null,
-        cplCompare: null, // Would need separate calculation
-      };
-    });
-  };
+  }, [weeks, meetings, calculatedMetrics, weeklyDeliverables, monthlyScope]);
 
   const months = [
     { value: 1, label: "January" },
@@ -489,7 +462,6 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
 
   const years = [2024, 2025, 2026, 2027];
   const daysInMonth = getDaysInMonth(new Date(selectedYear, selectedMonth - 1));
-  const chartData = getChartData();
   const scopeStats = getScopeVsDeliverableStats();
 
   const exportToCSV = () => {
@@ -507,7 +479,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
       return [
         `Week ${week.weekNumber}`,
         `${week.startDate.getDate()}-${week.endDate.getDate()} ${week.startDate.toLocaleDateString('en-US', { month: 'short' })}`,
-        weeklyTargets.leadsTarget,
+        targetsFor(week).leadsTarget,
         weekCalc?.totalLeads ?? meeting?.leadsAchieved ?? "",
         meeting?.siteVisitsActual ?? "",
         weekCalc?.cpl?.toFixed(2) ?? "",
@@ -614,7 +586,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
         const weekCalc = calculatedMetrics[week.weekNumber];
         return [
           `Week ${week.weekNumber}`,
-          weeklyTargets.leadsTarget,
+          targetsFor(week).leadsTarget,
           weekCalc?.totalLeads ?? "-",
           meeting?.siteVisitsActual ?? "-",
           weekCalc?.cpl?.toFixed(2) ?? "-",
@@ -817,19 +789,105 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     {} as Record<string, number>,
   );
 
-  const TREND_METRICS = [
-    { key: "leadsAchieved", label: "Leads", fmt: (v: number) => Math.round(v).toLocaleString("en-IN"), target: "leadsTarget" },
-    { key: "cplCalculated", label: "CPL", fmt: inr },
-    { key: "costPerSiteVisit", label: "Cost / SV", fmt: inr },
-    { key: "siteVisits", label: "Site visits", fmt: (v: number) => Math.round(v).toLocaleString("en-IN") },
-    { key: "seoOverview", label: "SEO", fmt: (v: number) => v.toFixed(1) },
-    { key: "engagementRate", label: "Engagement", fmt: (v: number) => `${v.toFixed(2)}%` },
-    { key: "cpm", label: "CPM", fmt: inr },
-  ] as const;
+  // ---- Trends: one row per week with every metric and its target ----
+  type TrendKey = "leads" | "spend" | "siteVisits" | "cpl" | "costPerSv" | "cpm" | "quality" | "seo" | "engagement";
+  const count = (v: number) => Math.round(v).toLocaleString("en-IN");
+  const TREND_METRICS: {
+    key: TrendKey;
+    label: string;
+    group: "Volume" | "Cost" | "Quality & content";
+    fmt: (v: number) => string;
+    better: "up" | "down" | null;
+    kind: "bar" | "line";
+    month: number | null;
+    monthLabel: string;
+    help: string;
+  }[] = [
+    { key: "leads", label: "Leads", group: "Volume", fmt: count, better: "up", kind: "bar", month: totalLeads, monthLabel: "Month to date", help: "Google + Meta leads from daily performance" },
+    { key: "spend", label: "Spend", group: "Volume", fmt: inr, better: null, kind: "bar", month: totalSpend, monthLabel: "Month to date", help: "Google + Meta spend; the target is the budget's share for the week" },
+    { key: "siteVisits", label: "Site visits", group: "Volume", fmt: count, better: "up", kind: "bar", month: totalSiteVisits, monthLabel: "Month to date", help: "Entered in each week's meeting" },
+    { key: "cpl", label: "Cost per lead", group: "Cost", fmt: inr, better: "down", kind: "line", month: avgCpl || null, monthLabel: "Month", help: "Spend ÷ leads" },
+    { key: "costPerSv", label: "Cost per site visit", group: "Cost", fmt: inr, better: "down", kind: "line", month: costPerSv || null, monthLabel: "Month", help: "Spend ÷ site visits" },
+    { key: "cpm", label: "CPM", group: "Cost", fmt: inr, better: "down", kind: "line", month: avgCpm || null, monthLabel: "Average", help: "Cost per 1,000 impressions" },
+    { key: "quality", label: "Lead quality", group: "Quality & content", fmt: (v) => `${v.toFixed(1)}%`, better: "up", kind: "line", month: leadQuality, monthLabel: "Month", help: "Positive leads ÷ leads" },
+    { key: "seo", label: "SEO overview", group: "Quality & content", fmt: (v) => v.toFixed(1), better: "up", kind: "line", month: avgSeo || null, monthLabel: "Average", help: "Score out of 100" },
+    { key: "engagement", label: "Engagement rate", group: "Quality & content", fmt: (v) => `${v.toFixed(2)}%`, better: "up", kind: "line", month: avgEngagement || null, monthLabel: "Average", help: "Social engagement" },
+  ];
+  const trendRows = weeks.map((w) => {
+    const m = getMeetingForWeek(w.weekNumber);
+    const c = calculatedMetrics[w.weekNumber];
+    const t = targetsFor(w);
+    const started = w.startDate <= nowD;
+    const spend = started && c ? c.totalSpend || 0 : null;
+    const sv = m?.siteVisitsActual ?? null;
+    const v: Record<TrendKey, number | null> = {
+      leads: started && c ? c.totalLeads ?? 0 : null,
+      spend,
+      siteVisits: sv,
+      cpl: c?.cpl ?? null,
+      costPerSv: sv && spend ? spend / sv : null,
+      cpm: m?.cpm ?? null,
+      quality: m?.qualityPercentActual ?? null,
+      seo: m?.seoOverview ?? null,
+      engagement: m?.engagementRate ?? null,
+    };
+    const target: Partial<Record<TrendKey, number | null>> = {
+      leads: t.leadsTarget || null,
+      siteVisits: t.siteVisitTarget || null,
+      spend: monthlyScope.budget ? weekShareOfTarget(monthlyScope.budget, w, selectedMonth, selectedYear) : null,
+      cpl: monthlyScope.cplTarget || null,
+      costPerSv: monthlyScope.costPerSiteVisitTarget || null,
+      quality: monthlyScope.positiveTarget || null,
+    };
+    return { week: w, name: `W${w.weekNumber}`, started, v, target };
+  });
   const trend = TREND_METRICS.find((m) => m.key === trendMetric) ?? TREND_METRICS[0];
-  const trendTarget = "target" in trend ? trend.target : null;
-  // Weeks that haven't started have no actuals; plot them as gaps, not zeros.
-  const trendData = chartData.map((d, i) => (weeks[i] && weeks[i].startDate > nowD ? { ...d, [trend.key]: null } : d));
+  // Latest entered week, the one before it, and the change between them
+  const trendSummary = (key: TrendKey) => {
+    const pts = trendRows.filter((r) => r.v[key] !== null);
+    const last = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    const change = last && prev && prev.v[key] ? ((last.v[key]! - prev.v[key]!) / prev.v[key]!) * 100 : null;
+    return { last, prev, change, n: pts.length };
+  };
+  // Good or bad depends on the metric: lower is better for costs
+  const changeTone = (change: number | null, better: "up" | "down" | null) =>
+    change === null || better === null || Math.abs(change) < 0.5
+      ? "default"
+      : (change > 0) === (better === "up")
+        ? "success"
+        : "destructive";
+  const sparkline = (key: TrendKey, active: boolean) => {
+    const vals = trendRows.map((r) => r.v[key]);
+    const nums = vals.filter((x): x is number => x !== null);
+    if (nums.length === 0) return <div className="h-7 w-24" aria-hidden="true" />;
+    const lo = Math.min(...nums);
+    const hi = Math.max(...nums);
+    const W = 96;
+    const H = 28;
+    const x = (i: number) => (vals.length === 1 ? W / 2 : 3 + (i * (W - 6)) / (vals.length - 1));
+    const y = (v: number) => (hi === lo ? H / 2 : H - 4 - ((v - lo) / (hi - lo)) * (H - 8));
+    // Split at gaps so missing weeks aren't bridged
+    const segs: string[] = [];
+    let cur: string[] = [];
+    vals.forEach((v, i) => {
+      if (v === null) {
+        if (cur.length) segs.push(cur.join(" "));
+        cur = [];
+      } else cur.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+    });
+    if (cur.length) segs.push(cur.join(" "));
+    const lastI = vals.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0).pop()!;
+    const color = active ? "#b7790b" : "hsl(var(--muted-foreground))";
+    return (
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="shrink-0" aria-hidden="true">
+        {segs.map((pts, i) => (
+          <polyline key={i} points={pts} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+        <circle cx={x(lastI)} cy={y(vals[lastI]!)} r={3} fill={color} stroke="hsl(var(--card))" strokeWidth={1.5} />
+      </svg>
+    );
+  };
 
   return (
     <div className="space-y-5">
@@ -1059,7 +1117,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                     const hasEdits = !!editingValues[week.weekNumber];
                     const weekCalc = calculatedMetrics[week.weekNumber];
                     const leads = weekCalc?.totalLeads ?? null;
-                    const leadPct = weeklyTargets.leadsTarget > 0 && leads !== null ? (leads / weeklyTargets.leadsTarget) * 100 : null;
+                    const leadPct = targetsFor(week).leadsTarget > 0 && leads !== null ? (leads / targetsFor(week).leadsTarget) * 100 : null;
                     const sv = parseFloat(getValue(week.weekNumber, "siteVisitsActual")) || 0;
                     const spend = weekCalc?.totalSpend || 0;
                     const costPerSV = sv > 0 && spend > 0 ? spend / sv : null;
@@ -1087,7 +1145,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                 <span className={cn("font-semibold tabular-nums", leadPct !== null && !future && leadPct >= 100 ? "text-success" : "text-foreground")}>
                                   {shownLeads ?? "—"}
                                 </span>
-                                <span className="tabular-nums">/{weeklyTargets.leadsTarget}</span>
+                                <span className="tabular-nums">/{targetsFor(week).leadsTarget}</span>
                               </span>
                               <span>
                                 CPL <span className="font-semibold tabular-nums text-foreground">{weekCalc?.cpl ? inr(weekCalc.cpl) : "—"}</span>
@@ -1108,12 +1166,12 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                 <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
                                   {(() => {
                                     const q = parseFloat(getValue(week.weekNumber, "qualityPercentActual"));
-                                    const svPct = weeklyTargets.siteVisitTarget > 0 ? (sv / weeklyTargets.siteVisitTarget) * 100 : null;
+                                    const svPct = targetsFor(week).siteVisitTarget > 0 ? (sv / targetsFor(week).siteVisitTarget) * 100 : null;
                                     const tiles: { label: string; value: string; sub?: string; pct?: number | null; tone?: "success" | "warning" | "destructive" | "default" }[] = [
                                       {
                                         label: "Leads",
                                         value: shownLeads !== null ? String(shownLeads) : "—",
-                                        sub: `Target ${weeklyTargets.leadsTarget}`,
+                                        sub: `Target ${targetsFor(week).leadsTarget}`,
                                         pct: future ? null : leadPct,
                                       },
                                       { label: "Spend", value: future ? "—" : inr(spend), sub: "Google + Meta" },
@@ -1121,16 +1179,16 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                       {
                                         label: "Site visits",
                                         value: sv ? String(sv) : "—",
-                                        sub: `Target ${weeklyTargets.siteVisitTarget}`,
+                                        sub: `Target ${targetsFor(week).siteVisitTarget}`,
                                         pct: sv ? svPct : null,
                                       },
                                       {
                                         label: "Cost / site visit",
                                         value: costPerSV !== null ? inr(costPerSV) : "—",
-                                        sub: weeklyTargets.costPerSiteVisitTarget ? `Target ${inr(weeklyTargets.costPerSiteVisitTarget)}` : "No target",
+                                        sub: targetsFor(week).costPerSiteVisitTarget ? `Target ${inr(targetsFor(week).costPerSiteVisitTarget)}` : "No target",
                                         tone:
-                                          costPerSV !== null && weeklyTargets.costPerSiteVisitTarget > 0
-                                            ? costPerSV <= weeklyTargets.costPerSiteVisitTarget
+                                          costPerSV !== null && targetsFor(week).costPerSiteVisitTarget > 0
+                                            ? costPerSV <= targetsFor(week).costPerSiteVisitTarget
                                               ? "success"
                                               : "destructive"
                                             : "default",
@@ -1184,7 +1242,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                       id: `sv-${week.weekNumber}`,
                                       label: "Site visits",
                                       value: getValue(week.weekNumber, "siteVisitsActual"),
-                                      help: `Target ${weeklyTargets.siteVisitTarget}`,
+                                      help: `Target ${targetsFor(week).siteVisitTarget}`,
                                       onChange: (v) => {
                                         handleInputChange(week.weekNumber, "siteVisitsActual", v);
                                         const siteVisits = parseFloat(v);
@@ -1573,7 +1631,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                     const calc = calculatedMetrics[week.weekNumber];
                     const future = week.startDate > nowD;
                     const leads = future ? null : calc?.totalLeads ?? null;
-                    const lp = leads !== null && weeklyTargets.leadsTarget > 0 ? (leads / weeklyTargets.leadsTarget) * 100 : null;
+                    const lp = leads !== null && targetsFor(week).leadsTarget > 0 ? (leads / targetsFor(week).leadsTarget) * 100 : null;
                     const [, title = week.label, dates = ""] = week.label.match(/^(Week \d+)\s*\((.*)\)$/) ?? [];
                     const rows: [string, string][] = [
                       ["Spend", !future && calc?.totalSpend ? inr(calc.totalSpend) : "—"],
@@ -1610,7 +1668,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                             <span className="text-muted-foreground">Leads</span>
                             <span className="tabular-nums">
                               <span className="font-display text-lg font-bold">{leads ?? "—"}</span>
-                              <span className="text-muted-foreground"> / {weeklyTargets.leadsTarget}</span>
+                              <span className="text-muted-foreground"> / {targetsFor(week).leadsTarget}</span>
                             </span>
                           </div>
                           <div className="mt-1.5">
@@ -1951,93 +2009,224 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
             </TabsContent>
 
             {/* Trends: one metric at a time, so scales never mix */}
-            <TabsContent value="charts" className="mt-5">
-              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Weekly trends">
+            <TabsContent value="charts" className="mt-5 space-y-5">
+              {/* 1. Every metric at a glance; pick one to chart */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Metric overview">
                 <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                   <div>
                     <h3 className="text-lg font-semibold">Weekly trends</h3>
-                    <p className="text-sm text-muted-foreground">{monthName} {selectedYear}, week by week</p>
-                  </div>
-                  <div className="inline-flex flex-wrap rounded-full bg-foreground/5 p-1" role="group" aria-label="Metric">
-                    {TREND_METRICS.map((m) => (
-                      <button
-                        key={m.key}
-                        type="button"
-                        onClick={() => setTrendMetric(m.key)}
-                        aria-pressed={trend.key === m.key}
-                        className={cn(
-                          "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
-                          trend.key === m.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
+                    <p className="text-sm text-muted-foreground">
+                      {monthName} {selectedYear} · latest week and its change from the week before · pick a metric to chart it
+                    </p>
                   </div>
                 </div>
-                <div className="mb-2 flex items-center gap-4 text-xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="#b7790b" strokeWidth="2" /></svg>
-                    {trend.label}
-                  </span>
-                  {trendTarget && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="#64748b" strokeWidth="2" strokeDasharray="4 3" /></svg>
-                      Weekly target
-                    </span>
-                  )}
-                </div>
-                <div className="h-[260px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <RechartsLineChart data={trendData} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                      <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.6} />
-                      <XAxis dataKey="name" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={{ stroke: "hsl(var(--border))" }} />
-                      <YAxis
-                        tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                        tickLine={false}
-                        axisLine={false}
-                        width={60}
-                        tickFormatter={(v: number) => trend.fmt(v)}
-                      />
-                      <Tooltip
-                        cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }}
-                        content={({ active, payload, label }) => {
-                          if (!active || !payload?.length) return null;
-                          const p = payload[0].payload as Record<string, number | null>;
-                          const v = p[trend.key];
+                <div className="grid gap-3 md:grid-cols-3">
+                  {(["Volume", "Cost", "Quality & content"] as const).map((group) => (
+                    <div key={group} className="rounded-2xl border bg-card/70 p-2">
+                      <p className={cn(labelCls, "px-2.5 pb-1 pt-1.5")}>{group}</p>
+                      <div className="space-y-1">
+                        {TREND_METRICS.filter((m) => m.group === group).map((m) => {
+                          const { last, change } = trendSummary(m.key);
+                          const active = trend.key === m.key;
+                          const tone = changeTone(change, m.better);
                           return (
-                            <div className="min-w-[150px] rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-                              <p className="mb-1 font-semibold">Week {String(label).replace("W", "")}</p>
-                              <p className="flex justify-between gap-3">
-                                <span className="text-muted-foreground">{trend.label}</span>
-                                <span className="font-medium tabular-nums">{v === null || v === undefined ? "—" : trend.fmt(v)}</span>
-                              </p>
-                              {trendTarget && (
-                                <p className="flex justify-between gap-3">
-                                  <span className="text-muted-foreground">Target</span>
-                                  <span className="font-medium tabular-nums">{p[trendTarget] ?? "—"}</span>
-                                </p>
+                            <button
+                              key={m.key}
+                              type="button"
+                              onClick={() => setTrendMetric(m.key)}
+                              aria-pressed={active}
+                              className={cn(
+                                "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                active ? "bg-primary/10 ring-1 ring-primary/40" : "hover:bg-foreground/[0.04]",
                               )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className={cn("truncate text-xs", active ? "font-semibold text-foreground" : "text-muted-foreground")}>{m.label}</p>
+                                <p className="flex flex-wrap items-baseline gap-x-2">
+                                  <span className="font-display text-lg font-bold tabular-nums">{last ? m.fmt(last.v[m.key]!) : "—"}</span>
+                                  {last && <span className="text-[11px] text-muted-foreground">W{last.week.weekNumber}</span>}
+                                </p>
+                              </div>
+                              {change !== null && (
+                                <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums", PILL[tone])}>
+                                  {change > 0 ? "▲" : change < 0 ? "▼" : ""} {Math.abs(change).toFixed(0)}%
+                                </span>
+                              )}
+                              {sparkline(m.key, active)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* 2. The chosen metric, week by week against its target */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label={`${trend.label} by week`}>
+                {(() => {
+                  const hasTarget = trendRows.some((r) => r.target[trend.key]);
+                  const data = trendRows.map((r) => ({ name: r.name, value: r.v[trend.key], target: r.target[trend.key] ?? null, row: r }));
+                  const { n } = trendSummary(trend.key);
+                  const vsTarget = (v: number | null, t: number | null | undefined) =>
+                    v === null || !t || trend.better === null ? null : ((v - t) / t) * 100;
+                  const targetTone = (d: number | null) =>
+                    d === null ? "default" : (trend.better === "up" ? d >= 0 : d <= 0) ? "success" : Math.abs(d) <= 15 ? "warning" : "destructive";
+                  return (
+                    <>
+                      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                          <h3 className="text-lg font-semibold">{trend.label} by week</h3>
+                          <p className="text-sm text-muted-foreground">{trend.help}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className={labelCls}>{trend.monthLabel}</p>
+                          <p className="font-display text-2xl font-bold tabular-nums">{trend.month !== null ? trend.fmt(trend.month) : "—"}</p>
+                        </div>
+                      </div>
+
+                      <div className="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          {trend.kind === "bar" ? (
+                            <span className="h-2.5 w-2.5 rounded-[3px] bg-[#b7790b]" aria-hidden="true" />
+                          ) : (
+                            <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="#b7790b" strokeWidth="2" /></svg>
+                          )}
+                          {trend.label}
+                        </span>
+                        {hasTarget && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="#64748b" strokeWidth="2" strokeDasharray="4 3" /></svg>
+                            {trend.key === "spend" ? "Budget for the week" : "Target"}
+                          </span>
+                        )}
+                      </div>
+
+                      {n === 0 ? (
+                        <p className="flex h-[260px] items-center justify-center rounded-2xl border border-dashed text-sm text-muted-foreground">
+                          No {trend.label.toLowerCase()} entered for {monthName} yet
+                        </p>
+                      ) : (
+                        <div className="h-[260px]">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+                              <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.6} />
+                              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={{ stroke: "hsl(var(--border))" }} padding={trend.kind === "line" ? { left: 28, right: 28 } : undefined} />
+                              <YAxis
+                                tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                                tickLine={false}
+                                axisLine={false}
+                                width={64}
+                                tickFormatter={(v: number) => trend.fmt(v)}
+                              />
+                              <Tooltip
+                                cursor={trend.kind === "bar" ? { fill: "hsl(var(--foreground))", fillOpacity: 0.04 } : { stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }}
+                                content={({ active, payload }) => {
+                                  if (!active || !payload?.length) return null;
+                                  const p = payload[0].payload as (typeof data)[number];
+                                  const i = data.indexOf(p);
+                                  const prev = data.slice(0, i).reverse().find((d) => d.value !== null);
+                                  const d = vsTarget(p.value, p.target);
+                                  const ch = p.value !== null && prev?.value ? ((p.value - prev.value) / prev.value) * 100 : null;
+                                  return (
+                                    <div className="min-w-[190px] rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+                                      <p className="mb-1 font-semibold">{p.row.week.label}</p>
+                                      <p className="flex justify-between gap-3">
+                                        <span className="text-muted-foreground">{trend.label}</span>
+                                        <span className="font-medium tabular-nums">{p.value === null ? (p.row.started ? "Not entered" : "Upcoming") : trend.fmt(p.value)}</span>
+                                      </p>
+                                      {p.target ? (
+                                        <p className="flex justify-between gap-3">
+                                          <span className="text-muted-foreground">{trend.key === "spend" ? "Budget" : "Target"}</span>
+                                          <span className="font-medium tabular-nums">{trend.fmt(p.target)}</span>
+                                        </p>
+                                      ) : null}
+                                      {d !== null && (
+                                        <p className="flex justify-between gap-3">
+                                          <span className="text-muted-foreground">vs target</span>
+                                          <span className={cn("font-medium tabular-nums", targetTone(d) === "success" ? "text-success" : targetTone(d) === "warning" ? "text-warning" : "text-destructive")}>
+                                            {d > 0 ? "+" : ""}{d.toFixed(0)}%
+                                          </span>
+                                        </p>
+                                      )}
+                                      {ch !== null && (
+                                        <p className="flex justify-between gap-3">
+                                          <span className="text-muted-foreground">vs previous week</span>
+                                          <span className="font-medium tabular-nums">{ch > 0 ? "+" : ""}{ch.toFixed(0)}%</span>
+                                        </p>
+                                      )}
+                                    </div>
+                                  );
+                                }}
+                              />
+                              {trend.kind === "bar" ? (
+                                <Bar dataKey="value" fill="#b7790b" radius={[4, 4, 0, 0]} maxBarSize={44} isAnimationActive={false} />
+                              ) : (
+                                <Line
+                                  type="monotone"
+                                  dataKey="value"
+                                  stroke="#b7790b"
+                                  strokeWidth={2}
+                                  dot={{ r: 4, fill: "#b7790b", stroke: "hsl(var(--card))", strokeWidth: 2 }}
+                                  activeDot={{ r: 5 }}
+                                  connectNulls={false}
+                                  isAnimationActive={false}
+                                />
+                              )}
+                              {hasTarget && trend.kind === "bar" && (
+                                // Each week has its own target, so mark it across that week's bar
+                                <Scatter
+                                  dataKey="target"
+                                  isAnimationActive={false}
+                                  shape={(props: { cx?: number; cy?: number }) =>
+                                    props.cx === undefined || props.cy === undefined ? <g /> : (
+                                      <line x1={props.cx - 30} x2={props.cx + 30} y1={props.cy} y2={props.cy} stroke="#64748b" strokeWidth={2} strokeDasharray="4 3" />
+                                    )
+                                  }
+                                />
+                              )}
+                              {hasTarget && trend.kind === "line" && (
+                                <Line
+                                  type="linear"
+                                  dataKey="target"
+                                  stroke="#64748b"
+                                  strokeWidth={2}
+                                  strokeDasharray="4 3"
+                                  dot={false}
+                                  activeDot={false}
+                                  isAnimationActive={false}
+                                />
+                              )}
+                            </ComposedChart>
+                          </ResponsiveContainer>
+                        </div>
+                      )}
+
+                      {/* The same numbers as a table of weeks */}
+                      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+                        {data.map((p) => {
+                          const d = vsTarget(p.value, p.target);
+                          return (
+                            <div key={p.name} className={cn("rounded-xl bg-foreground/[0.035] px-3 py-2.5", !p.row.started && "opacity-60")}>
+                              <p className="text-xs text-muted-foreground">{p.row.week.label}</p>
+                              <p className="mt-0.5 font-display text-base font-bold tabular-nums">
+                                {p.value !== null ? trend.fmt(p.value) : p.row.started ? "—" : "Upcoming"}
+                              </p>
+                              <p className="flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+                                <span>{p.target ? `${trend.key === "spend" ? "Budget" : "Target"} ${trend.fmt(p.target)}` : " "}</span>
+                                {d !== null && (
+                                  <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-semibold", PILL[targetTone(d)])}>
+                                    {d > 0 ? "+" : ""}{d.toFixed(0)}%
+                                  </span>
+                                )}
+                              </p>
                             </div>
                           );
-                        }}
-                      />
-                      {trendTarget && (
-                        <Line type="monotone" dataKey={trendTarget} stroke="#64748b" strokeWidth={2} strokeDasharray="4 3" dot={false} activeDot={false} isAnimationActive={false} />
-                      )}
-                      <Line
-                        type="monotone"
-                        dataKey={trend.key}
-                        stroke="#b7790b"
-                        strokeWidth={2}
-                        dot={{ r: 4, fill: "#b7790b", stroke: "hsl(var(--card))", strokeWidth: 2 }}
-                        activeDot={{ r: 5 }}
-                        connectNulls={false}
-                        isAnimationActive={false}
-                      />
-                    </RechartsLineChart>
-                  </ResponsiveContainer>
-                </div>
+                        })}
+                      </div>
+                    </>
+                  );
+                })()}
               </section>
             </TabsContent>
 
