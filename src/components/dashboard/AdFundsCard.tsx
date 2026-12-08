@@ -348,6 +348,7 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
   });
 
   const platforms = data?.matched ? (["google", "meta"] as const).filter((p) => data.platforms[p]) : [];
+  const hasTopUps = (data?.payments?.length ?? 0) > 0;
 
   return (
     <section id={AD_FUNDS_SECTION_ID} className="glass scroll-mt-4 rounded-3xl p-4 sm:p-5" aria-label="Ad funds">
@@ -383,8 +384,10 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
           SpendFlow found this client but has no synced balance yet. Open it in SpendFlow and run a sync.
         </p>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="grid content-start gap-3">
+        // With top-ups: balances left, table right. Without: no empty panel
+        // (each card already says "none recorded"); cards sit side by side.
+        <div className={cn("grid gap-4", hasTopUps && "xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]")}>
+          <div className={cn("grid content-start gap-3", !hasTopUps && platforms.length > 1 && "lg:grid-cols-2")}>
             {platforms.map((p) => (
               <FundsRow
                 key={p}
@@ -395,7 +398,7 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
               />
             ))}
           </div>
-          <TopUpsTable payments={data.payments ?? []} />
+          {hasTopUps && <TopUpsTable payments={data.payments ?? []} />}
         </div>
       )}
     </section>
