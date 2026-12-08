@@ -188,3 +188,80 @@ export async function countAdCreatives(
 
   return creativeIds.size;
 }
+
+export interface MetaCampaignRow {
+  name: string;
+  objective: string;
+  status: string;
+  dailyBudget: number; // campaign budget, or the sum of its ad sets' budgets
+  spend: number;
+  impressions: number;
+  reach: number;
+  frequency: number;
+  linkClicks: number;
+  leads: number;
+}
+
+async function getAll(url: string): Promise<Record<string, any>[]> {
+  const rows: Record<string, any>[] = [];
+  for (let guard = 0; guard < 25 && url; guard++) {
+    const res = await fetch(url);
+    const json = await res.json();
+    if (!res.ok) throw new Error(`Meta request failed (${res.status}): ${JSON.stringify(json.error ?? json).slice(0, 500)}`);
+    rows.push(...(json.data ?? []));
+    url = json.paging?.next ?? "";
+  }
+  return rows;
+}
+
+/** Account + business names and per-campaign totals over an inclusive date range. */
+export async function fetchCampaignReport(
+  accessToken: string,
+  adAccountId: string,
+  since: string,
+  until: string,
+): Promise<{ accountName: string; businessName: string; currency: string; campaigns: MetaCampaignRow[] }> {
+  const cleanId = adAccountId.replace(/\D/g, "");
+  const tok = `access_token=${encodeURIComponent(accessToken)}`;
+
+  const acctRes = await fetch(`${GRAPH}/act_${cleanId}?fields=name,currency,business{name}&${tok}`);
+  const acct = await acctRes.json();
+  if (!acctRes.ok) throw new Error(`Meta account lookup failed (${acctRes.status}): ${JSON.stringify(acct.error ?? acct).slice(0, 500)}`);
+
+  const timeRange = encodeURIComponent(JSON.stringify({ since, until }));
+  const insights = await getAll(
+    `${GRAPH}/act_${cleanId}/insights?level=campaign&time_range=${timeRange}&limit=500` +
+      `&fields=campaign_id,campaign_name,objective,spend,impressions,reach,frequency,inline_link_clicks,actions&${tok}`,
+  );
+  const meta = await getAll(
+    `${GRAPH}/act_${cleanId}/campaigns?limit=200&fields=id,effective_status,daily_budget,adsets.limit(200){daily_budget}&${tok}`,
+  );
+  const byId = new Map(meta.map((c) => [String(c.id), c]));
+
+  const campaigns = insights.map((r) => {
+    const c = byId.get(String(r.campaign_id));
+    // Budgets are in the account currency's minor unit (paise for INR).
+    const campaignBudget = Number(c?.daily_budget ?? 0) / 100;
+    const adsetBudget = (c?.adsets?.data ?? []).reduce((t: number, a: any) => t + Number(a.daily_budget ?? 0) / 100, 0);
+    return {
+      name: String(r.campaign_name ?? ""),
+      objective: String(r.objective ?? ""),
+      status: String(c?.effective_status ?? ""),
+      dailyBudget: campaignBudget > 0 ? campaignBudget : adsetBudget,
+      spend: Number(r.spend ?? 0),
+      impressions: Number(r.impressions ?? 0),
+      reach: Number(r.reach ?? 0),
+      frequency: Number(r.frequency ?? 0),
+      linkClicks: Number(r.inline_link_clicks ?? 0),
+      leads: extractLeads(r.actions),
+    };
+  });
+  campaigns.sort((a, b) => b.spend - a.spend);
+
+  return {
+    accountName: String(acct.name ?? ""),
+    businessName: String(acct.business?.name ?? ""),
+    currency: String(acct.currency ?? ""),
+    campaigns,
+  };
+}

@@ -190,3 +190,70 @@ export async function fetchDailyMetrics(
 
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+
+export interface GoogleCampaignRow {
+  name: string;
+  type: string; // advertising_channel_type, e.g. SEARCH, DEMAND_GEN
+  status: string; // primary status, e.g. ELIGIBLE / LIMITED
+  statusReasons: string[];
+  dailyBudget: number;
+  cost: number;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  invalidClicks: number;
+}
+
+/** Account name + per-campaign totals over an inclusive date range. */
+export async function fetchCampaignReport(
+  accessToken: string,
+  customerId: string,
+  startDate: string,
+  endDate: string,
+  loginCustomerId?: string,
+): Promise<{ accountName: string; currency: string; campaigns: GoogleCampaignRow[] }> {
+  const cleanCustomerId = customerId.replace(/\D/g, "");
+  const managerId = loginCustomerId?.replace(/\D/g, "") || configuredManagerIds()[0];
+  if (!managerId) throw new Error("No Google Ads MCC configured");
+
+  const run = async (query: string) => {
+    const res = await fetch(
+      `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}/customers/${cleanCustomerId}/googleAds:searchStream`,
+      { method: "POST", headers: adsHeaders(accessToken, managerId), body: JSON.stringify({ query }) },
+    );
+    if (!res.ok) throw new Error(`Google Ads query failed (${res.status}): ${(await res.text()).slice(0, 500)}`);
+    const chunks = (await res.json()) as Array<{ results?: Record<string, any>[] }>;
+    return chunks.flatMap((c) => c.results ?? []);
+  };
+
+  const [acct] = await run("SELECT customer.descriptive_name, customer.currency_code FROM customer LIMIT 1");
+  const rows = await run(`
+    SELECT campaign.name, campaign.advertising_channel_type, campaign.primary_status,
+           campaign.primary_status_reasons, campaign_budget.amount_micros,
+           metrics.cost_micros, metrics.impressions, metrics.clicks,
+           metrics.conversions, metrics.invalid_clicks
+    FROM campaign
+    WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
+      AND metrics.impressions > 0
+  `.trim());
+
+  const campaigns = rows.map((r) => ({
+    name: String(r.campaign?.name ?? ""),
+    type: String(r.campaign?.advertisingChannelType ?? ""),
+    status: String(r.campaign?.primaryStatus ?? ""),
+    statusReasons: (r.campaign?.primaryStatusReasons ?? []).map(String),
+    dailyBudget: Number(r.campaignBudget?.amountMicros ?? 0) / 1_000_000,
+    cost: Number(r.metrics?.costMicros ?? 0) / 1_000_000,
+    impressions: Number(r.metrics?.impressions ?? 0),
+    clicks: Number(r.metrics?.clicks ?? 0),
+    conversions: Number(r.metrics?.conversions ?? 0),
+    invalidClicks: Number(r.metrics?.invalidClicks ?? 0),
+  }));
+  campaigns.sort((a, b) => b.cost - a.cost);
+
+  return {
+    accountName: String(acct?.customer?.descriptiveName ?? ""),
+    currency: String(acct?.customer?.currencyCode ?? ""),
+    campaigns,
+  };
+}

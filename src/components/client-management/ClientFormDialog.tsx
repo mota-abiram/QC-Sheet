@@ -114,6 +114,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsLoginCustomerId: "",
       metaAdAccountId: "",
       spendflowName: "",
+      location: "",
+      configuration: "",
       metaTokenIndex: undefined,
       gaPropertyId: "",
       googleSheetsApiKey: "",
@@ -260,6 +262,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           googleAdsLoginCustomerId: client.googleAdsLoginCustomerId || "",
           metaAdAccountId: client.metaAdAccountId || "",
           spendflowName: client.spendflowName || "",
+          location: client.location || "",
+          configuration: client.configuration || "",
           metaTokenIndex: client.metaTokenIndex,
           gaPropertyId: client.gaPropertyId || "",
           googleSheetsApiKey: "",
@@ -290,6 +294,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         googleAdsLoginCustomerId: "",
         metaAdAccountId: "",
         spendflowName: "",
+        location: "",
+        configuration: "",
         metaTokenIndex: undefined,
         gaPropertyId: "",
         googleSheetsApiKey: "",
@@ -337,6 +343,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsLoginCustomerId: data.googleAdsLoginCustomerId?.replace(/\D/g, "").trim() || undefined,
       metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
       spendflowName: data.spendflowName?.trim() || undefined,
+      location: data.location?.trim() || undefined,
+      configuration: data.configuration?.trim() || undefined,
       metaTokenIndex: data.metaTokenIndex === undefined || data.metaTokenIndex === ""
         ? undefined
         : Number(data.metaTokenIndex),
@@ -693,6 +701,16 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                     </>
                   )}
                 </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="location">Location (Optional)</Label>
+                  <Input id="location" {...register("location")} placeholder="e.g. Kompally, Hyderabad" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="configuration">Configuration (Optional)</Label>
+                  <Input id="configuration" {...register("configuration")} placeholder="e.g. 1, 2 & 3 BHK" />
+                </div>
+                <p className="col-span-2 -mt-2 text-xs text-muted-foreground">Location and configuration appear on the monthly Excel report.</p>
 
                 <div className="space-y-2 col-span-2">
                   <Label htmlFor="spendflowName">SpendFlow client name (Optional)</Label>

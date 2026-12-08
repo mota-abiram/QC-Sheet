@@ -254,11 +254,15 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
         if (perfData && perfData.length > 0) {
           const totalSpend = perfData.reduce((sum, d) => sum + Number(d.google_spend || 0) + Number(d.meta_spend || 0), 0);
           const totalLeads = perfData.reduce((sum, d) => sum + Number(d.google_leads || 0) + Number(d.meta_leads || 0), 0);
-          
+          const metaLeads = perfData.reduce((sum, d) => sum + Number(d.meta_leads || 0), 0);
+          const googleLeads = perfData.reduce((sum, d) => sum + Number(d.google_leads || 0), 0);
+
           calculated[week.weekNumber] = {
             cpl: totalLeads > 0 ? totalSpend / totalLeads : null,
             totalSpend,
             totalLeads,
+            metaLeads,
+            googleLeads,
           };
         } else {
           calculated[week.weekNumber] = { cpl: null, totalSpend: 0, totalLeads: 0 };
@@ -1028,7 +1032,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                   <p className={labelCls}>Performance actuals</p>
                                   <RoleChip role="pm" />
                                 </div>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                   <AutoStat
                                     label="Leads achieved"
                                     value={leads !== null ? String(leads) : "—"}
@@ -1072,25 +1076,58 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                                     />
                                     <p className="text-xs text-muted-foreground">Target {weeklyTargets.siteVisitTarget}</p>
                                   </div>
-                                  <div className="space-y-1.5 rounded-xl px-1 py-1">
-                                    <Label htmlFor={`lq-${week.weekNumber}`} className="text-xs text-muted-foreground">
-                                      Lead quality (%) <span className="text-[10px] uppercase tracking-wide">manual</span>
-                                    </Label>
-                                    <Input
-                                      id={`lq-${week.weekNumber}`}
-                                      type="number"
-                                      min="0"
-                                      max="100"
-                                      step="0.1"
-                                      value={getValue(week.weekNumber, "qualityPercentActual")}
-                                      onChange={(e) => handleInputChange(week.weekNumber, "qualityPercentActual", e.target.value)}
-                                      placeholder="% positive"
-                                      onWheel={(e) => e.currentTarget.blur()}
-                                      disabled={readOnly}
-                                      className="font-semibold tabular-nums"
-                                    />
-                                    <p className="text-xs text-muted-foreground">Share of leads rated positive</p>
-                                  </div>
+                                  {(["meta", "google"] as const).map((ch) => {
+                                    const key = ch === "meta" ? "positiveLeadsMeta" : "positiveLeadsGoogle";
+                                    const chLeads = weekCalc?.[ch === "meta" ? "metaLeads" : "googleLeads"] ?? null;
+                                    return (
+                                      <div key={ch} className="space-y-1.5 rounded-xl px-1 py-1">
+                                        <Label htmlFor={`pl-${ch}-${week.weekNumber}`} className="text-xs text-muted-foreground">
+                                          Positive leads · {ch === "meta" ? "Meta" : "Google"}{" "}
+                                          <span className="text-[10px] uppercase tracking-wide">manual</span>
+                                        </Label>
+                                        <Input
+                                          id={`pl-${ch}-${week.weekNumber}`}
+                                          type="number"
+                                          min="0"
+                                          value={getValue(week.weekNumber, key)}
+                                          onChange={(e) => {
+                                            handleInputChange(week.weekNumber, key, e.target.value);
+                                            // Keep the week's Lead quality % in step: positive ÷ leads.
+                                            const other = ch === "meta" ? "positiveLeadsGoogle" : "positiveLeadsMeta";
+                                            const mine = e.target.value === "" ? 0 : parseFloat(e.target.value) || 0;
+                                            const theirs = parseFloat(getValue(week.weekNumber, other)) || 0;
+                                            const weekLeads = weekCalc?.totalLeads || 0;
+                                            setEditingValues((prev) => ({
+                                              ...prev,
+                                              [week.weekNumber]: {
+                                                ...prev[week.weekNumber],
+                                                [key]: e.target.value === "" ? null : mine,
+                                                qualityPercentActual:
+                                                  weekLeads > 0 && (mine > 0 || theirs > 0)
+                                                    ? parseFloat((((mine + theirs) / weekLeads) * 100).toFixed(1))
+                                                    : null,
+                                              },
+                                            }));
+                                          }}
+                                          placeholder="Enter"
+                                          onWheel={(e) => e.currentTarget.blur()}
+                                          disabled={readOnly}
+                                          className="font-semibold tabular-nums"
+                                        />
+                                        <p className="text-xs text-muted-foreground">
+                                          {chLeads !== null ? `of ${chLeads} ${ch === "meta" ? "Meta" : "Google"} leads` : "From client feedback"}
+                                        </p>
+                                      </div>
+                                    );
+                                  })}
+                                  <AutoStat
+                                    label="Lead quality"
+                                    value={(() => {
+                                      const q = parseFloat(getValue(week.weekNumber, "qualityPercentActual"));
+                                      return isNaN(q) ? "—" : `${q}%`;
+                                    })()}
+                                    hint="Positive ÷ leads"
+                                  />
                                   <AutoStat
                                     label="Cost / site visit"
                                     value={costPerSV !== null ? inr(costPerSV) : "—"}

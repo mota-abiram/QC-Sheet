@@ -258,6 +258,7 @@ export type Database = {
       clients: {
         Row: {
           client_type: string
+          configuration: string | null
           created_at: string
           default_content_targets: Json | null
           display_name: string
@@ -268,6 +269,7 @@ export type Database = {
           google_sheets_api_key: string | null
           google_sheets_url: string | null
           id: string
+          location: string | null
           logo_url: string | null
           meta_ad_account_id: string | null
           meta_token_index: number | null
@@ -280,6 +282,7 @@ export type Database = {
         }
         Insert: {
           client_type?: string
+          configuration?: string | null
           created_at?: string
           default_content_targets?: Json | null
           display_name: string
@@ -290,6 +293,7 @@ export type Database = {
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
+          location?: string | null
           logo_url?: string | null
           meta_ad_account_id?: string | null
           meta_token_index?: number | null
@@ -302,6 +306,7 @@ export type Database = {
         }
         Update: {
           client_type?: string
+          configuration?: string | null
           created_at?: string
           default_content_targets?: Json | null
           display_name?: string
@@ -312,6 +317,7 @@ export type Database = {
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
+          location?: string | null
           logo_url?: string | null
           meta_ad_account_id?: string | null
           meta_token_index?: number | null
@@ -844,6 +850,8 @@ export type Database = {
           leads_target: number | null
           month: number
           notes: string | null
+          positive_leads_google: number | null
+          positive_leads_meta: number | null
           quality_percent_actual: number | null
           scope_vs_deliverable_actual: number | null
           seo_overview: number | null
@@ -874,6 +882,8 @@ export type Database = {
           leads_target?: number | null
           month: number
           notes?: string | null
+          positive_leads_google?: number | null
+          positive_leads_meta?: number | null
           quality_percent_actual?: number | null
           scope_vs_deliverable_actual?: number | null
           seo_overview?: number | null
@@ -904,6 +914,8 @@ export type Database = {
           leads_target?: number | null
           month?: number
           notes?: string | null
+          positive_leads_google?: number | null
+          positive_leads_meta?: number | null
           quality_percent_actual?: number | null
           scope_vs_deliverable_actual?: number | null
           seo_overview?: number | null

@@ -29,6 +29,8 @@ export interface WeeklyMeeting {
   holdRateActual: number | null;
   ctrActual: number | null;
   qualityPercentActual: number | null;
+  positiveLeadsMeta: number | null;
+  positiveLeadsGoogle: number | null;
   costPerSiteVisitActualLegacy: number | null;
   weeklySeoRankingsActual: number | null;
   engagementActual: number | null;
@@ -117,6 +119,8 @@ const mapDbToMeeting = (data: any): WeeklyMeeting => ({
   holdRateActual: data.hold_rate_actual,
   ctrActual: data.ctr_actual,
   qualityPercentActual: data.quality_percent_actual,
+  positiveLeadsMeta: data.positive_leads_meta ?? null,
+  positiveLeadsGoogle: data.positive_leads_google ?? null,
   costPerSiteVisitActualLegacy: data.cost_per_site_visit_actual,
   weeklySeoRankingsActual: data.weekly_seo_rankings_actual,
   engagementActual: data.engagement_actual,
@@ -186,6 +190,8 @@ export const useWeeklyMeetings = (clientId: string | undefined, month: number, y
           hold_rate_actual: updates.holdRateActual ?? null,
           ctr_actual: updates.ctrActual ?? null,
           quality_percent_actual: updates.qualityPercentActual ?? null,
+          positive_leads_meta: updates.positiveLeadsMeta ?? null,
+          positive_leads_google: updates.positiveLeadsGoogle ?? null,
           weekly_seo_rankings_actual: updates.weeklySeoRankingsActual ?? null,
           engagement_actual: updates.engagementActual ?? null,
           traffic_movement_actual: updates.trafficMovementActual ?? null,

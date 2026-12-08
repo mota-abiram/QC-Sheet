@@ -31,6 +31,92 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedSections, setSelectedSections] = useState<string[]>(["summary", "daily", "activities"]);
   const [generating, setGenerating] = useState(false);
+  const [format, setFormat] = useState<"excel" | "pdf">("excel");
+
+  // Client-facing Excel report (Summary, Meta & Google campaigns, Quality,
+  // Analysis). exceljs is loaded only when this runs.
+  const generateExcel = async () => {
+    setGenerating(true);
+    try {
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const monthStart = new Date(year, month - 1, 1);
+      const monthEnd = new Date(year, month, 0);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const end = monthEnd < today ? monthEnd : today;
+      if (end < monthStart) {
+        toast.error("This month hasn't started yet");
+        return;
+      }
+      const startDate = iso(monthStart);
+      const endDate = iso(end);
+      const daysInPeriod = end.getDate();
+      const fmtDay = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric" });
+
+      const [clientRes, perfRes, weeklyRes, scopeRes, campaignsRes, report] = await Promise.all([
+        supabase.from("clients").select("display_name, location, configuration").eq("id", clientId).maybeSingle(),
+        supabase.from("daily_performance").select("google_spend, google_leads, meta_spend, meta_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
+        supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual").eq("client_id", clientId).eq("month", month).eq("year", year),
+        supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
+        supabase.functions.invoke("campaign-report", { body: { clientId, startDate, endDate } }),
+        import("@/utils/clientReport"),
+      ]);
+      if (perfRes.error) throw perfRes.error;
+
+      const perf = perfRes.data ?? [];
+      const sum = (k: "google_spend" | "google_leads" | "meta_spend" | "meta_leads") => perf.reduce((t, r) => t + Number(r[k] || 0), 0);
+      const weekly = weeklyRes.data ?? [];
+      const sumWeekly = (k: "positive_leads_meta" | "positive_leads_google" | "site_visits_actual") => {
+        const vals = weekly.map((w) => w[k]).filter((v): v is number => v !== null && v !== undefined);
+        return vals.length ? vals.reduce((a, b) => a + Number(b), 0) : null;
+      };
+      const scope = scopeRes.data;
+      const campaigns = campaignsRes.error ? null : (campaignsRes.data as { google: unknown; meta: unknown } | null);
+      const sideError = { error: campaignsRes.error?.message ?? "Campaign data unavailable" };
+
+      const buf = await report.buildClientReport({
+        clientName: clientRes.data?.display_name || clientName,
+        location: clientRes.data?.location ?? undefined,
+        configuration: clientRes.data?.configuration ?? undefined,
+        periodLabel: `${fmtDay(monthStart)} – ${fmtDay(end)}, ${year}`,
+        monthLabel: `${MONTHS[month - 1].slice(0, 3)}${year}`,
+        daysInPeriod,
+        google: (campaigns ? campaigns.google : sideError) as never,
+        meta: (campaigns ? campaigns.meta : sideError) as never,
+        totals: {
+          meta: { spend: sum("meta_spend"), leads: sum("meta_leads") },
+          google: { spend: sum("google_spend"), leads: sum("google_leads") },
+        },
+        positive: { meta: sumWeekly("positive_leads_meta"), google: sumWeekly("positive_leads_google") },
+        siteVisits: scope?.manual_site_visits ?? sumWeekly("site_visits_actual"),
+        targets: {
+          budget: Number(scope?.total_scope) || 0,
+          leads: Number(scope?.target) || 0,
+          cpl: Number(scope?.average_cpl) || null,
+          siteVisits: Number(scope?.site_visit_target) || 0,
+          positivePct: Number(scope?.positive_percentage_target) || null,
+        },
+      });
+
+      const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = report.reportFileName(clientRes.data?.display_name || clientName, `${MONTHS[month - 1].slice(0, 3)}${year}`);
+      a.click();
+      URL.revokeObjectURL(url);
+
+      const failed = [campaigns?.google, campaigns?.meta].some((x) => x && typeof x === "object" && "error" in x) || !campaigns;
+      if (failed) toast.warning("Report downloaded, but some campaign data couldn't be loaded — see the campaign tabs.");
+      else toast.success("Excel report downloaded");
+      setDialogOpen(false);
+    } catch (err) {
+      console.error("Excel report failed:", err);
+      toast.error("Couldn't build the Excel report");
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const toggleSection = (id: string) => {
     setSelectedSections(prev =>
@@ -348,7 +434,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       >
         <Download className="h-4 w-4 mr-2" />
         <span className="hidden sm:inline">Download Report</span>
-        <span className="sm:hidden">PDF</span>
+        <span className="sm:hidden">Report</span>
       </Button>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -360,6 +446,31 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Report format">
+              {([
+                { id: "excel", label: "Excel", sub: "Client report" },
+                { id: "pdf", label: "PDF", sub: "Pick sections" },
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={format === f.id}
+                  onClick={() => setFormat(f.id)}
+                  className={`rounded-xl border p-3 text-left transition-colors ${format === f.id ? "border-primary bg-primary/10" : "hover:bg-foreground/5"}`}
+                >
+                  <span className="block text-sm font-semibold">{f.label}</span>
+                  <span className="block text-xs text-muted-foreground">{f.sub}</span>
+                </button>
+              ))}
+            </div>
+            {format === "excel" ? (
+              <p className="text-sm text-muted-foreground">
+                Monthly report for <strong>{MONTHS[month - 1]} {year}</strong> with 5 tabs: overall summary, Meta and Google
+                campaign reports (from the connected ad accounts), lead quality, and analysis &amp; next steps.
+              </p>
+            ) : (
+            <>
             <p className="text-sm text-muted-foreground">
               Select sections to include in the PDF report for <strong>{MONTHS[month - 1]} {year}</strong>:
             </p>
@@ -393,14 +504,19 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
                 Clear All
               </Button>
             </div>
+            </>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={generatePDF} disabled={generating || selectedSections.length === 0}>
+            <Button
+              onClick={format === "excel" ? generateExcel : generatePDF}
+              disabled={generating || (format === "pdf" && selectedSections.length === 0)}
+            >
               {generating ? (
                 <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Generating...</>
               ) : (
-                <><Download className="h-4 w-4 mr-2" /> Download PDF</>
+                <><Download className="h-4 w-4 mr-2" /> {format === "excel" ? "Download Excel" : "Download PDF"}</>
               )}
             </Button>
           </DialogFooter>

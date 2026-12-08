@@ -78,6 +78,9 @@ export interface Client {
   metaAdAccountId?: string;
   /** Client name in SpendFlow (the funds tracker), when it differs from ours. */
   spendflowName?: string;
+  /** Shown on the monthly report header. */
+  location?: string;
+  configuration?: string;
   metaTokenIndex?: number;
   gaPropertyId?: string;
   clientType?: ClientType;
