@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
         const managerId = (c.google_ads_login_customer_id || Deno.env.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID"))?.replace(/\D/g, "");
         const developerToken = Deno.env.get("GOOGLE_ADS_DEVELOPER_TOKEN");
         const res = await fetch(
-          `https://googleads.googleapis.com/v21/customers/${c.google_ads_customer_id}/googleAds:searchStream`,
+          `https://googleads.googleapis.com/v26/customers/${c.google_ads_customer_id}/googleAds:searchStream`,
           {
             method: "POST",
             headers: {

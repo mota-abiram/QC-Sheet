@@ -258,25 +258,39 @@ Deno.serve(async (req) => {
       if (listError) throw listError;
 
       const selfUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/sync-sheet-data`;
-      const results: { clientId: string; ok: boolean }[] = [];
-      for (const c of sheetClients ?? []) {
-        const body = { clientId: c.id, writeGoogle: !c.google_ads_customer_id, writeMeta: !c.meta_ad_account_id };
-        if (!body.writeGoogle && !body.writeMeta) continue;
-        try {
-          const res = await fetch(selfUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncSecret}` },
-            body: JSON.stringify(body),
-          });
-          const out = await res.json().catch(() => ({}));
-          results.push({ clientId: c.id, ok: res.ok && out?.success !== false });
-        } catch (err) {
-          console.error('Sheet fan-out failed for client', c.id, err);
-          results.push({ clientId: c.id, ok: false });
+      const jobs = (sheetClients ?? [])
+        .map((c) => ({ clientId: c.id, writeGoogle: !c.google_ads_customer_id, writeMeta: !c.meta_ad_account_id }))
+        .filter((b) => b.writeGoogle || b.writeMeta);
+
+      // Each client is its own invocation; run them 5 at a time in the
+      // background so the cron request returns at once instead of hitting the
+      // 150s gateway timeout. Per-client outcomes land in sync_logs.
+      const runAll = async () => {
+        for (let i = 0; i < jobs.length; i += 5) {
+          await Promise.allSettled(
+            jobs.slice(i, i + 5).map(async (body) => {
+              try {
+                const res = await fetch(selfUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncSecret}` },
+                  body: JSON.stringify(body),
+                });
+                await res.body?.cancel();
+                if (!res.ok) console.error('Sheet fan-out: client', body.clientId, 'returned', res.status);
+              } catch (err) {
+                console.error('Sheet fan-out failed for client', body.clientId, err);
+              }
+            }),
+          );
         }
-      }
+      };
+      // deno-lint-ignore no-explicit-any
+      const runtime = (globalThis as any).EdgeRuntime;
+      if (runtime?.waitUntil) runtime.waitUntil(runAll());
+      else await runAll();
+
       return new Response(
-        JSON.stringify({ success: results.every((r) => r.ok), synced: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).map((r) => r.clientId) }),
+        JSON.stringify({ success: true, dispatched: jobs.length }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }

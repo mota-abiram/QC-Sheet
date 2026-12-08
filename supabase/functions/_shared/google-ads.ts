@@ -19,7 +19,7 @@
 //   GOOGLE_ADS_LOGIN_CUSTOMER_ID   (one MCC id, or comma-separated for several)
 // ============================================================
 
-const GOOGLE_ADS_API_VERSION = "v21";
+const GOOGLE_ADS_API_VERSION = "v26"; // v21 sunset 2026-08-05; v26 is supported until ~Nov 2027
 
 export interface DailyAdsMetric {
   date: string; // YYYY-MM-DD
