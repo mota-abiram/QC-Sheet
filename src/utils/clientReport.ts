@@ -1,7 +1,12 @@
-// Builds the client-facing monthly Excel report (5 tabs), in the format of
-// the agency's hand-made reports, styled to match the PDF report:
+// Builds the client-facing monthly Excel report (5 tabs) in the layout and
+// styling of the agency's hand-made Google Sheet report:
 //   1. Overall Monthly Summary  2. Meta Campaign Report
 //   3. Google Campaign Report   4. Quality Analysis   5. Analysis & Next Steps
+//
+// Styling follows that sheet: navy title bars and table headers, light-blue
+// section bands, thin grey borders, figures taken from the platforms in blue
+// and calculated figures (live formulas) in black, with green / yellow / red
+// cell fills to flag good, limited and poor results.
 //
 // buildClientReport() is pure (data in, workbook out) so it can be tested
 // without Supabase; the dashboard gathers the data and downloads the file.
@@ -62,31 +67,26 @@ export interface ClientReportData {
 
 const hasData = <T extends object>(s: Side<T>): s is T => !!s && !("error" in s);
 
-// ---- design tokens (same palette as the PDF report) ------------------------
+// ---- the reference sheet's palette -------------------------------------------
 const C = {
-  ink: "FF18181B",
-  body: "FF3F3F46",
-  muted: "FF71717A",
-  faint: "FFA1A1AA",
-  line: "FFE4E4E7",
-  soft: "FFFAF9F6",
-  gold: "FFB7790B",
-  goldBright: "FFFBBF24",
-  goldTint: "FFFEF7E0",
-  google: "FF1A73E8",
-  meta: "FFC13584",
-  good: "FF16803D",
-  warn: "FFB45309",
-  bad: "FFB91C1C",
+  navy: "FF1F3864", // title bars, table headers, section text
+  band: "FFD9E1F2", // section bands and total rows
+  border: "FFBFBFBF",
+  input: "FF0000FF", // figures taken from the platforms / client
+  black: "FF000000",
+  sub: "FF404040", // subtitle lines
+  note: "FF595959", // notes under tables
   white: "FFFFFFFF",
+  good: "FFE2EFDA",
+  warn: "FFFFF2CC",
+  bad: "FFFCE4E4",
 };
-const FONT = "Calibri";
-const fill = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
-const hair = { style: "thin" as const, color: { argb: C.line } };
 
-// Plain formats only: Excel's conditional (lakh-grouping) formats are not
-// understood by Numbers, Quick Look or many previewers, which then show raw
-// decimals. Text built here uses the same grouping as the cells.
+/** Fonts per tab, as in the reference sheet. */
+type Style = { font: string; size: number; title: number; sub: number; section: number; note: number };
+const CALIBRI: Style = { font: "Calibri", size: 12, title: 12, sub: 12, section: 12, note: 12 };
+const ARIAL: Style = { font: "Arial", size: 10, title: 16, sub: 11, section: 11, note: 9 };
+
 const FMT = {
   inr0: '"₹"#,##0',
   inr2: '"₹"#,##0.00',
@@ -96,14 +96,13 @@ const FMT = {
   pctSigned: "+0.0%;-0.0%;0.0%",
 };
 const inrText = (v: number) => `₹${Math.round(v).toLocaleString("en-US")}`;
-const numText = (v: number) => Math.round(v).toLocaleString("en-US");
 const pctText = (v: number) => `${(v * 100).toFixed(1)}%`;
 
-const G = 2; // first content column; column A is a narrow margin
+const fill = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+const thin = { style: "thin" as const, color: { argb: C.border } };
+const box: Partial<ExcelJS.Borders> = { top: thin, bottom: thin, left: thin, right: thin };
 
-type Cell = string | number | null | undefined;
 const div = (a: number, b: number) => (b > 0 ? a / b : null);
-
 const humanize = (s: string) =>
   s
     .toLowerCase()
@@ -123,497 +122,643 @@ const META_RESULT: Record<string, string> = {
   CONVERSIONS: "Conversions",
 };
 
-// ---- sheet building blocks ---------------------------------------------------
+// ---- cell values -----------------------------------------------------------------
 
-/** A sheet with the margin column, no gridlines, print setup and a tab colour. */
-function sheet(
-  wb: ExcelJS.Workbook,
-  d: ClientReportData,
-  name: string,
-  widths: number[],
-  o: { landscape?: boolean; tab: string; freeze?: { row: number; col?: number } },
-) {
+/** A live formula with its computed value cached, so previews show the number. */
+type Fx = { f: string; v: number | string | null };
+const fx = (f: string, v: number | string | null): Fx => ({ f, v });
+type Val = string | number | null | undefined | Fx;
+const isFx = (v: Val): v is Fx => !!v && typeof v === "object";
+
+/** IFERROR(expr,"n/a") with its value. */
+const safe = (expr: string, v: number | null) => fx(`IFERROR(${expr},"n/a")`, v);
+
+// ---- sheet building blocks ---------------------------------------------------------
+
+function newSheet(wb: ExcelJS.Workbook, name: string, widths: number[], ySplit: number, landscape: boolean) {
   const ws = wb.addWorksheet(name, {
-    properties: { tabColor: { argb: o.tab }, defaultRowHeight: 18 },
-    views: [{ showGridLines: false, ...(o.freeze ? { state: "frozen" as const, ySplit: o.freeze.row, xSplit: o.freeze.col ?? 0 } : {}) }],
+    views: [{ state: "frozen", xSplit: 0, ySplit, showGridLines: false }],
     pageSetup: {
-      paperSize: 9, // A4
-      orientation: o.landscape ? "landscape" : "portrait",
+      paperSize: 9,
+      orientation: landscape ? "landscape" : "portrait",
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 0,
-      horizontalCentered: true,
-      margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 },
-    },
-    headerFooter: {
-      oddFooter: `&L&8&K71717A${d.clientName.replace(/&/g, "&&")} · ${d.periodLabel} · Confidential&R&8&K71717APage &P of &N`,
+      margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 },
     },
   });
-  ws.columns = [{ width: 2.5 }, ...widths.map((width) => ({ width }))];
+  widths.forEach((w, i) => (ws.getColumn(i + 1).width = w));
   return ws;
 }
 
-const cell = (ws: ExcelJS.Worksheet, row: number, col: number) => ws.getCell(row, G + col);
-const span = (ws: ExcelJS.Worksheet, row: number, from: number, to: number) => {
-  if (to > from) ws.mergeCells(row, G + from, row, G + to);
-  return cell(ws, row, from);
+/** Navy title bar across the table width. */
+function title(ws: ExcelJS.Worksheet, S: Style, row: number, lastCol: number, text: string) {
+  ws.mergeCells(row, 1, row, lastCol);
+  const c = ws.getCell(row, 1);
+  c.value = text;
+  c.font = { name: S.font, size: S.title, bold: true, color: { argb: C.white } };
+  c.fill = fill(C.navy);
+  c.alignment = { horizontal: "left", vertical: "middle" };
+  ws.getRow(row).height = S.title > 12 ? 24 : 20;
+  return row + 1;
+}
+
+/** Italic grey line under a title (location, period, source). */
+function subline(ws: ExcelJS.Worksheet, S: Style, row: number, text: string) {
+  const c = ws.getCell(row, 1);
+  c.value = text;
+  c.font = { name: S.font, size: S.sub, italic: true, color: { argb: C.sub } };
+  return row + 1;
+}
+
+/** Light-blue section band. */
+function band(ws: ExcelJS.Worksheet, S: Style, row: number, lastCol: number, text: string, firstCol = 1) {
+  ws.mergeCells(row, firstCol, row, lastCol);
+  const c = ws.getCell(row, firstCol);
+  c.value = text;
+  c.font = { name: S.font, size: S.section, bold: true, color: { argb: C.navy } };
+  c.fill = fill(C.band);
+  c.alignment = { horizontal: "left", vertical: "middle" };
+  for (let col = firstCol; col <= lastCol; col++) ws.getCell(row, col).border = box;
+  return row + 1;
+}
+
+/** Navy table header row. */
+function head(ws: ExcelJS.Worksheet, S: Style, row: number, labels: string[], height?: number, firstCol = 1) {
+  labels.forEach((label, i) => {
+    const c = ws.getCell(row, firstCol + i);
+    c.value = label;
+    c.font = { name: S.font, size: S.size, bold: true, color: { argb: C.white } };
+    c.fill = fill(C.navy);
+    c.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    c.border = box;
+  });
+  const longest = Math.max(...labels.map((l, i) => l.length / Math.max(6, (ws.getColumn(firstCol + i).width ?? 10) - 2)));
+  ws.getRow(row).height = height ?? (longest > 1 ? S.size * 2.6 + 4 : S.size * 1.6 + 2);
+  return row + 1;
+}
+
+type CellOpts = { fmt?: string | null; bold?: boolean; input?: boolean; fill?: string | null; left?: boolean; wrap?: boolean; italic?: boolean };
+
+/** One bordered table cell. */
+function put(ws: ExcelJS.Worksheet, S: Style, row: number, col: number, v: Val, o: CellOpts = {}) {
+  const c = ws.getCell(row, col);
+  if (isFx(v)) c.value = { formula: v.f, result: v.v ?? "n/a" } as ExcelJS.CellFormulaValue;
+  else c.value = v ?? null;
+  c.font = { name: S.font, size: S.size, bold: !!o.bold, italic: !!o.italic, color: { argb: o.input ? C.input : C.black } };
+  if (o.fmt) c.numFmt = o.fmt;
+  if (o.fill) c.fill = fill(o.fill);
+  c.alignment = { horizontal: o.left ? "left" : "center", vertical: "middle", wrapText: !!o.wrap };
+  c.border = box;
+  return c;
+}
+
+/** A row label (bold, left) followed by cells. */
+function line(ws: ExcelJS.Worksheet, S: Style, row: number, label: string, cells: [Val, CellOpts][], o: { fill?: string | null; bold?: boolean } = {}) {
+  put(ws, S, row, 1, label, { bold: true, left: true, fill: o.fill, wrap: label.length > 48 });
+  cells.forEach(([v, co], i) => put(ws, S, row, i + 2, v, { fill: o.fill, bold: o.bold, ...co }));
+  return row + 1;
+}
+
+/** Italic grey note under a table, wrapped across the table width. */
+function note(ws: ExcelJS.Worksheet, S: Style, row: number, lastCol: number, text: string) {
+  ws.mergeCells(row, 1, row, lastCol);
+  const c = ws.getCell(row, 1);
+  c.value = text;
+  c.font = { name: S.font, size: S.note, italic: true, color: { argb: C.note } };
+  c.alignment = { horizontal: "left", vertical: "top", wrapText: true };
+  let width = 0;
+  for (let col = 1; col <= lastCol; col++) width += ws.getColumn(col).width ?? 9;
+  const perLine = (width * 1.4 * 11) / S.note;
+  ws.getRow(row).height = Math.max(1, Math.ceil(text.length / perLine)) * S.note * 1.45 + 4;
+  return row + 1;
+}
+
+const accountLabel = (d: ClientReportData, ch: "meta" | "google") => {
+  if (ch === "meta" && hasData(d.meta)) return `${d.meta.businessName ? `${d.meta.businessName} · ` : ""}${d.meta.accountName} (act_${d.meta.accountId.replace(/^act_/, "")})`;
+  if (ch === "google" && hasData(d.google)) {
+    const id = d.google.accountId;
+    return `${d.google.accountName} (${/^\d{10}$/.test(id) ? `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : id})`;
+  }
+  return "";
 };
 
-/** Gold band, kicker, client name and subtitle. Returns the next free row. */
-function banner(ws: ExcelJS.Worksheet, width: number, kicker: string, title: string, subtitle: string) {
-  for (let c = 1; c <= width + G; c++) ws.getCell(1, c).fill = fill(C.goldBright);
-  ws.getRow(1).height = 5;
-  ws.getRow(2).height = 10;
-  const k = span(ws, 3, 0, width - 1);
-  k.value = kicker.toUpperCase();
-  k.font = { name: FONT, size: 9, bold: true, color: { argb: C.gold } };
-  const t = span(ws, 4, 0, width - 1);
-  t.value = title;
-  t.font = { name: FONT, size: 20, bold: true, color: { argb: C.ink } };
-  t.alignment = { vertical: "middle" };
-  ws.getRow(4).height = 30;
-  const s = span(ws, 5, 0, width - 1);
-  s.value = subtitle;
-  s.font = { name: FONT, size: 10, color: { argb: C.muted } };
-  return 7;
+// ---- campaign tables (used on their own tabs and on the summary) --------------------
+
+const META_COLS = [
+  "Campaign Name", "Result Type", "Status (at export)", "Ad Set Daily Budget (₹)", "Spend (₹)", "Avg. Daily Spend (₹)",
+  "% of Daily Budget", "Impressions", "Reach", "Frequency", "CPM (₹)", "Link Clicks", "Link CTR", "Cost / Link Click (₹)",
+  "Leads (Results)", "Cost / Lead (₹)", "Link Click → Lead",
+];
+const GOOGLE_COLS = [
+  "Campaign Name", "Type", "Status (at export)", "Daily Budget (₹)", "Cost (₹)", "% of Google Spend", "Impressions", "Clicks",
+  "CTR (%)", "Avg. CPC (₹)", "Conversions*", "Conv. per Click (%)", "Cost / Conv. (₹)", "Cost / Conv. vs Account",
+  "Invalid Clicks", "Invalid % of Clicks",
+];
+
+const metaRows = (d: ClientReportData) => (hasData(d.meta) ? [...d.meta.campaigns].filter((c) => c.spend > 0).sort((a, b) => b.spend - a.spend) : []);
+const googleRows = (d: ClientReportData) => (hasData(d.google) ? [...d.google.campaigns].filter((c) => c.cost > 0).sort((a, b) => b.cost - a.cost) : []);
+
+function metaSource(d: ClientReportData) {
+  if (!hasData(d.meta)) return "";
+  const all = d.meta.campaigns;
+  const spent = all.filter((c) => c.spend > 0);
+  const active = spent.filter((c) => /ACTIVE/i.test(c.status)).length;
+  return `Source: Meta Ads account ${accountLabel(d, "meta")} (${all.length} campaign${all.length === 1 ? "" : "s"}; ${spent.length} with spend${active !== spent.length ? `, ${active} active` : ""}${all.length > spent.length ? `, ${all.length - spent.length} with no spend` : ""})`;
+}
+function googleSource(d: ClientReportData) {
+  if (!hasData(d.google)) return "";
+  const all = d.google.campaigns;
+  const spent = all.filter((c) => c.cost > 0);
+  return `Source: Google Ads account ${accountLabel(d, "google")} (${all.length} campaign${all.length === 1 ? "" : "s"}; ${spent.length} with spend${all.length > spent.length ? `, ${all.length - spent.length} with no spend` : ""})`;
 }
 
-/** Label / value lines under the banner (location, accounts…). */
-function details(ws: ExcelJS.Worksheet, row: number, width: number, pairs: [string, string][]) {
-  pairs.forEach(([k, v], i) => {
-    const r = row + i;
-    const kc = cell(ws, r, 0);
-    kc.value = k.toUpperCase();
-    kc.font = { name: FONT, size: 8, bold: true, color: { argb: C.muted } };
-    kc.alignment = { vertical: "middle" };
-    const vc = span(ws, r, 1, width - 1);
-    vc.value = v;
-    vc.font = { name: FONT, size: 10, color: { argb: C.ink } };
-    vc.alignment = { vertical: "middle" };
-    for (let c = 0; c < width; c++) cell(ws, r, c).border = { bottom: hair };
-  });
-  return row + pairs.length + 1;
-}
-
-/** Section title with a gold rule on its left, and an optional caption on the right. */
-function section(ws: ExcelJS.Worksheet, row: number, width: number, title: string, caption?: string) {
-  const t = span(ws, row, 0, caption ? Math.max(0, width - 3) : width - 1);
-  t.value = title;
-  t.font = { name: FONT, size: 13, bold: true, color: { argb: C.ink } };
-  t.alignment = { vertical: "middle", indent: 1 };
-  t.border = { left: { style: "thick", color: { argb: C.gold } } };
-  if (caption && width >= 3) {
-    const c = span(ws, row, width - 2, width - 1);
-    c.value = caption;
-    c.font = { name: FONT, size: 9, color: { argb: C.muted } };
-    c.alignment = { horizontal: "right", vertical: "middle" };
-  }
-  ws.getRow(row).height = 24;
-  return row + 1;
-}
-
-function header(ws: ExcelJS.Worksheet, row: number, labels: string[], height = 30, textCols: number[] = [0]) {
-  labels.forEach((l, i) => {
-    const c = cell(ws, row, i);
-    c.value = l;
-    c.font = { name: FONT, size: 9, bold: true, color: { argb: C.body } };
-    c.fill = fill(C.soft);
-    c.alignment = { horizontal: textCols.includes(i) ? "left" : "right", vertical: "middle", wrapText: true, indent: i === 0 ? 1 : 0 };
-    c.border = { bottom: { style: "medium", color: { argb: C.gold } } };
-  });
-  ws.getRow(row).height = height;
-  return row + 1;
-}
-
-/** A table row. `colors` sets the text colour of individual columns. */
-function dataRow(
-  ws: ExcelJS.Worksheet,
-  row: number,
-  values: Cell[],
-  formats: (string | null)[],
-  o: { total?: boolean; colors?: (string | null | undefined)[]; boldCols?: number[]; wrap?: boolean } = {},
-) {
-  values.forEach((v, i) => {
-    const c = cell(ws, row, i);
-    // In a total row, a missing value is simply blank; elsewhere it reads "—"
-    c.value = v === undefined || v === null || (typeof v === "number" && !isFinite(v)) ? (o.total ? "" : "—") : v;
-    if (typeof c.value === "number" && formats[i]) c.numFmt = formats[i]!;
-    const isText = typeof c.value === "string" && c.value !== "—";
-    c.alignment = {
-      horizontal: i === 0 || isText ? "left" : "right",
-      vertical: "middle",
-      indent: i === 0 ? 1 : 0,
-      wrapText: !!o.wrap,
-    };
-    const color = o.colors?.[i] ?? (c.value === "—" ? C.faint : i === 0 ? C.ink : C.body);
-    c.font = { name: FONT, size: 10, bold: !!o.total || !!o.boldCols?.includes(i), color: { argb: o.total && !o.colors?.[i] ? C.ink : color } };
-    c.border = o.total ? { top: { style: "thin", color: { argb: C.gold } }, bottom: { style: "thin", color: { argb: C.gold } } } : { bottom: hair };
-    if (o.total) c.fill = fill(C.goldTint);
-  });
-  ws.getRow(row).height = o.wrap ? 30 : 20;
-  return row + 1;
-}
-
-/** Muted note across the table width; the row grows to fit the text. */
-function note(ws: ExcelJS.Worksheet, row: number, width: number, text: string, widthChars: number) {
-  const c = span(ws, row, 0, width - 1);
-  c.value = text;
-  c.font = { name: FONT, size: 9, italic: true, color: { argb: C.muted } };
-  c.alignment = { wrapText: true, vertical: "top" };
-  ws.getRow(row).height = Math.max(16, Math.ceil(text.length / Math.max(30, widthChars * 1.15)) * 13 + 4);
-  return row + 1;
-}
-
-type Card = { label: string; value: number | string | null; fmt?: string; sub: string; subColor?: string };
-/** A row of KPI cards, one per column: label, big number, sub-line. */
-function cards(ws: ExcelJS.Worksheet, row: number, items: Card[]) {
-  items.forEach((k, i) => {
-    const edge = { style: "thin" as const, color: { argb: C.line } };
-    const l = cell(ws, row, i);
-    l.value = k.label.toUpperCase();
-    l.font = { name: FONT, size: 8, bold: true, color: { argb: C.muted } };
-    l.alignment = { vertical: "bottom", indent: 1 };
-    const v = cell(ws, row + 1, i);
-    v.value = k.value === null || (typeof k.value === "number" && !isFinite(k.value)) ? "—" : k.value;
-    if (typeof v.value === "number" && k.fmt) v.numFmt = k.fmt;
-    v.font = { name: FONT, size: 18, bold: true, color: { argb: C.ink } };
-    v.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
-    const s = cell(ws, row + 2, i);
-    s.value = k.sub;
-    s.font = { name: FONT, size: 9, color: { argb: k.subColor ?? C.muted } };
-    s.alignment = { vertical: "top", indent: 1, wrapText: true };
-    [l, v, s].forEach((c, j) => {
-      c.fill = fill(C.soft);
-      c.border = { left: edge, right: edge, ...(j === 0 ? { top: edge } : {}), ...(j === 2 ? { bottom: edge } : {}) };
-    });
-  });
-  ws.getRow(row).height = 20;
-  ws.getRow(row + 1).height = 28;
-  ws.getRow(row + 2).height = 28;
-  return row + 4;
-}
-
-const tone = (ok: boolean | null, close = false) => (ok === null ? C.muted : ok ? C.good : close ? C.warn : C.bad);
-
-// ---- tabs -------------------------------------------------------------------
-
-function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
-  const W = [34, 20, 20, 20, 16];
-  const ws = sheet(wb, d, "Overall Monthly Summary", W, { tab: C.gold });
-  const width = W.length;
-  let r = banner(ws, width, "Monthly performance report", d.clientName, d.periodLabel);
-
-  const pairs: [string, string][] = [];
-  if (d.location) pairs.push(["Location", d.location]);
-  if (d.configuration) pairs.push(["Configuration", d.configuration]);
-  if (hasData(d.meta)) pairs.push(["Meta business account", `${d.meta.businessName ? `${d.meta.businessName} · ` : ""}${d.meta.accountName} (act_${d.meta.accountId.replace(/^act_/, "")})`]);
-  if (hasData(d.google)) {
-    const id = d.google.accountId;
-    pairs.push(["Google Ads account", `${d.google.accountName} (${/^\d{10}$/.test(id) ? `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : id})`]);
-  }
-  if (pairs.length) r = details(ws, r, width, pairs);
-
-  const m = d.totals.meta;
-  const g = d.totals.google;
-  const spend = m.spend + g.spend;
-  const leads = m.leads + g.leads;
-  const pm = d.positive.meta;
-  const pg = d.positive.google;
-  const pAll = pm === null && pg === null ? null : (pm ?? 0) + (pg ?? 0);
-  const t = d.targets;
-  const cplTarget = t.cpl || (t.budget && t.leads ? t.budget / t.leads : null);
-  const cpl = div(spend, leads);
-  const gone = d.daysInMonth ? Math.min(1, d.daysInPeriod / d.daysInMonth) : 1;
-
-  // Headline cards
-  r = cards(ws, r, [
-    {
-      label: "Ad spend",
-      value: spend,
-      fmt: FMT.inr0,
-      sub: t.budget ? `of ${inrText(t.budget)} budget · ${pctText(spend / t.budget)} used` : "No budget set",
-    },
-    {
-      label: "Leads",
-      value: leads,
-      fmt: FMT.int,
-      sub: t.leads ? `of ${numText(t.leads)} target · ${pctText(leads / t.leads)}` : "No target set",
-      subColor: t.leads ? tone(leads / t.leads >= gone * 0.97, leads / t.leads >= gone * 0.85) : undefined,
-    },
-    {
-      label: "Cost per lead",
-      value: cpl,
-      fmt: FMT.inr0,
-      sub: cplTarget ? `Target ${inrText(cplTarget)}${t.cpl ? "" : " (budget ÷ leads)"}` : "No target set",
-      subColor: cplTarget && cpl !== null ? tone(cpl <= cplTarget, cpl <= cplTarget * 1.15) : undefined,
-    },
-    {
-      label: "Site visits",
-      value: d.siteVisits,
-      fmt: FMT.int,
-      sub: t.siteVisits ? `of ${numText(t.siteVisits)} target` : "No target set",
-      subColor: t.siteVisits && d.siteVisits !== null ? tone(d.siteVisits / t.siteVisits >= gone * 0.97, d.siteVisits / t.siteVisits >= gone * 0.85) : undefined,
-    },
-    {
-      label: "Positive rate",
-      value: pAll !== null ? div(pAll, leads) : null,
-      fmt: FMT.pct,
-      sub: t.positivePct ? `Target ${t.positivePct}%` : pAll === null ? "Not entered yet" : "No target set",
-      subColor: t.positivePct && pAll !== null && leads ? tone(pAll / leads >= t.positivePct / 100, pAll / leads >= t.positivePct / 100 - 0.05) : undefined,
-    },
-  ]);
-
-  // Channel summary
-  r = section(ws, r, width, "Channel summary", "Meta Ads, Google Ads and combined");
-  r = header(ws, r, ["Metric", "Meta Ads", "Google Ads", "Combined"], 24);
-  cell(ws, r - 1, 1).font = { name: FONT, size: 9, bold: true, color: { argb: C.meta } };
-  cell(ws, r - 1, 2).font = { name: FONT, size: 9, bold: true, color: { argb: C.google } };
-  const rows: [string, Cell, Cell, Cell, string][] = [
-    ["Amount spent", m.spend, g.spend, spend, FMT.inr0],
-    ["Leads", m.leads, g.leads, leads, FMT.int],
-    ["Cost per lead", div(m.spend, m.leads), div(g.spend, g.leads), cpl, FMT.inr0],
-    ["Positive leads", pm, pg, pAll, FMT.int],
-    ["Positive rate", pm !== null ? div(pm, m.leads) : null, pg !== null ? div(pg, g.leads) : null, pAll !== null ? div(pAll, leads) : null, FMT.pct],
-    ["Cost per positive lead", pm ? div(m.spend, pm) : null, pg ? div(g.spend, pg) : null, pAll ? div(spend, pAll) : null, FMT.inr0],
-    ["Site visits", null, null, d.siteVisits, FMT.int],
-    ["Cost per site visit", null, null, d.siteVisits ? div(spend, d.siteVisits) : null, FMT.inr0],
-    ["Positive lead → site visit", null, null, d.siteVisits !== null && pAll ? div(d.siteVisits, pAll) : null, FMT.pct],
-  ];
-  rows.forEach(([label, a, b, c, f]) => (r = dataRow(ws, r, [label, a, b, c], [null, f, f, f], { boldCols: [3] })));
-  r = note(ws, r, 4, "Site visits are recorded for the project as a whole, not per channel. Positive leads come from the client's feedback in weekly meetings.", 94);
-  r++;
-
-  // Targets vs actual
-  r = section(ws, r, width, "Targets vs actual", d.daysInMonth && gone < 1 ? `${d.daysInPeriod} of ${d.daysInMonth} days · expected = target × days gone` : "Full month");
-  r = header(ws, r, ["Metric", "Monthly target", "Expected to date", "Actual", "Achievement"], 24);
-  const status = (actual: number | null, target: number) => (actual === null || !target ? null : actual / target);
-  const countRow = (label: string, target: number, actual: number | null, fmt: string, higherIsBetter = true) => {
-    const ach = status(actual, target);
-    const ok = ach === null ? null : higherIsBetter ? ach >= gone * 0.97 : ach <= gone * 1.03;
-    const close = ach !== null && (higherIsBetter ? ach >= gone * 0.85 : ach <= gone * 1.15);
-    r = dataRow(ws, r, [label, target || null, target ? target * gone : null, actual, ach], [null, fmt, fmt, fmt, FMT.pct], {
-      boldCols: [3],
-      colors: [null, null, C.muted, null, ach === null ? null : tone(ok, close)],
-    });
-  };
-  // Budget: spending at pace is right; well under or over both matter less than leads
-  countRow("Budget", t.budget, spend, FMT.inr0, false);
-  countRow("Leads", t.leads, leads, FMT.int);
-  countRow("Site visits", t.siteVisits, d.siteVisits, FMT.int);
-  const cplDiff = cplTarget && cpl !== null ? cpl / cplTarget - 1 : null;
-  r = dataRow(ws, r, [`Cost per lead${t.cpl ? "" : "*"}`, cplTarget, null, cpl, cplDiff], [null, FMT.inr0, null, FMT.inr0, FMT.pctSigned], {
-    boldCols: [3],
-    colors: [null, null, null, null, cplDiff === null ? null : tone(cplDiff <= 0, cplDiff <= 0.15)],
-  });
-  const posPct = pAll !== null ? div(pAll, leads) : null;
-  const posDiff = t.positivePct && posPct !== null ? posPct - t.positivePct / 100 : null;
-  r = dataRow(ws, r, ["Positive rate", t.positivePct ? t.positivePct / 100 : null, null, posPct, posDiff], [null, FMT.pct, null, FMT.pct, '+0.0" pts";-0.0" pts";0.0" pts"'], {
-    boldCols: [3],
-    colors: [null, null, null, null, posDiff === null ? null : tone(posDiff >= 0, posDiff >= -0.05)],
-  });
-  // percentage points read better as whole numbers
-  if (posDiff !== null) cell(ws, r - 1, 4).value = posDiff * 100;
-  note(
-    ws,
-    r,
-    width,
-    `Achievement = actual ÷ monthly target, coloured against the share of the month gone. Cost per lead shows the difference from target; positive rate the difference in percentage points.${t.cpl ? "" : " *No cost-per-lead target is set, so the target shown is the budget ÷ the leads target."}`,
-    110,
-  );
-}
-
-function metaSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
-  const cols = [
-    "Campaign", "Result type", "Status (at export)", "Ad set daily budget", "Spend", "Avg. daily spend",
-    "% of daily budget", "Impressions", "Reach", "Frequency", "CPM", "Link clicks", "Link CTR", "Cost / link click",
-    "Leads (results)", "Cost / lead", "Link click → lead",
-  ];
-  const W = cols.map((_, i) => (i === 0 ? 44 : i === 2 ? 14 : 13));
-  const headerRow = 9;
-  const ws = sheet(wb, d, "Meta Campaign Report", W, { landscape: true, tab: C.meta, freeze: { row: headerRow, col: G } });
-  const width = cols.length;
-  let r = banner(ws, width, "Meta Ads · campaign report", d.clientName, d.periodLabel);
-  if (!d.meta) return note(ws, r, width, "No Meta ad account is connected for this client.", 200);
-  if (!hasData(d.meta)) return note(ws, r, width, `Couldn't load Meta campaigns: ${d.meta.error}`, 200);
-  r = details(ws, r, width, [["Ad account", `${d.meta.businessName ? `${d.meta.businessName} · ` : ""}${d.meta.accountName} (act_${d.meta.accountId.replace(/^act_/, "")})`]]);
-
-  r = header(ws, headerRow, cols, 32, [0, 1, 2]);
-  const f = [null, null, null, FMT.inr0, FMT.inr0, FMT.inr0, FMT.pct, FMT.int, FMT.int, FMT.dec2, FMT.inr2, FMT.int, FMT.pct, FMT.inr2, FMT.int, FMT.inr0, FMT.pct];
-  const campaigns = [...d.meta.campaigns].sort((a, b) => b.spend - a.spend);
-  for (const c of campaigns) {
-    const avg = c.spend / d.daysInPeriod;
+/** Meta campaign table from `row` (the header); returns the next free row and the total row. */
+function metaTable(ws: ExcelJS.Worksheet, S: Style, row: number, d: ClientReportData) {
+  const days = d.daysInPeriod;
+  let r = head(ws, S, row, META_COLS, S.size * 3.6 + 4);
+  const first = r;
+  const rows = metaRows(d);
+  for (const c of rows) {
+    const avg = c.spend / days;
     const active = /ACTIVE/i.test(c.status);
-    r = dataRow(
-      ws,
-      r,
-      [
-        c.name, META_RESULT[c.objective] ?? humanize(c.objective), humanize(c.status), c.dailyBudget || null, c.spend, avg,
-        div(avg, c.dailyBudget), c.impressions, c.reach, c.frequency, div(c.spend * 1000, c.impressions), c.linkClicks,
-        div(c.linkClicks, c.impressions), div(c.spend, c.linkClicks), c.leads, div(c.spend, c.leads), div(c.leads, c.linkClicks),
-      ],
-      f,
-      { boldCols: [14, 15], colors: [null, null, active ? C.good : C.muted], wrap: c.name.length > 44 },
-    );
+    put(ws, S, r, 1, c.name, { left: true, wrap: true });
+    put(ws, S, r, 2, META_RESULT[c.objective] ?? humanize(c.objective));
+    put(ws, S, r, 3, humanize(c.status), { fill: active ? C.good : null });
+    put(ws, S, r, 4, c.dailyBudget || null, { fmt: FMT.inr0, input: true });
+    put(ws, S, r, 5, c.spend, { fmt: FMT.inr2, input: true });
+    put(ws, S, r, 6, fx(`E${r}/${days}`, avg), { fmt: FMT.inr0 });
+    put(ws, S, r, 7, safe(`F${r}/D${r}`, div(avg, c.dailyBudget)), { fmt: FMT.pct, fill: C.warn });
+    put(ws, S, r, 8, c.impressions, { fmt: FMT.int, input: true });
+    put(ws, S, r, 9, c.reach, { fmt: FMT.int, input: true });
+    put(ws, S, r, 10, safe(`H${r}/I${r}`, div(c.impressions, c.reach)), { fmt: FMT.dec2 });
+    put(ws, S, r, 11, safe(`E${r}/H${r}*1000`, div(c.spend * 1000, c.impressions)), { fmt: FMT.inr2 });
+    put(ws, S, r, 12, c.linkClicks, { fmt: FMT.int, input: true });
+    put(ws, S, r, 13, safe(`L${r}/H${r}`, div(c.linkClicks, c.impressions)), { fmt: "0.00%" });
+    put(ws, S, r, 14, safe(`E${r}/L${r}`, div(c.spend, c.linkClicks)), { fmt: FMT.inr2 });
+    put(ws, S, r, 15, c.leads, { fmt: FMT.int, input: true });
+    put(ws, S, r, 16, safe(`E${r}/O${r}`, div(c.spend, c.leads)), { fmt: FMT.inr2 });
+    put(ws, S, r, 17, safe(`O${r}/L${r}`, div(c.leads, c.linkClicks)), { fmt: "0.00%" });
+    ws.getRow(r).height = c.name.length > 40 ? S.size * 2.6 + 4 : S.size * 1.6 + 4;
+    r++;
   }
-  const s = campaigns.reduce(
-    (t, c) => ({ budget: t.budget + c.dailyBudget, spend: t.spend + c.spend, imp: t.imp + c.impressions, clicks: t.clicks + c.linkClicks, leads: t.leads + c.leads }),
-    { budget: 0, spend: 0, imp: 0, clicks: 0, leads: 0 },
-  );
-  const avg = s.spend / d.daysInPeriod;
-  r = dataRow(
-    ws,
-    r,
-    [
-      `Total · ${campaigns.length} campaign${campaigns.length === 1 ? "" : "s"}`, null, null, s.budget || null, s.spend, avg,
-      div(avg, s.budget), s.imp, null, null, div(s.spend * 1000, s.imp), s.clicks, div(s.clicks, s.imp), div(s.spend, s.clicks),
-      s.leads, div(s.spend, s.leads), div(s.leads, s.clicks),
-    ],
-    f,
-    { total: true },
-  );
-  r = note(ws, r, width, "Reach is not summed in the total because the same people can be reached by more than one campaign. Average daily spend is over the days in the period.", 260);
-  r++;
-
-  r = section(ws, r, 4, "Meta lead funnel", "Positive leads from the client's feedback");
-  r = header(ws, r, ["Stage", "Count", "Conversion from previous stage"], 32);
-  const pm = d.positive.meta;
-  const funnel: [string, number | null, number | null][] = [
-    ["Impressions", s.imp, null],
-    ["Link clicks", s.clicks, div(s.clicks, s.imp)],
-    ["Leads", s.leads, div(s.leads, s.clicks)],
-    ["Positive leads", pm, pm !== null ? div(pm, s.leads) : null],
-  ];
-  funnel.forEach(([label, n, p], i) => (r = dataRow(ws, r, [label, n, p], [null, FMT.int, FMT.pct], { total: i === funnel.length - 1 })));
+  const last = r - 1;
+  const sum = (k: keyof MetaCampaign) => rows.reduce((t, c) => t + (c[k] as number), 0);
+  const s = { budget: sum("dailyBudget"), spend: sum("spend"), imp: sum("impressions"), clicks: sum("linkClicks"), leads: sum("leads") };
+  const has = rows.length > 0;
+  const SUM = (col: string, v: number) => (has ? fx(`SUM(${col}${first}:${col}${last})`, v) : 0);
+  const o: CellOpts = { bold: true, fill: C.band };
+  put(ws, S, r, 1, "Total: Campaigns (reach not summed — audiences overlap)", { ...o, left: true, wrap: true });
+  put(ws, S, r, 2, null, o);
+  put(ws, S, r, 3, null, o);
+  put(ws, S, r, 4, SUM("D", s.budget), { ...o, fmt: FMT.inr0 });
+  put(ws, S, r, 5, SUM("E", s.spend), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 6, fx(`E${r}/${days}`, s.spend / days), { ...o, fmt: FMT.inr0 });
+  put(ws, S, r, 7, safe(`F${r}/D${r}`, div(s.spend / days, s.budget)), { ...o, fmt: FMT.pct, fill: C.warn });
+  put(ws, S, r, 8, SUM("H", s.imp), { ...o, fmt: FMT.int });
+  put(ws, S, r, 9, null, o);
+  put(ws, S, r, 10, null, o);
+  put(ws, S, r, 11, safe(`E${r}/H${r}*1000`, div(s.spend * 1000, s.imp)), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 12, SUM("L", s.clicks), { ...o, fmt: FMT.int });
+  put(ws, S, r, 13, safe(`L${r}/H${r}`, div(s.clicks, s.imp)), { ...o, fmt: "0.00%" });
+  put(ws, S, r, 14, safe(`E${r}/L${r}`, div(s.spend, s.clicks)), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 15, SUM("O", s.leads), { ...o, fmt: FMT.int });
+  put(ws, S, r, 16, safe(`E${r}/O${r}`, div(s.spend, s.leads)), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 17, safe(`O${r}/L${r}`, div(s.leads, s.clicks)), { ...o, fmt: "0.00%" });
+  ws.getRow(r).height = S.size * 2.6 + 4;
+  return { next: r + 1, total: r, s };
 }
 
-function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
-  const cols = [
-    "Campaign", "Type", "Status (at export)", "Daily budget", "Cost", "% of Google spend", "Impressions", "Clicks",
-    "CTR", "Avg. CPC", "Conversions*", "Conv. per click", "Cost / conv.", "Cost / conv. vs account", "Invalid clicks",
-    "Invalid % of clicks",
-  ];
-  const W = cols.map((_, i) => (i === 0 ? 44 : i === 2 ? 26 : 13));
-  const headerRow = 9;
-  const ws = sheet(wb, d, "Google Campaign Report", W, { landscape: true, tab: C.google, freeze: { row: headerRow, col: G } });
-  const width = cols.length;
-  let r = banner(ws, width, "Google Ads · campaign report", d.clientName, d.periodLabel);
-  if (!d.google) return note(ws, r, width, "No Google Ads account is connected for this client.", 200);
-  if (!hasData(d.google)) return note(ws, r, width, `Couldn't load Google campaigns: ${d.google.error}`, 200);
-  const id = d.google.accountId;
-  r = details(ws, r, width, [["Google Ads account", `${d.google.accountName} (${/^\d{10}$/.test(id) ? `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : id})`]]);
+/** Status cell text and fill: green when only budget-limited, yellow for other limits. */
+function googleStatus(c: GoogleCampaign) {
+  const reasons = c.statusReasons.map((x) => humanize(x).toLowerCase());
+  const text = humanize(c.status) + (reasons.length ? `: ${reasons.join("; ")}` : "");
+  const other = c.statusReasons.filter((x) => !/BUDGET_CONSTRAINED|^BUDGET/i.test(x));
+  const live = /ELIGIBLE|ENABLED|LIMITED|LEARNING/i.test(c.status);
+  return { text, fillColor: !live ? null : other.length ? C.warn : C.good };
+}
 
-  const campaigns = [...d.google.campaigns].sort((a, b) => b.cost - a.cost);
-  const s = campaigns.reduce(
+function googleTable(ws: ExcelJS.Worksheet, S: Style, row: number, d: ClientReportData) {
+  let r = head(ws, S, row, GOOGLE_COLS, S.size * 3.6 + 4);
+  const first = r;
+  const rows = googleRows(d);
+  const s = rows.reduce(
     (t, c) => ({ budget: t.budget + c.dailyBudget, cost: t.cost + c.cost, imp: t.imp + c.impressions, clicks: t.clicks + c.clicks, conv: t.conv + c.conversions, inv: t.inv + c.invalidClicks }),
     { budget: 0, cost: 0, imp: 0, clicks: 0, conv: 0, inv: 0 },
   );
+  const total = first + rows.length;
   const acctCpa = div(s.cost, s.conv);
-
-  r = header(ws, headerRow, cols, 32, [0, 1, 2]);
-  const f = [null, null, null, FMT.inr0, FMT.inr0, FMT.pct, FMT.int, FMT.int, FMT.pct, FMT.inr2, FMT.dec2, FMT.pct, FMT.inr0, FMT.pctSigned, FMT.int, FMT.pct];
-  for (const c of campaigns) {
+  for (const c of rows) {
+    const st = googleStatus(c);
     const cpa = div(c.cost, c.conversions);
     const rel = cpa !== null && acctCpa ? cpa / acctCpa - 1 : null;
-    const invPct = div(c.invalidClicks, c.clicks);
-    const status = humanize(c.status) + (c.statusReasons.length ? `: ${c.statusReasons.map(humanize).join(", ").toLowerCase()}` : "");
-    r = dataRow(
-      ws,
-      r,
-      [
-        c.name, humanize(c.type), status, c.dailyBudget || null, c.cost, div(c.cost, s.cost), c.impressions, c.clicks,
-        div(c.clicks, c.impressions), div(c.cost, c.clicks), c.conversions, div(c.conversions, c.clicks), cpa,
-        rel, c.invalidClicks, invPct,
-      ],
-      f,
-      {
-        boldCols: [12],
-        wrap: true,
-        colors: [
-          null, null, /LIMITED|CONSTRAINED|LEARNING/i.test(status) ? C.warn : null, null, null, null, null, null, null, null, null, null, null,
-          rel === null ? null : rel < 0 ? C.good : rel >= 0.15 ? C.bad : C.warn,
-          null,
-          invPct !== null && invPct > 0.1 ? C.bad : null,
-        ],
-      },
-    );
+    const inv = div(c.invalidClicks, c.clicks);
+    put(ws, S, r, 1, c.name, { left: true, wrap: true });
+    put(ws, S, r, 2, humanize(c.type));
+    put(ws, S, r, 3, st.text, { left: true, wrap: true, fill: st.fillColor });
+    put(ws, S, r, 4, c.dailyBudget || null, { fmt: FMT.inr0, input: true });
+    put(ws, S, r, 5, c.cost, { fmt: FMT.inr2, input: true });
+    put(ws, S, r, 6, safe(`E${r}/$E$${total}`, div(c.cost, s.cost)), { fmt: FMT.pct });
+    put(ws, S, r, 7, c.impressions, { fmt: FMT.int, input: true });
+    put(ws, S, r, 8, c.clicks, { fmt: FMT.int, input: true });
+    put(ws, S, r, 9, safe(`H${r}/G${r}`, div(c.clicks, c.impressions)), { fmt: "0.00%" });
+    put(ws, S, r, 10, safe(`E${r}/H${r}`, div(c.cost, c.clicks)), { fmt: FMT.inr2 });
+    put(ws, S, r, 11, c.conversions, { fmt: FMT.dec2, input: true });
+    put(ws, S, r, 12, safe(`K${r}/H${r}`, div(c.conversions, c.clicks)), { fmt: "0.00%" });
+    put(ws, S, r, 13, safe(`E${r}/K${r}`, cpa), { fmt: FMT.inr2 });
+    put(ws, S, r, 14, safe(`M${r}/M$${total}-1`, rel), { fmt: FMT.pctSigned, fill: rel === null ? null : rel < 0 ? C.good : C.bad });
+    put(ws, S, r, 15, c.invalidClicks, { fmt: FMT.int, input: true });
+    put(ws, S, r, 16, safe(`O${r}/H${r}`, inv), { fmt: FMT.pct, fill: inv !== null && inv > 0.1 ? C.bad : null });
+    const tall = Math.max(c.name.length / 30, st.text.length / 26);
+    ws.getRow(r).height = Math.max(2, Math.ceil(tall)) * S.size * 1.3 + 6;
+    r++;
   }
-  r = dataRow(
-    ws,
-    r,
-    [
-      `Total · ${campaigns.length} campaign${campaigns.length === 1 ? "" : "s"}`, null, null, s.budget || null, s.cost, s.cost > 0 ? 1 : null, s.imp, s.clicks,
-      div(s.clicks, s.imp), div(s.cost, s.clicks), s.conv, div(s.conv, s.clicks), acctCpa, null, s.inv, div(s.inv, s.clicks),
-    ],
-    f,
-    { total: true },
-  );
-  note(
-    ws,
-    r,
-    width,
-    "*Conversions are as counted by Google Ads and can differ from leads recorded in the CRM. Cost / conv. vs account compares each campaign with the account's average: green is cheaper, red 15% or more dearer. Invalid clicks above 10% are in red.",
-    260,
-  );
+  const last = r - 1;
+  const has = rows.length > 0;
+  const SUM = (col: string, v: number) => (has ? fx(`SUM(${col}${first}:${col}${last})`, v) : 0);
+  const o: CellOpts = { bold: true, fill: C.band };
+  put(ws, S, r, 1, "Total: Campaigns", { ...o, left: true });
+  put(ws, S, r, 2, null, o);
+  put(ws, S, r, 3, null, o);
+  put(ws, S, r, 4, SUM("D", s.budget), { ...o, fmt: FMT.inr0 });
+  put(ws, S, r, 5, SUM("E", s.cost), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 6, safe(`E${r}/E${r}`, s.cost > 0 ? 1 : null), { ...o, fmt: FMT.pct });
+  put(ws, S, r, 7, SUM("G", s.imp), { ...o, fmt: FMT.int });
+  put(ws, S, r, 8, SUM("H", s.clicks), { ...o, fmt: FMT.int });
+  put(ws, S, r, 9, safe(`H${r}/G${r}`, div(s.clicks, s.imp)), { ...o, fmt: "0.00%" });
+  put(ws, S, r, 10, safe(`E${r}/H${r}`, div(s.cost, s.clicks)), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 11, SUM("K", s.conv), { ...o, fmt: FMT.dec2 });
+  put(ws, S, r, 12, safe(`K${r}/H${r}`, div(s.conv, s.clicks)), { ...o, fmt: "0.00%" });
+  put(ws, S, r, 13, safe(`E${r}/K${r}`, acctCpa), { ...o, fmt: FMT.inr2 });
+  put(ws, S, r, 14, null, o);
+  put(ws, S, r, 15, SUM("O", s.inv), { ...o, fmt: FMT.int });
+  put(ws, S, r, 16, safe(`O${r}/H${r}`, div(s.inv, s.clicks)), { ...o, fmt: FMT.pct });
+  ws.getRow(r).height = S.size * 1.6 + 4;
+  return { next: r + 1, total: r, first, last, s, rows };
 }
 
-function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
-  const W = [26, 14, 14, 14, 14, 15, 15, 14];
-  const ws = sheet(wb, d, "Quality Analysis", W, { landscape: true, tab: C.good });
-  const width = W.length;
-  let r = banner(ws, width, "Lead quality, site visits & conversion", d.clientName, d.periodLabel);
+const GOOGLE_NOTE =
+  "*Conversions = Google's platform conversions; they can differ from the leads recorded in the CRM. Cost / Conv. vs Account compares each campaign with the account's cost per conversion (green = cheaper, red = dearer). Invalid % above 10% is shaded red. Status green = limited only by budget; yellow = other limits.";
 
-  r = section(ws, r, width, "Lead quality by channel", "Positive leads from the client's feedback");
-  r = header(ws, r, ["Channel", "Leads", "Positive leads", "Not positive", "Positive rate", "95% range: low", "95% range: high", "Share of positives"]);
+// ---- 1. Overall Monthly Summary ------------------------------------------------------
+
+// Fixed rows so the other tabs can refer to them
+const SUM_ROW = { spend: 7, leads: 8, positive: 9, visits: 10 };
+const SUMMARY = "'Overall Monthly Summary'";
+
+function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+  const S = CALIBRI;
+  const ws = newSheet(wb, "Overall Monthly Summary", [42, 18, 18, 28.1, 14.4, 16.9, 13.3, 14.3, 10.1, 12.7, 14.6, 18.1, 12.4, 18, 11.6, 12.3, 13.4], 5, false);
+  title(ws, S, 1, 4, `${d.clientName} — Monthly Performance Summary`);
+  ws.getRow(1).height = 24;
+  if (d.location) subline(ws, S, 2, `Location: ${d.location}`);
+  if (d.configuration) subline(ws, S, d.location ? 3 : 2, `Configuration: ${d.configuration}`);
+  subline(ws, S, d.location && d.configuration ? 4 : d.location || d.configuration ? 3 : 2, `Reporting Period: ${d.periodLabel}`);
+
+  const m = d.totals.meta;
+  const g = d.totals.google;
   const pm = d.positive.meta;
   const pg = d.positive.google;
   const pAll = pm === null && pg === null ? null : (pm ?? 0) + (pg ?? 0);
-  const target = d.targets.positivePct ? d.targets.positivePct / 100 : null;
-  const rows: [string, number, number | null][] = [
-    ["Meta Ads", d.totals.meta.leads, pm],
-    ["Google Ads", d.totals.google.leads, pg],
-    ["Combined", d.totals.meta.leads + d.totals.google.leads, pAll],
-  ];
-  const f = [null, FMT.int, FMT.int, FMT.int, FMT.pct, FMT.pct, FMT.pct, FMT.pct];
-  rows.forEach(([label, leads, pos], i) => {
-    const ci = pos !== null ? wilson(pos, leads) : null;
-    const rate = pos !== null ? div(pos, leads) : null;
-    r = dataRow(
-      ws,
-      r,
-      [label, leads, pos, pos !== null ? leads - pos : null, rate, ci?.[0] ?? null, ci?.[1] ?? null, pos !== null && pAll ? div(pos, pAll) : null],
-      f,
-      {
-        total: i === 2,
-        boldCols: [4],
-        colors: [i === 0 ? C.meta : i === 1 ? C.google : null, null, null, null, target !== null && rate !== null ? tone(rate >= target, rate >= target - 0.05) : null, C.muted, C.muted],
-      },
-    );
-  });
+  const sv = d.siteVisits;
+  const spend = m.spend + g.spend;
+  const leads = m.leads + g.leads;
+  const dash = "—";
+
+  let r = head(ws, S, 6, ["Metric", "Meta Ads", "Google Ads", "Combined"]);
+  r = line(ws, S, r, "Amount Spent (₹)", [
+    [m.spend, { fmt: FMT.inr2, input: true }],
+    [g.spend, { fmt: FMT.inr2, input: true }],
+    [fx("B7+C7", spend), { fmt: FMT.inr2, bold: true }],
+  ]);
+  r = line(ws, S, r, "Leads", [
+    [m.leads, { fmt: FMT.int, input: true }],
+    [g.leads, { fmt: FMT.int, input: true }],
+    [fx("B8+C8", leads), { fmt: FMT.int, bold: true }],
+  ]);
+  r = line(ws, S, r, "Positive Leads", [
+    [pm ?? dash, { fmt: FMT.int, input: pm !== null }],
+    [pg ?? dash, { fmt: FMT.int, input: pg !== null }],
+    [pAll === null ? dash : fx("SUM(B9:C9)", pAll), { fmt: FMT.int, bold: true }],
+  ]);
+  // Site visits are recorded for the project, not per channel
+  r = line(ws, S, r, "Site Visits", [
+    [dash, {}],
+    [dash, {}],
+    [sv ?? dash, { fmt: FMT.int, bold: true, input: sv !== null }],
+  ]);
   r = note(
     ws,
+    S,
     r,
-    width,
-    `95% range (Wilson interval, z = 1.96): how far the positive rate could move by chance with this many leads. Where two channels' ranges overlap, the difference between them may not be real.${target !== null ? ` Positive rates are coloured against the ${d.targets.positivePct}% target.` : ""}${pAll === null ? " No positive leads were entered in this month's weekly meetings." : ""}`,
-    130,
+    4,
+    "Source: platform spend and leads as synced from Meta Ads and Google Ads; positive leads from the client's feedback in weekly meetings; site visits as recorded for the project (not split by channel, so shown under Combined only). Meta and Google campaign-level figures are on the next two sheets, and lead quality is on the Quality Analysis sheet.",
   );
   r++;
 
-  r = section(ws, r, width, "Site visits and conversion");
-  const spend = d.totals.meta.spend + d.totals.google.spend;
-  const leads = d.totals.meta.leads + d.totals.google.leads;
-  const sv = d.siteVisits;
-  cards(ws, r, [
-    { label: "Site visits", value: sv, fmt: FMT.int, sub: d.targets.siteVisits ? `Target ${numText(d.targets.siteVisits)}` : "No target set" },
-    { label: "Lead → site visit", value: sv !== null ? div(sv, leads) : null, fmt: FMT.pct, sub: `${numText(sv ?? 0)} of ${numText(leads)} leads` },
-    { label: "Positive → visit", value: sv !== null && pAll ? div(sv, pAll) : null, fmt: FMT.pct, sub: pAll !== null ? `${numText(sv ?? 0)} of ${numText(pAll)} positive` : "Positive leads not entered" },
-    { label: "Cost per visit", value: sv ? div(spend, sv) : null, fmt: FMT.inr0, sub: "Spend ÷ site visits" },
-  ]);
+  // Derived efficiency metrics
+  r = band(ws, S, r, 4, "Derived Efficiency Metrics");
+  r = head(ws, S, r, ["Metric", "Meta Ads", "Google Ads", "Combined"]);
+  const rate = (a: number | null, b: number) => (a === null ? null : div(a, b));
+  const per = (a: number, b: number | null) => (b ? a / b : null);
+  type Row = [string, Val, Val, Val, string, string | null];
+  const rows: Row[] = [
+    ["Positive Lead Rate (% of Leads)", safe("B9/B8", rate(pm, m.leads)), safe("C9/C8", rate(pg, g.leads)), safe("D9/D8", rate(pAll, leads)), FMT.pct, null],
+    ["Site Visit Rate (% of Positive Leads)", dash, dash, safe("D10/D9", sv !== null && pAll ? sv / pAll : null), FMT.pct, C.good],
+    ["Site Visit Rate (% of Leads)", dash, dash, safe("D10/D8", sv !== null ? div(sv, leads) : null), FMT.pct, null],
+    ["Cost per Lead (₹)", safe("B7/B8", div(m.spend, m.leads)), safe("C7/C8", div(g.spend, g.leads)), safe("D7/D8", div(spend, leads)), FMT.inr2, null],
+    ["Cost per Positive Lead (₹)", safe("B7/B9", per(m.spend, pm)), safe("C7/C9", per(g.spend, pg)), safe("D7/D9", per(spend, pAll)), FMT.inr2, null],
+    ["Cost per Site Visit (₹)", dash, dash, safe("D7/D10", per(spend, sv)), FMT.inr2, C.good],
+  ];
+  for (const [label, a, b, c, f, fl] of rows)
+    r = line(ws, S, r, label, [[a, { fmt: f }], [b, { fmt: f }], [c, { fmt: f, bold: true }]], { fill: fl });
+  r = note(ws, S, r, 4, "'n/a' means the figure cannot be calculated (nothing to divide by, or positive leads not yet entered). '—' means the figure is not recorded per channel.");
+  r++;
+
+  // Channel contribution share
+  r = band(ws, S, r, 4, "Channel Contribution Share");
+  r = head(ws, S, r, ["Metric", "Meta Ads Share", "Google Ads Share", "Combined"]);
+  const share = (label: string, row: number, a: number | null, b: number | null) => {
+    const t = (a ?? 0) + (b ?? 0);
+    r = line(ws, S, r, label, [
+      [safe(`B${row}/D${row}`, a === null ? null : div(a, t)), { fmt: FMT.pct }],
+      [safe(`C${row}/D${row}`, b === null ? null : div(b, t)), { fmt: FMT.pct }],
+      [safe(`B${r}+C${r}`, t > 0 && a !== null && b !== null ? 1 : null), { fmt: FMT.pct, bold: true }],
+    ]);
+  };
+  share("Share of Total Spend", SUM_ROW.spend, m.spend, g.spend);
+  share("Share of Total Leads", SUM_ROW.leads, m.leads, g.leads);
+  share("Share of Total Positive Leads", SUM_ROW.positive, pm, pg);
+  r++;
+
+  // Targets vs actual
+  const t = d.targets;
+  const gone = d.daysInMonth ? Math.min(1, d.daysInPeriod / d.daysInMonth) : 1;
+  const cplTarget = t.cpl || (t.budget && t.leads ? t.budget / t.leads : null);
+  r = band(ws, S, r, 4, gone < 1 ? `Targets vs Actual (${d.daysInPeriod} of ${d.daysInMonth} days)` : "Targets vs Actual");
+  r = head(ws, S, r, ["Metric", "Monthly Target", "Actual", "Achievement"]);
+  const ach = (label: string, target: number | null, actualRef: string, actual: number | null, fmt: string, higherIsBetter: boolean | null = true) => {
+    const a = target && actual !== null ? actual / target : null;
+    // Counts are judged against the share of the month gone; cost per lead against the target itself.
+    // Budget use is shown without a colour: under-spending is not in itself good or bad.
+    const ok = a === null || higherIsBetter === null ? null : higherIsBetter ? a >= gone * 0.97 : a <= 1;
+    r = line(ws, S, r, label, [
+      [target || dash, { fmt, input: !!target }],
+      [actual === null ? dash : fx(actualRef, actual), { fmt, bold: true }],
+      [safe(`C${r}/B${r}`, a), { fmt: FMT.pct, fill: ok === null ? null : ok ? C.good : C.bad }],
+    ]);
+  };
+  ach("Budget (₹)", t.budget, "D7", spend, FMT.inr0, null);
+  ach("Leads", t.leads, "D8", leads, FMT.int);
+  ach("Site Visits", t.siteVisits, "D10", sv, FMT.int);
+  ach(`Cost per Lead (₹)${t.cpl ? "" : "*"}`, cplTarget, "D7/D8", div(spend, leads), FMT.inr0, false);
+  ach("Positive Lead Rate", t.positivePct ? t.positivePct / 100 : null, "D9/D8", pAll === null ? null : div(pAll, leads), FMT.pct);
+  r = note(
+    ws,
+    S,
+    r,
+    4,
+    `Achievement = actual ÷ target. Green = on track${gone < 1 ? ` for the ${Math.round(gone * 100)}% of the month gone` : ""} (cost per lead at or under target); red = behind. Budget use is not shaded.${t.cpl ? "" : " *No cost-per-lead target is set, so the budget ÷ the leads target is used."}`,
+  );
+  r += 2;
+
+  // Campaign tables, as on the reference summary sheet
+  if (hasData(d.meta)) {
+    r = title(ws, S, r, META_COLS.length, "Meta Ads — Campaign Level Report");
+    r = subline(ws, S, r, `Reporting Period: ${d.periodLabel}  |  ${metaSource(d)}`);
+    r = metaTable(ws, S, r + 1, d).next + 1;
+  }
+  if (hasData(d.google)) {
+    r = title(ws, S, r, GOOGLE_COLS.length, "Google Ads — Campaign Level Report");
+    r = subline(ws, S, r, `Reporting Period: ${d.periodLabel}  |  ${googleSource(d)}`);
+    googleTable(ws, S, r + 1, d);
+  }
 }
 
+// ---- 2. Meta Campaign Report -------------------------------------------------------------
+
+function metaSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+  const S = ARIAL;
+  const ws = newSheet(wb, "Meta Campaign Report", [52, 10, 11, 12, 13, 12, 10, 12, 12, 10, 10, 10, 10, 11, 11, 11, 11], 3, true);
+  const W = META_COLS.length;
+  title(ws, S, 1, W, "Meta Ads — Campaign Level Report");
+  if (!d.meta) return subline(ws, S, 2, "No Meta ad account is connected for this client.");
+  if (!hasData(d.meta)) return subline(ws, S, 2, `Couldn't load Meta campaigns: ${d.meta.error}`);
+  subline(ws, S, 2, `Reporting Period: ${d.periodLabel}  |  ${metaSource(d)}`);
+
+  const { next, total, s } = metaTable(ws, S, 4, d);
+  let r = note(
+    ws,
+    S,
+    next,
+    W,
+    "Figures in blue are taken from the Meta Ads export; black figures are calculated. Reach is not summed in the total because the same people can be reached by more than one campaign. Avg. daily spend is over the days in the period; % of daily budget compares it with the ad-set daily budgets.",
+  );
+  r++;
+
+  // Funnel
+  const pm = d.positive.meta;
+  const crm = d.totals.meta;
+  r = band(ws, S, r, 6, "Meta Lead Funnel (positive leads from the client's feedback)");
+  r = head(ws, S, r, ["Stage", "Count", "% of Previous Stage", "Cost per Stage (₹)"], S.size * 2.6 + 4);
+  r = line(ws, S, r, "Impressions", [[fx(`H${total}`, s.imp), { fmt: FMT.int }], ["—", {}], [safe(`E${total}/B${r}*1000`, div(s.spend * 1000, s.imp)), { fmt: FMT.inr2 }]]);
+  r = line(ws, S, r, "Link clicks", [[fx(`L${total}`, s.clicks), { fmt: FMT.int }], [safe(`B${r}/B${r - 1}`, div(s.clicks, s.imp)), { fmt: FMT.pct }], [safe(`E${total}/B${r}`, div(s.spend, s.clicks)), { fmt: FMT.inr2 }]]);
+  r = line(ws, S, r, "Leads (form results)", [[fx(`O${total}`, s.leads), { fmt: FMT.int }], [safe(`B${r}/B${r - 1}`, div(s.leads, s.clicks)), { fmt: FMT.pct }], [safe(`E${total}/B${r}`, div(s.spend, s.leads)), { fmt: FMT.inr2 }]]);
+  r = line(ws, S, r, "Positive leads", [
+    [pm === null ? "—" : fx(`${SUMMARY}!B${SUM_ROW.positive}`, pm), { fmt: FMT.int }],
+    [safe(`B${r}/B${r - 1}`, pm === null ? null : div(pm, s.leads)), { fmt: FMT.pct }],
+    [safe(`E${total}/B${r}`, pm ? s.spend / pm : null), { fmt: FMT.inr2 }],
+  ], { fill: pm === 0 ? C.bad : null });
+  r = note(
+    ws,
+    S,
+    r,
+    W,
+    `${s.clicks ? `About ${pctText(s.leads / s.clicks)} of link clicks became leads` : "No link clicks were recorded"}${pm !== null && s.leads ? ` and ${pctText(pm / s.leads)} of leads were positive` : ""}. Site visits are recorded for the project as a whole and are on the summary sheet.`,
+  );
+  r++;
+
+  // Reconciliation
+  r = band(ws, S, r, 6, "Export vs Client Figures (Reconciliation)");
+  r = head(ws, S, r, ["Check", "Meta Export", "Client Figure", "Difference", "Difference %", "Status"]);
+  const recon = (label: string, exportRef: string, ev: number, clientRef: string, cv: number, fmt: string, tol: number, okText: string) => {
+    const diff = ev - cv;
+    const pct = div(diff, cv);
+    const ok = pct !== null && Math.abs(pct) <= tol;
+    r = line(ws, S, r, label, [
+      [fx(exportRef, ev), { fmt }],
+      [fx(clientRef, cv), { fmt }],
+      [fx(`B${r}-C${r}`, diff), { fmt }],
+      [safe(`D${r}/C${r}`, pct), { fmt: FMT.pctSigned }],
+      [fx(`IF(ABS(IFERROR(E${r},1))<=${tol},"${okText}","Gap")`, ok ? okText : "Gap"), { fill: ok ? C.good : C.warn }],
+    ]);
+  };
+  recon("Meta spend (₹)", `E${total}`, s.spend, `${SUMMARY}!B${SUM_ROW.spend}`, crm.spend, FMT.inr2, 0.001, "Matches");
+  recon("Lead-form results vs leads on the dashboard", `O${total}`, s.leads, `${SUMMARY}!B${SUM_ROW.leads}`, crm.leads, FMT.int, 0.001, "Matches");
+  note(ws, S, r, W, "The client figures are the totals on the Overall Monthly Summary (synced daily from the platforms). A gap usually means campaigns were edited, or leads were added by hand, after the daily sync.");
+}
+
+// ---- 3. Google Campaign Report -----------------------------------------------------------
+
+function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+  const S = ARIAL;
+  const ws = newSheet(wb, "Google Campaign Report", [58, 11, 34, 11, 14, 10, 13, 10, 8, 10, 11, 10, 12, 11, 10, 10], 3, true);
+  const W = GOOGLE_COLS.length;
+  title(ws, S, 1, W, "Google Ads — Campaign Level Report");
+  if (!d.google) return subline(ws, S, 2, "No Google Ads account is connected for this client.");
+  if (!hasData(d.google)) return subline(ws, S, 2, `Couldn't load Google campaigns: ${d.google.error}`);
+  subline(ws, S, 2, `Reporting Period: ${d.periodLabel}  |  ${googleSource(d)}`);
+
+  const { next, total, first, last, s, rows } = googleTable(ws, S, 4, d);
+  let r = note(ws, S, next, W, GOOGLE_NOTE);
+  r++;
+
+  // Split by campaign type
+  const types = [...new Set(rows.map((c) => humanize(c.type)))];
+  if (types.length) {
+    r = band(ws, S, r, 7, "Campaign Type Split");
+    r = head(ws, S, r, ["Campaign Type", "Spend (₹)", "% of Spend", "Conversions*", "% of Conversions", "Cost / Conv. (₹)", "Conv. per Click (%)"], S.size * 2.6 + 4);
+    const range = (col: string) => `$${col}$${first}:$${col}$${last}`;
+    for (const type of types) {
+      const of = rows.filter((c) => humanize(c.type) === type);
+      const cost = of.reduce((t, c) => t + c.cost, 0);
+      const conv = of.reduce((t, c) => t + c.conversions, 0);
+      const clicks = of.reduce((t, c) => t + c.clicks, 0);
+      r = line(ws, S, r, type, [
+        [fx(`SUMIF(${range("B")},A${r},${range("E")})`, cost), { fmt: FMT.inr2 }],
+        [safe(`B${r}/$E$${total}`, div(cost, s.cost)), { fmt: FMT.pct }],
+        [fx(`SUMIF(${range("B")},A${r},${range("K")})`, conv), { fmt: FMT.dec2 }],
+        [safe(`D${r}/$K$${total}`, div(conv, s.conv)), { fmt: FMT.pct }],
+        [safe(`B${r}/D${r}`, div(cost, conv)), { fmt: FMT.inr2 }],
+        [safe(`D${r}/SUMIF(${range("B")},A${r},${range("H")})`, div(conv, clicks)), { fmt: "0.00%" }],
+      ]);
+    }
+    r++;
+  }
+
+  // Reconciliation
+  const crm = d.totals.google;
+  r = band(ws, S, r, 6, "Export vs Client Figures (Reconciliation)");
+  r = head(ws, S, r, ["Check", "Google Export", "Client Figure", "Difference", "Difference %", "Status"]);
+  const recon = (label: string, exportRef: string, ev: number, clientRef: string, cv: number, fmt: string, tol: number, okText: string) => {
+    const diff = ev - cv;
+    const pct = div(diff, cv);
+    const ok = pct !== null && Math.abs(pct) <= tol;
+    r = line(ws, S, r, label, [
+      [fx(exportRef, ev), { fmt }],
+      [fx(clientRef, cv), { fmt }],
+      [fx(`B${r}-C${r}`, diff), { fmt }],
+      [safe(`D${r}/C${r}`, pct), { fmt: FMT.pctSigned }],
+      [fx(`IF(ABS(IFERROR(E${r},1))<=${tol},"${okText}","Gap")`, ok ? okText : "Gap"), { fill: ok ? C.good : C.warn }],
+    ]);
+  };
+  recon("Google spend (₹)", `E${total}`, s.cost, `${SUMMARY}!C${SUM_ROW.spend}`, crm.spend, FMT.inr2, 0.001, "Matches");
+  recon("Platform conversions vs leads on the dashboard", `K${total}`, s.conv, `${SUMMARY}!C${SUM_ROW.leads}`, crm.leads, FMT.dec2, 0.1, "Consistent");
+  note(
+    ws,
+    S,
+    r,
+    W,
+    "Spend should tie out to the summary. Platform conversions and leads often differ: the dashboard can include calls, WhatsApp and other leads Google does not record, and Google can count conversions that never reach the CRM.",
+  );
+}
+
+// ---- 4. Quality Analysis ------------------------------------------------------------------
+
+function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+  const S = CALIBRI;
+  const ws = newSheet(wb, "Quality Analysis", [42, 14, 14, 14, 14, 14, 14, 14, 14, 14], 3, true);
+  title(ws, S, 1, 10, "Lead Quality, Site Visits & Conversion Analysis");
+  subline(ws, S, 2, `Reporting Period: ${d.periodLabel}`);
+
+  const pm = d.positive.meta;
+  const pg = d.positive.google;
+  const pAll = pm === null && pg === null ? null : (pm ?? 0) + (pg ?? 0);
+  const leads = d.totals.meta.leads + d.totals.google.leads;
+  const target = d.targets.positivePct ? d.targets.positivePct / 100 : null;
+
+  let r = band(ws, S, 4, 10, "1. Lead Quality by Channel");
+  r = head(ws, S, r, ["Channel", "Leads", "Positive Leads", "Not Positive", "Positive Rate", "95% Range — Low", "95% Range — High", "Share of Positives"]);
+  const zRow = r + 4;
+  const Z = `$B$${zRow}`;
+  const lo = (p: string, n: string) => `IFERROR(MAX(0,((${p}+${Z}^2/(2*${n}))-${Z}*SQRT(${p}*(1-${p})/${n}+${Z}^2/(4*${n}^2)))/(1+${Z}^2/${n})),"n/a")`;
+  const hi = (p: string, n: string) => `IFERROR(MIN(1,((${p}+${Z}^2/(2*${n}))+${Z}*SQRT(${p}*(1-${p})/${n}+${Z}^2/(4*${n}^2)))/(1+${Z}^2/${n})),"n/a")`;
+  const combinedRow = r + 2;
+  const channels: [string, string, number, number | null][] = [
+    ["Meta Ads", "B", d.totals.meta.leads, pm],
+    ["Google Ads", "C", d.totals.google.leads, pg],
+    ["Combined", "D", leads, pAll],
+  ];
+  for (const [label, col, n, pos] of channels) {
+    const rate = pos === null ? null : div(pos, n);
+    const ci = pos !== null && n > 0 ? wilson(pos, n) : null;
+    r = line(ws, S, r, label, [
+      [fx(`${SUMMARY}!${col}${SUM_ROW.leads}`, n), { fmt: FMT.int }],
+      [pos === null ? "—" : fx(`${SUMMARY}!${col}${SUM_ROW.positive}`, pos), { fmt: FMT.int }],
+      [safe(`B${r}-C${r}`, pos === null ? null : n - pos), { fmt: FMT.int }],
+      [safe(`C${r}/B${r}`, rate), { fmt: FMT.pct, bold: true, fill: target !== null && rate !== null ? (rate >= target ? C.good : C.bad) : null }],
+      [fx(lo(`E${r}`, `B${r}`), ci?.[0] ?? null), { fmt: FMT.pct }],
+      [fx(hi(`E${r}`, `B${r}`), ci?.[1] ?? null), { fmt: FMT.pct }],
+      [safe(`C${r}/$C$${combinedRow}`, pos !== null && pAll ? pos / pAll : null), { fmt: FMT.pct }],
+    ]);
+  }
+  r++;
+  put(ws, S, r, 1, "z-value used for the ranges (95%)", { left: true, italic: true });
+  put(ws, S, r, 2, 1.96, { fmt: FMT.dec2, input: true });
+  r++;
+  const ciM = pm !== null && d.totals.meta.leads ? wilson(pm, d.totals.meta.leads) : null;
+  const ciG = pg !== null && d.totals.google.leads ? wilson(pg, d.totals.google.leads) : null;
+  const compare =
+    ciM && ciG && pm !== null && pg !== null
+      ? `Meta's positive rate (${pctText(pm / d.totals.meta.leads)}, plausible range ${pctText(ciM[0])}–${pctText(ciM[1])}) and Google's (${pctText(pg / d.totals.google.leads)}, range ${pctText(ciG[0])}–${pctText(ciG[1])}) ${ciM[0] <= ciG[1] && ciG[0] <= ciM[1] ? "overlap, so at the positive-lead stage the two channels look similar in quality" : "do not overlap, so the difference between the channels is larger than chance alone would explain"}. `
+      : pAll === null
+        ? "No positive leads were entered in this month's weekly meetings. "
+        : "";
+  r = note(ws, S, r, 10, `${compare}The 95% range is a Wilson confidence interval for the true rate given the leads observed; smaller channels have wider ranges.${target !== null ? ` Positive rates are shaded against the ${d.targets.positivePct}% target.` : ""}`);
+  r++;
+
+  // Site visits
+  const sv = d.siteVisits;
+  const spend = d.totals.meta.spend + d.totals.google.spend;
+  r = band(ws, S, r, 10, "2. Do Positive Leads Become Site Visits? (visit rate with 95% range)");
+  r = head(ws, S, r, ["Channel / Period", "Positive Leads", "Site Visits", "Visit Rate", "95% Range — Low", "95% Range — High", "Spend (₹)", "Cost per Visit (₹)"]);
+  const ci = sv !== null && pAll ? wilson(Math.min(sv, pAll), pAll) : null;
+  const vr = sv !== null && pAll ? sv / pAll : null;
+  r = line(ws, S, r, `Combined — ${d.periodLabel}`, [
+    [pAll === null ? "—" : fx(`${SUMMARY}!D${SUM_ROW.positive}`, pAll), { fmt: FMT.int }],
+    [sv === null ? "—" : fx(`${SUMMARY}!D${SUM_ROW.visits}`, sv), { fmt: FMT.int }],
+    [safe(`C${r}/B${r}`, vr), { fmt: FMT.pct, bold: true }],
+    [fx(lo(`D${r}`, `B${r}`), ci?.[0] ?? null), { fmt: FMT.pct }],
+    [fx(hi(`D${r}`, `B${r}`), ci?.[1] ?? null), { fmt: FMT.pct }],
+    [fx(`${SUMMARY}!D${SUM_ROW.spend}`, spend), { fmt: FMT.inr0 }],
+    [safe(`G${r}/C${r}`, sv ? spend / sv : null), { fmt: FMT.inr0, bold: true }],
+  ]);
+  r = line(ws, S, r, "All leads → site visits", [
+    [fx(`${SUMMARY}!D${SUM_ROW.leads}`, leads), { fmt: FMT.int }],
+    [sv === null ? "—" : fx(`C${r - 1}`, sv), { fmt: FMT.int }],
+    [safe(`C${r}/B${r}`, sv === null ? null : div(sv, leads)), { fmt: FMT.pct, bold: true }],
+    [null, {}],
+    [null, {}],
+    [null, {}],
+    [null, {}],
+  ]);
+  r = note(
+    ws,
+    S,
+    r,
+    10,
+    `${vr !== null ? `${pctText(vr)} of positive leads visited the site${d.targets.siteVisits ? ` (${sv} visits against a target of ${d.targets.siteVisits})` : ""}. ` : sv === null ? "No site visits were recorded for this period. " : ""}Site visits are recorded for the project as a whole, so they are not split by channel.`,
+  );
+}
+
+// ---- 5. Analysis & Next Steps ---------------------------------------------------------------
+
 function analysisSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
-  const W = [5, 100];
-  const ws = sheet(wb, d, "Analysis & Next Steps", W, { tab: C.muted });
-  let r = banner(ws, 2, "Analysis & next steps", d.clientName, [d.location, d.periodLabel].filter(Boolean).join(" · "));
+  const S = ARIAL;
+  const body: Style = CALIBRI;
+  const ws = newSheet(wb, "Analysis & Next Steps", [4, 64, 24, 18], 3, false);
+  title(ws, S, 1, 4, "Analysis & Recommended Next Steps");
+  subline(ws, S, 2, `${d.clientName}${d.location ? ` — ${d.location}` : ""}  |  Reporting Period: ${d.periodLabel}`);
 
   const auto = generateInsights({
     meta: d.totals.meta,
@@ -636,38 +781,27 @@ function analysisSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
     takeaways: d.analysis?.takeaways.filter((t) => t.trim()) ?? [],
     nextSteps: d.analysis?.nextSteps.filter((t) => t.trim()) ?? [],
   };
-  const lists: [string, string[], boolean][] = [
-    ["Key takeaways", written.takeaways.length ? written.takeaways : auto.takeaways, !written.takeaways.length],
-    [written.nextSteps.length ? "Recommended next steps" : "Suggested next steps", written.nextSteps.length ? written.nextSteps : auto.nextSteps, !written.nextSteps.length],
+  const generated = !written.takeaways.length || !written.nextSteps.length;
+  const lists: [string, string[]][] = [
+    ["Key Takeaways", written.takeaways.length ? written.takeaways : auto.takeaways],
+    ["Recommendations", written.nextSteps.length ? written.nextSteps : auto.nextSteps],
   ];
-  for (const [heading, items, generated] of lists) {
-    r = section(ws, r, 2, heading);
-    if (generated) {
-      // Two columns leave no room for a right-hand caption; add it after the title
-      cell(ws, r - 1, 0).value = {
-        richText: [
-          { text: heading, font: { name: FONT, size: 13, bold: true, color: { argb: C.ink } } },
-          { text: "    Generated from this month's numbers", font: { name: FONT, size: 9, color: { argb: C.muted } } },
-        ],
-      };
-    }
-    const rows = [...items, "", ""]; // two spare lines to add your own
-    rows.forEach((text, i) => {
-      const n = cell(ws, r, 0);
-      n.value = i + 1;
-      n.font = { name: FONT, size: 10, bold: true, color: { argb: C.gold } };
-      n.alignment = { horizontal: "center", vertical: "top" };
-      const t = cell(ws, r, 1);
-      t.value = text;
-      t.font = { name: FONT, size: 10, color: { argb: C.body } };
-      t.alignment = { wrapText: true, vertical: "top" };
-      [n, t].forEach((c) => (c.border = { bottom: hair }));
-      ws.getRow(r).height = Math.max(22, Math.ceil(text.length / 135) * 14 + 8);
+  let r = 4;
+  for (const [heading, items] of lists) {
+    r = band(ws, S, r, 4, heading);
+    for (const text of items) {
+      ws.mergeCells(r, 2, r, 4);
+      const c = ws.getCell(r, 2);
+      c.value = text;
+      c.font = { name: body.font, size: body.size, color: { argb: C.black } };
+      c.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+      for (let col = 2; col <= 4; col++) ws.getCell(r, col).border = box;
+      ws.getRow(r).height = Math.max(2, Math.ceil(text.length / 105)) * 16 + 14;
       r++;
-    });
+    }
     r++;
   }
-  note(ws, r, 2, "Generated points are a starting draft from the month's numbers; edit or replace them before sending.", 100);
+  if (generated) note(ws, S, r, 4, "These points were generated from the month's numbers as a starting draft; edit or replace them before sending.");
 }
 
 export async function buildClientReport(d: ClientReportData): Promise<ArrayBuffer> {
