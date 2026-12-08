@@ -427,7 +427,7 @@ const SUMMARY = "'Overall Monthly Summary'";
 
 function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   const S = CALIBRI;
-  const ws = newSheet(wb, "Overall Monthly Summary", [42, 18, 18, 28.1, 14.4, 16.9, 13.3, 14.3, 10.1, 12.7, 14.6, 18.1, 12.4, 18, 11.6, 12.3, 13.4], 5, false);
+  const ws = newSheet(wb, "Overall Monthly Summary", [42, 18, 18, 28.1], 5, false);
   title(ws, S, 1, 4, `${d.clientName} — Monthly Performance Summary`);
   ws.getRow(1).height = 24;
   if (d.location) subline(ws, S, 2, `Location: ${d.location}`);
@@ -532,26 +532,13 @@ function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   ach("Site Visits", t.siteVisits, "D10", sv, FMT.int);
   ach(`Cost per Lead (₹)${t.cpl ? "" : "*"}`, cplTarget, "D7/D8", div(spend, leads), FMT.inr0, false);
   ach("Positive Lead Rate", t.positivePct ? t.positivePct / 100 : null, "D9/D8", pAll === null ? null : div(pAll, leads), FMT.pct);
-  r = note(
+  note(
     ws,
     S,
     r,
     4,
     `Achievement = actual ÷ target. Green = on track${gone < 1 ? ` for the ${Math.round(gone * 100)}% of the month gone` : ""} (cost per lead at or under target); red = behind. Budget use is not shaded.${t.cpl ? "" : " *No cost-per-lead target is set, so the budget ÷ the leads target is used."}`,
   );
-  r += 2;
-
-  // Campaign tables, as on the reference summary sheet
-  if (hasData(d.meta)) {
-    r = title(ws, S, r, META_COLS.length, "Meta Ads — Campaign Level Report");
-    r = subline(ws, S, r, `Reporting Period: ${d.periodLabel}  |  ${metaSource(d)}`);
-    r = metaTable(ws, S, r + 1, d).next + 1;
-  }
-  if (hasData(d.google)) {
-    r = title(ws, S, r, GOOGLE_COLS.length, "Google Ads — Campaign Level Report");
-    r = subline(ws, S, r, `Reporting Period: ${d.periodLabel}  |  ${googleSource(d)}`);
-    googleTable(ws, S, r + 1, d);
-  }
 }
 
 // ---- 2. Meta Campaign Report -------------------------------------------------------------
