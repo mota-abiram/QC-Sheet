@@ -69,7 +69,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
 
       const [clientRes, perfRes, weeklyRes, scopeRes, campaignsRes, report] = await Promise.all([
         supabase.from("clients").select("logo_url, display_name, location, configuration, google_ads_customer_id, meta_ad_account_id, google_sheets_url").eq("id", clientId).maybeSingle(),
-        supabase.from("daily_performance").select("date, google_spend, google_leads, meta_spend, meta_leads, positive_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
+        supabase.from("daily_performance").select("*").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
         supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual, quality_percent_actual, leads_achieved").eq("client_id", clientId).eq("month", month).eq("year", year),
         supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits, positive_percentage").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
         supabase.functions.invoke("campaign-report", { body: { clientId, startDate, endDate } }),
