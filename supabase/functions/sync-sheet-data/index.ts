@@ -188,7 +188,9 @@ function buildDailyRow(
   sheetValues: { googleSpend: number; googleLeads: number; metaSpend: number; metaLeads: number },
   writeGoogle: boolean,
   writeMeta: boolean,
-  positiveLeads: number | null = null,
+  // undefined = the sheet has no positive column mapped (leave the stored value alone);
+  // null = mapped but this day's cell is empty (store 'not recorded', not 0)
+  positiveLeads?: number | null,
 ) {
   const googleSpend = writeGoogle ? sheetValues.googleSpend : existing?.google_spend ?? 0;
   const googleLeads = writeGoogle ? sheetValues.googleLeads : existing?.google_leads ?? 0;
@@ -201,9 +203,9 @@ function buildDailyRow(
   const totalSpend = googleSpend + metaSpend;
   const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
 
-  const row: Record<string, number> = { average_cpl: averageCPL };
+  const row: Record<string, number | null> = { average_cpl: averageCPL };
   // Only written when the sheet records it, so other clients are untouched
-  if (positiveLeads !== null) row.positive_leads = positiveLeads;
+  if (positiveLeads !== undefined) row.positive_leads = positiveLeads;
   if (writeGoogle) {
     row.google_spend = googleSpend;
     row.google_leads = googleLeads;
@@ -552,7 +554,7 @@ Deno.serve(async (req) => {
             { googleSpend, googleLeads, metaSpend, metaLeads },
             writeGoogle,
             writeMeta,
-            positiveColIndex >= 0 ? Math.round(parseNumber(row[positiveColIndex])) : null,
+            positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
           );
 
           if (existing) {
@@ -636,7 +638,7 @@ Deno.serve(async (req) => {
           { googleSpend, googleLeads, metaSpend, metaLeads },
           writeGoogle,
           writeMeta,
-          positiveColIndex >= 0 ? Math.round(parseNumber(row[positiveColIndex])) : null,
+          positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
         );
 
         if (existing) {
