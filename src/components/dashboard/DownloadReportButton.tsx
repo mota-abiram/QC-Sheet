@@ -65,8 +65,8 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       const fmtDay = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric" });
 
       const [clientRes, perfRes, weeklyRes, scopeRes, campaignsRes, report] = await Promise.all([
-        supabase.from("clients").select("display_name, location, configuration").eq("id", clientId).maybeSingle(),
-        supabase.from("daily_performance").select("google_spend, google_leads, meta_spend, meta_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
+        supabase.from("clients").select("logo_url, display_name, location, configuration").eq("id", clientId).maybeSingle(),
+        supabase.from("daily_performance").select("date, google_spend, google_leads, meta_spend, meta_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
         supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual").eq("client_id", clientId).eq("month", month).eq("year", year),
         supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
         supabase.functions.invoke("campaign-report", { body: { clientId, startDate, endDate } }),
@@ -85,7 +85,26 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       const campaigns = campaignsRes.error ? null : (campaignsRes.data as { google: unknown; meta: unknown } | null);
       const sideError = { error: campaignsRes.error?.message ?? "Campaign data unavailable" };
 
+      // Logos and the summary chart are cosmetic: the report still builds without them.
+      const [agencyLogo, clientLogo, summaryChart] = await Promise.all([
+        loadImageAsBase64(dmLogo).catch(() => undefined),
+        clientRes.data?.logo_url ? loadImageAsBase64(clientRes.data.logo_url).catch(() => undefined) : Promise.resolve(undefined),
+        import("@/utils/reportCharts")
+          .then(({ renderSummaryChart }) =>
+            renderSummaryChart({
+              meta: { spend: sum("meta_spend"), leads: sum("meta_leads") },
+              google: { spend: sum("google_spend"), leads: sum("google_leads") },
+              daily: [...perf]
+                .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+                .map((r) => ({ date: String(r.date), metaLeads: Number(r.meta_leads || 0), googleLeads: Number(r.google_leads || 0) })),
+            }),
+          )
+          .catch(() => undefined),
+      ]);
+
       const buf = await report.buildClientReport({
+        branding: { agencyLogo, clientLogo },
+        charts: { summary: summaryChart },
         clientName: clientRes.data?.display_name || clientName,
         location: clientRes.data?.location ?? undefined,
         configuration: clientRes.data?.configuration ?? undefined,

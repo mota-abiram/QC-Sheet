@@ -63,6 +63,12 @@ export interface ClientReportData {
   targets: { budget: number; leads: number; cpl: number | null; siteVisits: number; positivePct: number | null };
   /** Written by the account manager; generated from the numbers when empty. */
   analysis?: { takeaways: string[]; nextSteps: string[] };
+  /** Logos as PNG data URLs for the header of every tab. */
+  branding?: { agencyLogo?: string; clientLogo?: string };
+  /** Pre-rendered chart images (PNG data URLs) for the summary tab. */
+  charts?: { summary?: string };
+  /** Date shown in the header, e.g. "9 Dec 2026"; today when omitted. */
+  generatedOn?: string;
 }
 
 const hasData = <T extends object>(s: Side<T>): s is T => !!s && !("error" in s);
@@ -80,6 +86,10 @@ const C = {
   good: "FFE2EFDA",
   warn: "FFFFF2CC",
   bad: "FFFCE4E4",
+  accent: "FFFBBF24", // yellow rule under the logo band
+  card: "FFF2F5FB", // KPI card background
+  goodText: "FF2E7D32",
+  badText: "FFC62828",
 };
 
 /** Fonts per tab, as in the reference sheet. */
@@ -101,6 +111,7 @@ const FMT = {
   dec2: "#,##0.00",
   pct: "0.0%",
   pctSigned: "+0.0%;-0.0%;0.0%",
+  arrow: '"▲ "+0.0%;"▼ "0.0%;0.0%',
 };
 const inrText = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
 const pctText = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -168,6 +179,99 @@ function title(ws: ExcelJS.Worksheet, S: Style, row: number, lastCol: number, te
   c.alignment = { horizontal: "left", vertical: "middle" };
   ws.getRow(row).height = S.title > 12 ? 24 : 20;
   return row + 1;
+}
+
+// ---- branded header and images -------------------------------------------------------
+
+/** Width and height of a PNG data URL, read from its header; null for anything else. */
+function pngSize(dataUrl: string): { w: number; h: number } | null {
+  try {
+    const bin = atob(dataUrl.slice(dataUrl.indexOf(",") + 1, dataUrl.indexOf(",") + 33));
+    if (bin.charCodeAt(1) !== 0x50 || bin.charCodeAt(2) !== 0x4e || bin.charCodeAt(3) !== 0x47) return null;
+    const u32 = (o: number) => ((bin.charCodeAt(o) << 24) | (bin.charCodeAt(o + 1) << 16) | (bin.charCodeAt(o + 2) << 8) | bin.charCodeAt(o + 3)) >>> 0;
+    const w = u32(16);
+    const h = u32(20);
+    return w > 0 && h > 0 ? { w, h } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Approximate pixel width of a column of `chars` characters. */
+const colPx = (chars: number) => Math.round(chars * 7 + 5);
+
+type Logo = { id: number; w: number; h: number };
+const LOGOS = new WeakMap<ExcelJS.Workbook, Logo[]>();
+
+/** Registers the agency and client logos once per workbook. */
+function addLogos(wb: ExcelJS.Workbook, branding: ClientReportData["branding"]) {
+  const logos: Logo[] = [];
+  for (const src of [branding?.agencyLogo, branding?.clientLogo]) {
+    const size = src ? pngSize(src) : null;
+    if (src && size) logos.push({ id: wb.addImage({ base64: src, extension: "png" }), ...size });
+  }
+  LOGOS.set(wb, logos);
+}
+
+/** Image anchor at a pixel offset inside a cell (exceljs's fractional anchors assume the default column width). */
+const nativeAnchor = (col: number, xPx: number, row: number, yPx: number) =>
+  ({ nativeCol: col, nativeColOff: Math.round(xPx * 9525), nativeRow: row, nativeRowOff: Math.round(yPx * 9525) }) as unknown as ExcelJS.Anchor;
+
+/** A PNG scaled to the width of the given columns, registered for placement. */
+function chartImage(wb: ExcelJS.Workbook, src: string | undefined, widths: number[]) {
+  const size = src ? pngSize(src) : null;
+  if (!src || !size) return null;
+  const width = widths.reduce((t, w) => t + colPx(w), 0) - 6;
+  return { id: wb.addImage({ base64: src, extension: "png" }), width, height: Math.round((width * size.h) / size.w) };
+}
+
+/**
+ * Top of every tab: white band with the agency (and client) logo and a
+ * "prepared by" line, a thin yellow rule, then the navy title bar. Returns the
+ * first free row.
+ */
+function top(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, d: ClientReportData, S: Style, lastCol: number, text: string) {
+  const BAND = 48; // pt
+  ws.getRow(1).height = BAND;
+  ws.getRow(2).height = 4;
+  for (let col = 1; col <= lastCol; col++) ws.getCell(2, col).fill = fill(C.accent);
+
+  const logos = LOGOS.get(wb) ?? [];
+  const H = 40; // logo height, px
+  let x = 8;
+  for (const logo of logos) {
+    const w = Math.min(190, Math.round((H * logo.w) / logo.h));
+    const h = Math.round((w * logo.h) / logo.w);
+    let col = 0;
+    let left = x;
+    while (col < lastCol - 1 && left >= colPx(ws.getColumn(col + 1).width ?? 9)) {
+      left -= colPx(ws.getColumn(col + 1).width ?? 9);
+      col++;
+    }
+    const rowPx = BAND / 0.75;
+    ws.addImage(logo.id, { tl: nativeAnchor(col, left, 0, (rowPx - h) / 2), ext: { width: w, height: h }, editAs: "oneCell" });
+    x += w + 24;
+  }
+  if (!logos.length) {
+    const c = ws.getCell(1, 1);
+    c.value = "DIGITAL MOJO";
+    c.font = { name: S.font, size: 16, bold: true, color: { argb: C.navy } };
+    c.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
+  }
+
+  // "Prepared by" on the right, over as many columns as it needs
+  let from = lastCol;
+  for (let width = 0; from > 1 && width < 44; from--) width += ws.getColumn(from).width ?? 9;
+  from = Math.max(2, from + 1);
+  if (from <= lastCol) {
+    if (from < lastCol) ws.mergeCells(1, from, 1, lastCol);
+    const c = ws.getCell(1, from);
+    const date = d.generatedOn ?? new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    c.value = `Prepared by Digital Mojo  ·  ${date}`;
+    c.font = { name: "Arial", size: 9, color: { argb: C.note } };
+    c.alignment = { horizontal: "right", vertical: "middle", indent: 1 };
+  }
+  return title(ws, S, 3, lastCol, text);
 }
 
 /** Italic grey line under a title (location, period, source). */
@@ -386,7 +490,7 @@ function googleTable(ws: ExcelJS.Worksheet, S: Style, row: number, d: ClientRepo
     put(ws, S, r, 11, c.conversions, { fmt: FMT.dec2, input: true });
     put(ws, S, r, 12, safe(`K${r}/H${r}`, div(c.conversions, c.clicks)), { fmt: "0.00%" });
     put(ws, S, r, 13, safe(`E${r}/K${r}`, cpa), { fmt: FMT.inr2 });
-    put(ws, S, r, 14, safe(`M${r}/M$${total}-1`, rel), { fmt: FMT.pctSigned, fill: rel === null ? null : rel < 0 ? C.good : C.bad });
+    put(ws, S, r, 14, safe(`M${r}/M$${total}-1`, rel), { fmt: FMT.arrow, fill: rel === null ? null : rel < 0 ? C.good : C.bad });
     put(ws, S, r, 15, c.invalidClicks, { fmt: FMT.int, input: true });
     put(ws, S, r, 16, safe(`O${r}/H${r}`, inv), { fmt: FMT.pct, fill: inv !== null && inv > 0.1 ? C.bad : null });
     ws.getRow(r).height = rowHeight(ws, S, [[1, c.name], [3, st.text]], 2);
@@ -421,18 +525,27 @@ const GOOGLE_NOTE =
 
 // ---- 1. Overall Monthly Summary ------------------------------------------------------
 
-// Fixed rows so the other tabs can refer to them
-const SUM_ROW = { spend: 7, leads: 8, positive: 9, visits: 10 };
 const SUMMARY = "'Overall Monthly Summary'";
+/** Rows of the summary's main table; the other tabs refer to them in formulas. */
+type SumRows = { spend: number; leads: number; positive: number; visits: number };
 
-function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+/** Ten-block progress bar for an achievement ratio, as text so it works in Excel and Google Sheets. */
+const barText = (a: number) => {
+  const n = Math.max(0, Math.min(10, Math.round(a * 10)));
+  return `${"█".repeat(n)}${"░".repeat(10 - n)}  ${pctText(a)}`;
+};
+const barFormula = (x: string) =>
+  `IFERROR(REPT("█",MIN(10,ROUND(${x}*10,0)))&REPT("░",10-MIN(10,ROUND(${x}*10,0)))&"  "&TEXT(${x},"0.0%"),"n/a")`;
+
+function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData): SumRows {
   const S = CALIBRI;
-  const ws = newSheet(wb, "Overall Monthly Summary", [42, 18, 18, 28.1], 5, false);
-  title(ws, S, 1, 4, `${d.clientName} — Monthly Performance Summary`);
-  ws.getRow(1).height = 24;
-  if (d.location) subline(ws, S, 2, `Location: ${d.location}`);
-  if (d.configuration) subline(ws, S, d.location ? 3 : 2, `Configuration: ${d.configuration}`);
-  subline(ws, S, d.location && d.configuration ? 4 : d.location || d.configuration ? 3 : 2, `Reporting Period: ${d.periodLabel}`);
+  const ws = newSheet(wb, "Overall Monthly Summary", [40, 22, 22, 26], 3, false);
+  ws.pageSetup.fitToHeight = 1; // the summary prints on one page
+  let r = top(wb, ws, d, S, 4, `${d.clientName} — Monthly Performance Summary`);
+  if (d.location) r = subline(ws, S, r, `Location: ${d.location}`);
+  if (d.configuration) r = subline(ws, S, r, `Configuration: ${d.configuration}`);
+  r = subline(ws, S, r, `Reporting Period: ${d.periodLabel}`);
+  r++;
 
   const m = d.totals.meta;
   const g = d.totals.google;
@@ -443,22 +556,101 @@ function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   const spend = m.spend + g.spend;
   const leads = m.leads + g.leads;
   const dash = "—";
+  const t = d.targets;
+  const gone = d.daysInMonth ? Math.min(1, d.daysInPeriod / d.daysInMonth) : 1;
+  const cplTarget = t.cpl || (t.budget && t.leads ? t.budget / t.leads : null);
 
-  let r = head(ws, S, 6, ["Metric", "Meta Ads", "Google Ads", "Combined"]);
+  // Layout: KPI cards, the chart, then the main table. Rows are fixed up front so
+  // the cards and the other tabs can point at the table.
+  const cardsAt = r;
+  r += 4;
+  const chart = chartImage(wb, d.charts?.summary, [40, 22, 22, 26]);
+  const chartAt = chart ? r : 0;
+  if (chart) r += 2;
+  const hr = r;
+  const R: SumRows = { spend: hr + 1, leads: hr + 2, positive: hr + 3, visits: hr + 4 };
+
+  // KPI cards
+  type Tone = "good" | "bad" | null;
+  const toneColor = (tone: Tone) => (tone === "good" ? C.goodText : tone === "bad" ? C.badText : C.note);
+  const pace = (a: number): Tone => (a >= gone * 0.97 ? "good" : "bad");
+  const gap = { style: "thick" as const, color: { argb: C.white } };
+  const card = (col: number, label: string, value: Val, fmt: string, sub: string, tone: Tone) => {
+    const rows = [cardsAt, cardsAt + 1, cardsAt + 2];
+    rows.forEach((rr) => {
+      const c = ws.getCell(rr, col);
+      c.fill = fill(C.card);
+      c.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      c.border = { left: gap, right: gap, ...(rr === rows[0] ? { top: { style: "medium", color: { argb: C.navy } } } : {}), ...(rr === rows[2] ? { bottom: thin } : {}) };
+    });
+    const [l, v, s] = rows.map((rr) => ws.getCell(rr, col));
+    l.value = label.toUpperCase();
+    l.font = { name: S.font, size: 10, bold: true, color: { argb: C.note } };
+    v.value = isFx(value) ? ({ formula: value.f, result: value.v ?? "n/a" } as ExcelJS.CellFormulaValue) : (value ?? null);
+    v.numFmt = fmt;
+    v.font = { name: S.font, size: 24, bold: true, color: { argb: C.navy } };
+    s.value = sub;
+    s.font = { name: S.font, size: 10, bold: tone !== null, color: { argb: toneColor(tone) } };
+  };
+  ws.getRow(cardsAt).height = 22;
+  ws.getRow(cardsAt + 1).height = 40;
+  ws.getRow(cardsAt + 2).height = 32;
+  card(
+    1,
+    "Ad spend",
+    fx(`D${R.spend}`, spend),
+    FMT.inr0,
+    t.budget ? `${pctText(spend / t.budget)} of ${inrText(t.budget)} budget` : `Meta ${inrText(m.spend)} · Google ${inrText(g.spend)}`,
+    null,
+  );
+  card(
+    2,
+    "Leads",
+    fx(`D${R.leads}`, leads),
+    FMT.int,
+    t.leads ? `${pctText(leads / t.leads)} of ${t.leads.toLocaleString("en-IN")} target` : `Meta ${m.leads} · Google ${g.leads}`,
+    t.leads ? pace(leads / t.leads) : null,
+  );
+  const cpl = div(spend, leads);
+  card(
+    3,
+    "Cost per lead",
+    safe(`D${R.spend}/D${R.leads}`, cpl),
+    FMT.inr0,
+    cplTarget && cpl !== null ? `${cpl <= cplTarget ? "On target" : "Above target"} · target ${inrText(cplTarget)}` : "Spend ÷ leads",
+    cplTarget && cpl !== null ? (cpl <= cplTarget ? "good" : "bad") : null,
+  );
+  card(
+    4,
+    "Site visits",
+    sv === null ? dash : fx(`D${R.visits}`, sv),
+    FMT.int,
+    sv === null ? "Not recorded" : t.siteVisits ? `${pctText(sv / t.siteVisits)} of ${t.siteVisits.toLocaleString("en-IN")} target` : "Recorded for the project",
+    sv !== null && t.siteVisits ? pace(sv / t.siteVisits) : null,
+  );
+
+  // Chart: channel split and daily leads
+  if (chart) {
+    ws.mergeCells(chartAt, 1, chartAt, 4);
+    ws.getRow(chartAt).height = chart.height * 0.75 + 4;
+    ws.addImage(chart.id, { tl: nativeAnchor(0, 3, chartAt - 1, 2), ext: { width: chart.width, height: chart.height }, editAs: "oneCell" });
+  }
+
+  r = head(ws, S, hr, ["Metric", "Meta Ads", "Google Ads", "Combined"]);
   r = line(ws, S, r, "Amount Spent (₹)", [
     [m.spend, { fmt: FMT.inr2, input: true }],
     [g.spend, { fmt: FMT.inr2, input: true }],
-    [fx("B7+C7", spend), { fmt: FMT.inr2, bold: true }],
+    [fx(`B${R.spend}+C${R.spend}`, spend), { fmt: FMT.inr2, bold: true }],
   ]);
   r = line(ws, S, r, "Leads", [
     [m.leads, { fmt: FMT.int, input: true }],
     [g.leads, { fmt: FMT.int, input: true }],
-    [fx("B8+C8", leads), { fmt: FMT.int, bold: true }],
+    [fx(`B${R.leads}+C${R.leads}`, leads), { fmt: FMT.int, bold: true }],
   ]);
   r = line(ws, S, r, "Positive Leads", [
     [pm ?? dash, { fmt: FMT.int, input: pm !== null }],
     [pg ?? dash, { fmt: FMT.int, input: pg !== null }],
-    [pAll === null ? dash : fx("SUM(B9:C9)", pAll), { fmt: FMT.int, bold: true }],
+    [pAll === null ? dash : fx(`SUM(B${R.positive}:C${R.positive})`, pAll), { fmt: FMT.int, bold: true }],
   ]);
   // Site visits are recorded for the project, not per channel
   r = line(ws, S, r, "Site Visits", [
@@ -482,12 +674,12 @@ function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   const per = (a: number, b: number | null) => (b ? a / b : null);
   type Row = [string, Val, Val, Val, string, string | null];
   const rows: Row[] = [
-    ["Positive Lead Rate (% of Leads)", safe("B9/B8", rate(pm, m.leads)), safe("C9/C8", rate(pg, g.leads)), safe("D9/D8", rate(pAll, leads)), FMT.pct, null],
-    ["Site Visit Rate (% of Positive Leads)", dash, dash, safe("D10/D9", sv !== null && pAll ? sv / pAll : null), FMT.pct, C.good],
-    ["Site Visit Rate (% of Leads)", dash, dash, safe("D10/D8", sv !== null ? div(sv, leads) : null), FMT.pct, null],
-    ["Cost per Lead (₹)", safe("B7/B8", div(m.spend, m.leads)), safe("C7/C8", div(g.spend, g.leads)), safe("D7/D8", div(spend, leads)), FMT.inr2, null],
-    ["Cost per Positive Lead (₹)", safe("B7/B9", per(m.spend, pm)), safe("C7/C9", per(g.spend, pg)), safe("D7/D9", per(spend, pAll)), FMT.inr2, null],
-    ["Cost per Site Visit (₹)", dash, dash, safe("D7/D10", per(spend, sv)), FMT.inr2, C.good],
+    ["Positive Lead Rate (% of Leads)", safe(`B${R.positive}/B${R.leads}`, rate(pm, m.leads)), safe(`C${R.positive}/C${R.leads}`, rate(pg, g.leads)), safe(`D${R.positive}/D${R.leads}`, rate(pAll, leads)), FMT.pct, null],
+    ["Site Visit Rate (% of Positive Leads)", dash, dash, safe(`D${R.visits}/D${R.positive}`, sv !== null && pAll ? sv / pAll : null), FMT.pct, C.good],
+    ["Site Visit Rate (% of Leads)", dash, dash, safe(`D${R.visits}/D${R.leads}`, sv !== null ? div(sv, leads) : null), FMT.pct, null],
+    ["Cost per Lead (₹)", safe(`B${R.spend}/B${R.leads}`, div(m.spend, m.leads)), safe(`C${R.spend}/C${R.leads}`, div(g.spend, g.leads)), safe(`D${R.spend}/D${R.leads}`, div(spend, leads)), FMT.inr2, null],
+    ["Cost per Positive Lead (₹)", safe(`B${R.spend}/B${R.positive}`, per(m.spend, pm)), safe(`C${R.spend}/C${R.positive}`, per(g.spend, pg)), safe(`D${R.spend}/D${R.positive}`, per(spend, pAll)), FMT.inr2, null],
+    ["Cost per Site Visit (₹)", dash, dash, safe(`D${R.spend}/D${R.visits}`, per(spend, sv)), FMT.inr2, C.good],
   ];
   for (const [label, a, b, c, f, fl] of rows)
     r = line(ws, S, r, label, [[a, { fmt: f }], [b, { fmt: f }], [c, { fmt: f, bold: true }]], { fill: fl });
@@ -498,22 +690,19 @@ function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   r = band(ws, S, r, 4, "Channel Contribution Share");
   r = head(ws, S, r, ["Metric", "Meta Ads Share", "Google Ads Share", "Combined"]);
   const share = (label: string, row: number, a: number | null, b: number | null) => {
-    const t = (a ?? 0) + (b ?? 0);
+    const tot = (a ?? 0) + (b ?? 0);
     r = line(ws, S, r, label, [
-      [safe(`B${row}/D${row}`, a === null ? null : div(a, t)), { fmt: FMT.pct }],
-      [safe(`C${row}/D${row}`, b === null ? null : div(b, t)), { fmt: FMT.pct }],
-      [safe(`B${r}+C${r}`, t > 0 && a !== null && b !== null ? 1 : null), { fmt: FMT.pct, bold: true }],
+      [safe(`B${row}/D${row}`, a === null ? null : div(a, tot)), { fmt: FMT.pct }],
+      [safe(`C${row}/D${row}`, b === null ? null : div(b, tot)), { fmt: FMT.pct }],
+      [safe(`B${r}+C${r}`, tot > 0 && a !== null && b !== null ? 1 : null), { fmt: FMT.pct, bold: true }],
     ]);
   };
-  share("Share of Total Spend", SUM_ROW.spend, m.spend, g.spend);
-  share("Share of Total Leads", SUM_ROW.leads, m.leads, g.leads);
-  share("Share of Total Positive Leads", SUM_ROW.positive, pm, pg);
+  share("Share of Total Spend", R.spend, m.spend, g.spend);
+  share("Share of Total Leads", R.leads, m.leads, g.leads);
+  share("Share of Total Positive Leads", R.positive, pm, pg);
   r++;
 
   // Targets vs actual
-  const t = d.targets;
-  const gone = d.daysInMonth ? Math.min(1, d.daysInPeriod / d.daysInMonth) : 1;
-  const cplTarget = t.cpl || (t.budget && t.leads ? t.budget / t.leads : null);
   r = band(ws, S, r, 4, gone < 1 ? `Targets vs Actual (${d.daysInPeriod} of ${d.daysInMonth} days)` : "Targets vs Actual");
   r = head(ws, S, r, ["Metric", "Monthly Target", "Actual", "Achievement"]);
   const ach = (label: string, target: number | null, actualRef: string, actual: number | null, fmt: string, higherIsBetter: boolean | null = true) => {
@@ -521,38 +710,43 @@ function summarySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
     // Counts are judged against the share of the month gone; cost per lead against the target itself.
     // Budget use is shown without a colour: under-spending is not in itself good or bad.
     const ok = a === null || higherIsBetter === null ? null : higherIsBetter ? a >= gone * 0.97 : a <= 1;
+    const at = r;
     r = line(ws, S, r, label, [
       [target || dash, { fmt, input: !!target }],
       [actual === null ? dash : fx(actualRef, actual), { fmt, bold: true }],
-      [safe(`C${r}/B${r}`, a), { fmt: FMT.pct, fill: ok === null ? null : ok ? C.good : C.bad }],
+      [fx(barFormula(`C${r}/B${r}`), a === null ? "n/a" : barText(a)), { fill: ok === null ? null : ok ? C.good : C.bad }],
     ]);
+    // Bar in the status colour rather than black, so it reads as a gauge
+    ws.getCell(at, 4).font = { name: S.font, size: S.size, bold: true, color: { argb: ok === null ? C.navy : ok ? C.goodText : C.badText } };
   };
-  ach("Budget (₹)", t.budget, "D7", spend, FMT.inr0, null);
-  ach("Leads", t.leads, "D8", leads, FMT.int);
-  ach("Site Visits", t.siteVisits, "D10", sv, FMT.int);
-  ach(`Cost per Lead (₹)${t.cpl ? "" : "*"}`, cplTarget, "D7/D8", div(spend, leads), FMT.inr0, false);
-  ach("Positive Lead Rate", t.positivePct ? t.positivePct / 100 : null, "D9/D8", pAll === null ? null : div(pAll, leads), FMT.pct);
-  note(
+  ach("Budget (₹)", t.budget, `D${R.spend}`, spend, FMT.inr0, null);
+  ach("Leads", t.leads, `D${R.leads}`, leads, FMT.int);
+  ach("Site Visits", t.siteVisits, `D${R.visits}`, sv, FMT.int);
+  ach(`Cost per Lead (₹)${t.cpl ? "" : "*"}`, cplTarget, `D${R.spend}/D${R.leads}`, div(spend, leads), FMT.inr0, false);
+  ach("Positive Lead Rate", t.positivePct ? t.positivePct / 100 : null, `D${R.positive}/D${R.leads}`, pAll === null ? null : div(pAll, leads), FMT.pct);
+  r = note(
     ws,
     S,
     r,
     4,
     `Achievement = actual ÷ target. Green = on track${gone < 1 ? ` for the ${Math.round(gone * 100)}% of the month gone` : ""} (cost per lead at or under target); red = behind. Budget use is not shaded.${t.cpl ? "" : " *No cost-per-lead target is set, so the budget ÷ the leads target is used."}`,
   );
+  ws.getRow(r).height = 8; // keeps the last note clear of the page edge
+  return R;
 }
 
 // ---- 2. Meta Campaign Report -------------------------------------------------------------
 
-function metaSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+function metaSheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRows) {
   const S = ARIAL;
   const ws = newSheet(wb, "Meta Campaign Report", [52, 10, 11, 12, 13, 12, 10, 12, 12, 10, 10, 10, 10, 11, 11, 11, 11], 3, true);
   const W = META_COLS.length;
-  title(ws, S, 1, W, "Meta Ads — Campaign Level Report");
-  if (!d.meta) return subline(ws, S, 2, "No Meta ad account is connected for this client.");
-  if (!hasData(d.meta)) return subline(ws, S, 2, `Couldn't load Meta campaigns: ${d.meta.error}`);
-  subline(ws, S, 2, `Reporting Period: ${d.periodLabel}  |  ${metaSource(d)}`);
+  const base = top(wb, ws, d, S, W, "Meta Ads — Campaign Level Report");
+  if (!d.meta) return subline(ws, S, base, "No Meta ad account is connected for this client.");
+  if (!hasData(d.meta)) return subline(ws, S, base, `Couldn't load Meta campaigns: ${d.meta.error}`);
+  subline(ws, S, base, `Reporting Period: ${d.periodLabel}  |  ${metaSource(d)}`);
 
-  const { next, total, s } = metaTable(ws, S, 4, d);
+  const { next, total, s } = metaTable(ws, S, base + 2, d);
   let r = note(
     ws,
     S,
@@ -595,8 +789,8 @@ function metaSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
       [fx(exportRef, ev), { fmt }],
       [fx(clientRef, cv), { fmt }],
       [fx(`B${r}-C${r}`, diff), { fmt }],
-      [safe(`D${r}/C${r}`, pct), { fmt: FMT.pctSigned }],
-      [fx(`IF(ABS(IFERROR(E${r},1))<=${tol},"${okText}","Gap")`, ok ? okText : "Gap"), { fill: ok ? C.good : C.warn }],
+      [safe(`D${r}/C${r}`, pct), { fmt: FMT.arrow }],
+      [fx(`IF(ABS(IFERROR(E${r},1))<=${tol},"✔ ${okText}","⚠ Gap")`, ok ? `✔ ${okText}` : "⚠ Gap"), { fill: ok ? C.good : C.warn }],
     ]);
   };
   recon("Meta spend (₹)", `E${total}`, s.spend, `${SUMMARY}!B${SUM_ROW.spend}`, crm.spend, FMT.inr2, 0.001, "Matches");
@@ -606,16 +800,16 @@ function metaSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
 
 // ---- 3. Google Campaign Report -----------------------------------------------------------
 
-function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRows) {
   const S = ARIAL;
   const ws = newSheet(wb, "Google Campaign Report", [58, 11, 34, 11, 14, 10, 13, 10, 8, 10, 11, 10, 12, 11, 10, 10], 3, true);
   const W = GOOGLE_COLS.length;
-  title(ws, S, 1, W, "Google Ads — Campaign Level Report");
-  if (!d.google) return subline(ws, S, 2, "No Google Ads account is connected for this client.");
-  if (!hasData(d.google)) return subline(ws, S, 2, `Couldn't load Google campaigns: ${d.google.error}`);
-  subline(ws, S, 2, `Reporting Period: ${d.periodLabel}  |  ${googleSource(d)}`);
+  const base = top(wb, ws, d, S, W, "Google Ads — Campaign Level Report");
+  if (!d.google) return subline(ws, S, base, "No Google Ads account is connected for this client.");
+  if (!hasData(d.google)) return subline(ws, S, base, `Couldn't load Google campaigns: ${d.google.error}`);
+  subline(ws, S, base, `Reporting Period: ${d.periodLabel}  |  ${googleSource(d)}`);
 
-  const { next, total, first, last, s, rows } = googleTable(ws, S, 4, d);
+  const { next, total, first, last, s, rows } = googleTable(ws, S, base + 2, d);
   let r = note(ws, S, next, W, GOOGLE_NOTE);
   r++;
 
@@ -654,8 +848,8 @@ function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
       [fx(exportRef, ev), { fmt }],
       [fx(clientRef, cv), { fmt }],
       [fx(`B${r}-C${r}`, diff), { fmt }],
-      [safe(`D${r}/C${r}`, pct), { fmt: FMT.pctSigned }],
-      [fx(`IF(ABS(IFERROR(E${r},1))<=${tol},"${okText}","Gap")`, ok ? okText : "Gap"), { fill: ok ? C.good : C.warn }],
+      [safe(`D${r}/C${r}`, pct), { fmt: FMT.arrow }],
+      [fx(`IF(ABS(IFERROR(E${r},1))<=${tol},"✔ ${okText}","⚠ Gap")`, ok ? `✔ ${okText}` : "⚠ Gap"), { fill: ok ? C.good : C.warn }],
     ]);
   };
   recon("Google spend (₹)", `E${total}`, s.cost, `${SUMMARY}!C${SUM_ROW.spend}`, crm.spend, FMT.inr2, 0.001, "Matches");
@@ -671,11 +865,11 @@ function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
 
 // ---- 4. Quality Analysis ------------------------------------------------------------------
 
-function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
+function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRows) {
   const S = CALIBRI;
   const ws = newSheet(wb, "Quality Analysis", [42, 14, 14, 14, 14, 14, 14, 14, 14, 14], 3, true);
-  title(ws, S, 1, 10, "Lead Quality, Site Visits & Conversion Analysis");
-  subline(ws, S, 2, `Reporting Period: ${d.periodLabel}`);
+  const base = top(wb, ws, d, S, 10, "Lead Quality, Site Visits & Conversion Analysis");
+  subline(ws, S, base, `Reporting Period: ${d.periodLabel}`);
 
   const pm = d.positive.meta;
   const pg = d.positive.google;
@@ -683,7 +877,7 @@ function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   const leads = d.totals.meta.leads + d.totals.google.leads;
   const target = d.targets.positivePct ? d.targets.positivePct / 100 : null;
 
-  let r = band(ws, S, 4, 10, "1. Lead Quality by Channel");
+  let r = band(ws, S, base + 2, 10, "1. Lead Quality by Channel");
   r = head(ws, S, r, ["Channel", "Leads", "Positive Leads", "Not Positive", "Positive Rate", "95% Range — Low", "95% Range — High", "Share of Positives"]);
   const zRow = r + 4;
   const Z = `$B$${zRow}`;
@@ -763,8 +957,8 @@ function analysisSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   const S = ARIAL;
   const body: Style = CALIBRI;
   const ws = newSheet(wb, "Analysis & Next Steps", [4, 64, 24, 18], 3, false);
-  title(ws, S, 1, 4, "Analysis & Recommended Next Steps");
-  subline(ws, S, 2, `${d.clientName}${d.location ? ` — ${d.location}` : ""}  |  Reporting Period: ${d.periodLabel}`);
+  const base = top(wb, ws, d, S, 4, "Analysis & Recommended Next Steps");
+  subline(ws, S, base, `${d.clientName}${d.location ? ` — ${d.location}` : ""}  |  Reporting Period: ${d.periodLabel}`);
 
   const auto = generateInsights({
     meta: d.totals.meta,
@@ -792,7 +986,7 @@ function analysisSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
     ["Key Takeaways", written.takeaways.length ? written.takeaways : auto.takeaways],
     ["Recommendations", written.nextSteps.length ? written.nextSteps : auto.nextSteps],
   ];
-  let r = 4;
+  let r = base + 2;
   for (const [heading, items] of lists) {
     r = band(ws, S, r, 4, heading);
     for (const text of items) {
@@ -816,10 +1010,11 @@ export async function buildClientReport(d: ClientReportData): Promise<ArrayBuffe
   wb.title = `${d.clientName} — Monthly Performance Report`;
   wb.company = "Digital Mojo";
   wb.created = new Date();
-  summarySheet(wb, d);
-  metaSheet(wb, d);
-  googleSheet(wb, d);
-  qualitySheet(wb, d);
+  addLogos(wb, d.branding);
+  const R = summarySheet(wb, d);
+  metaSheet(wb, d, R);
+  googleSheet(wb, d, R);
+  qualitySheet(wb, d, R);
   analysisSheet(wb, d);
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
