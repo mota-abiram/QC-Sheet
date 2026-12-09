@@ -1004,7 +1004,7 @@ function analysisSheet(wb: ExcelJS.Workbook, d: ClientReportData) {
   if (generated) note(ws, S, r, 4, "These points were generated from the month's numbers as a starting draft; edit or replace them before sending.");
 }
 
-export async function buildClientReport(d: ClientReportData): Promise<ArrayBuffer> {
+function buildWorkbook(d: ClientReportData): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Digital Mojo";
   wb.title = `${d.clientName} — Monthly Performance Report`;
@@ -1016,7 +1016,18 @@ export async function buildClientReport(d: ClientReportData): Promise<ArrayBuffe
   googleSheet(wb, d, R);
   qualitySheet(wb, d, R);
   analysisSheet(wb, d);
-  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+  return wb;
+}
+
+export async function buildClientReport(d: ClientReportData): Promise<ArrayBuffer> {
+  return (await buildWorkbook(d).xlsx.writeBuffer()) as ArrayBuffer;
+}
+
+/** The file plus an HTML rendering of every tab, for reading it without a spreadsheet app. */
+export async function buildClientReportWithPreview(d: ClientReportData) {
+  const wb = buildWorkbook(d);
+  const { renderWorkbookPreview } = await import("./reportPreview");
+  return { buffer: (await wb.xlsx.writeBuffer()) as ArrayBuffer, preview: renderWorkbookPreview(wb) };
 }
 
 export const reportFileName = (clientName: string, monthLabel: string) =>

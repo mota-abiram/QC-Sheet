@@ -37,6 +37,9 @@ const lines = (s: string) => s.split("\n").map((l) => l.replace(/^[-•*\d.)\s]+
 
 export const DownloadReportButton = ({ clientId, clientName, month, year }: DownloadReportButtonProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
+  // The finished Excel report as HTML, so it can be read without a spreadsheet app
+  const [preview, setPreview] = useState<{ name: string; html: string }[] | null>(null);
+  const [previewTab, setPreviewTab] = useState(0);
   const [selectedSections, setSelectedSections] = useState<string[]>(REPORT_SECTIONS.map((s) => s.id));
   const [takeaways, setTakeaways] = useState("");
   const [nextSteps, setNextSteps] = useState("");
@@ -102,7 +105,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
           .catch(() => undefined),
       ]);
 
-      const buf = await report.buildClientReport({
+      const { buffer: buf, preview: sheets } = await report.buildClientReportWithPreview({
         branding: { agencyLogo, clientLogo },
         charts: { summary: summaryChart },
         clientName: clientRes.data?.display_name || clientName,
@@ -141,6 +144,8 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       if (failed) toast.warning("Report downloaded, but some campaign data couldn't be loaded — see the campaign tabs.");
       else toast.success("Excel report downloaded");
       setDialogOpen(false);
+      setPreviewTab(0);
+      setPreview(sheets);
     } catch (err) {
       console.error("Excel report failed:", err);
       toast.error("Couldn't build the Excel report");
@@ -441,6 +446,29 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
               )}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
+        <DialogContent className="max-w-[min(1200px,95vw)] h-[90vh] flex flex-col gap-3">
+          <DialogHeader>
+            <DialogTitle>Report preview</DialogTitle>
+            <p className="text-sm text-muted-foreground">The Excel file has been downloaded. This is the same report, readable here without a spreadsheet app.</p>
+          </DialogHeader>
+          <div className="flex gap-1 flex-wrap border-b">
+            {preview?.map((sheet, i) => (
+              <button
+                key={sheet.name}
+                type="button"
+                onClick={() => setPreviewTab(i)}
+                className={`px-3 py-1.5 text-sm rounded-t-md border-b-2 ${i === previewTab ? "border-primary font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+              >
+                {sheet.name}
+              </button>
+            ))}
+          </div>
+          {/* Built from the report's own data, with all text escaped */}
+          <div className="flex-1 overflow-auto bg-white rounded-md border p-3" dangerouslySetInnerHTML={{ __html: preview?.[previewTab]?.html ?? "" }} />
         </DialogContent>
       </Dialog>
     </>
