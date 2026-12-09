@@ -172,7 +172,15 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
 
   // A figure entered by hand wins; clearing it returns to the weekly meetings' Lead quality (%).
   const manualPositive = client.scope.positivePercentage ?? null;
-  const positivePercentage = manualPositive !== null ? manualPositive : weeklyQuality !== null ? Math.round(weeklyQuality * 10) / 10 : null;
+  // Positive leads recorded day by day in the client's fallback sheet (when its positive column is mapped)
+  const sheetDays = client.dailyPerformance.filter((d) => d.positiveLeads !== null && d.positiveLeads !== undefined);
+  const sheetLeads = sheetDays.reduce((t, d) => t + (d.googleLeads || 0) + (d.metaLeads || 0), 0);
+  const sheetPositive =
+    sheetDays.length > 0 && sheetLeads > 0
+      ? Math.round((sheetDays.reduce((t, d) => t + (d.positiveLeads || 0), 0) / sheetLeads) * 1000) / 10
+      : null;
+  const positivePercentage =
+    manualPositive !== null ? manualPositive : weeklyQuality !== null ? Math.round(weeklyQuality * 10) / 10 : sheetPositive;
 
   const startEditingPositive = () => {
     setPositiveInput(positivePercentage !== null ? String(positivePercentage) : "");
@@ -448,7 +456,14 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     },
     {
       metric: "Positive %",
-      hint: manualPositive !== null ? "Lead quality · manually entered" : "Lead quality · from weekly meetings",
+      hint:
+        manualPositive !== null
+          ? "Lead quality · manually entered"
+          : weeklyQuality !== null
+            ? "Lead quality · from weekly meetings"
+            : sheetPositive !== null
+              ? "Lead quality · from the client's sheet"
+              : "Lead quality · from weekly meetings",
       target: positiveTarget !== null ? `${positiveTarget}%` : "—",
       mtdTarget: positiveTarget !== null ? `${positiveTarget}%` : "—",
       actual: positiveCell,

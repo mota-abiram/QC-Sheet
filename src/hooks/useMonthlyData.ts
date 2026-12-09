@@ -139,6 +139,7 @@ export const useMonthlyData = (clientId: string | undefined, month: number, year
           metaLeads: p.meta_leads,
           metaCPL: Number(p.meta_cpl),
           averageCPL: Number(p.average_cpl),
+          positiveLeads: p.positive_leads,
         }))
       );
     }

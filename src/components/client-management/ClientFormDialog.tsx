@@ -972,6 +972,18 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                                 maxLength={2}
                               />
                             </div>
+                            <div className="space-y-2 sm:col-span-2">
+                              <Label htmlFor="positiveLeadsColumn">Positive Leads Column (optional)</Label>
+                              <Input
+                                id="positiveLeadsColumn"
+                                {...register("sheetMappings.positiveLeadsColumn")}
+                                placeholder="e.g., Q"
+                                maxLength={2}
+                              />
+                              <p className="text-xs text-muted-foreground">
+                                Daily positive leads (all channels) from the quality check. Feeds the Positive % and the report's Quality tab.
+                              </p>
+                            </div>
                           </div>
                         </>
                       )}

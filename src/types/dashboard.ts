@@ -42,6 +42,8 @@ export interface DailyPerformance {
   metaLeads: number;
   metaCPL: number;
   averageCPL: number;
+  /** Positive leads recorded in the client's sheet for the day (all channels); null when not recorded. */
+  positiveLeads?: number | null;
 }
 
 export interface MarketingActivity {

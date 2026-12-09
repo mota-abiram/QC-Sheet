@@ -69,7 +69,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
 
       const [clientRes, perfRes, weeklyRes, scopeRes, campaignsRes, report] = await Promise.all([
         supabase.from("clients").select("logo_url, display_name, location, configuration, google_ads_customer_id, meta_ad_account_id, google_sheets_url").eq("id", clientId).maybeSingle(),
-        supabase.from("daily_performance").select("date, google_spend, google_leads, meta_spend, meta_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
+        supabase.from("daily_performance").select("date, google_spend, google_leads, meta_spend, meta_leads, positive_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
         supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual, quality_percent_actual, leads_achieved").eq("client_id", clientId).eq("month", month).eq("year", year),
         supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits, positive_percentage").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
         supabase.functions.invoke("campaign-report", { body: { clientId, startDate, endDate } }),
@@ -90,6 +90,16 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       // (entered by hand, else the weekly meetings' lead quality) and estimate the counts.
       let positive = { meta: sumWeekly("positive_leads_meta"), google: sumWeekly("positive_leads_google") };
       let positiveEstimatedPct: number | undefined;
+      let positiveFromSheet = false;
+      // Positive leads recorded in the client's sheet (a total across channels)
+      const sheetRows = perf.filter((r) => r.positive_leads !== null && r.positive_leads !== undefined);
+      if (positive.meta === null && positive.google === null && sheetRows.length > 0) {
+        const total = sheetRows.reduce((t, r) => t + Number(r.positive_leads || 0), 0);
+        const all = sum("meta_leads") + sum("google_leads");
+        const meta = all > 0 ? Math.round((total * sum("meta_leads")) / all) : 0;
+        positive = { meta, google: total - meta };
+        positiveFromSheet = true;
+      }
       if (positive.meta === null && positive.google === null) {
         const rated = weekly.filter((w) => w.quality_percent_actual !== null && w.quality_percent_actual !== undefined);
         const weight = rated.reduce((t, w) => t + (Number(w.leads_achieved) || 0), 0);
@@ -147,6 +157,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         },
         positive,
         positiveEstimatedPct,
+        positiveFromSheet,
         siteVisits: scope?.manual_site_visits ?? sumWeekly("site_visits_actual"),
         targets: {
           budget: Number(scope?.total_scope) || 0,

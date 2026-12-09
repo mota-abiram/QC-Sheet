@@ -14,6 +14,8 @@ interface SheetColumnMappings {
   googleLeadsColumn?: string;
   metaSpendColumn?: string;
   metaLeadsColumn?: string;
+  /** Optional: positive (good-quality) leads per day, all channels together. */
+  positiveLeadsColumn?: string;
 }
 
 const MONTH_NAMES: Record<string, number> = {
@@ -186,6 +188,7 @@ function buildDailyRow(
   sheetValues: { googleSpend: number; googleLeads: number; metaSpend: number; metaLeads: number },
   writeGoogle: boolean,
   writeMeta: boolean,
+  positiveLeads: number | null = null,
 ) {
   const googleSpend = writeGoogle ? sheetValues.googleSpend : existing?.google_spend ?? 0;
   const googleLeads = writeGoogle ? sheetValues.googleLeads : existing?.google_leads ?? 0;
@@ -199,6 +202,8 @@ function buildDailyRow(
   const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
 
   const row: Record<string, number> = { average_cpl: averageCPL };
+  // Only written when the sheet records it, so other clients are untouched
+  if (positiveLeads !== null) row.positive_leads = positiveLeads;
   if (writeGoogle) {
     row.google_spend = googleSpend;
     row.google_leads = googleLeads;
@@ -390,6 +395,7 @@ Deno.serve(async (req) => {
     const googleLeadsColIndex = mappings.googleLeadsColumn ? colToIndex(mappings.googleLeadsColumn) : -1;
     const metaSpendColIndex = mappings.metaSpendColumn ? colToIndex(mappings.metaSpendColumn) : -1;
     const metaLeadsColIndex = mappings.metaLeadsColumn ? colToIndex(mappings.metaLeadsColumn) : -1;
+    const positiveColIndex = mappings.positiveLeadsColumn ? colToIndex(mappings.positiveLeadsColumn.toUpperCase()) : -1;
 
     let syncedCount = 0;
     let skippedCount = 0;
@@ -546,6 +552,7 @@ Deno.serve(async (req) => {
             { googleSpend, googleLeads, metaSpend, metaLeads },
             writeGoogle,
             writeMeta,
+            positiveColIndex >= 0 ? Math.round(parseNumber(row[positiveColIndex])) : null,
           );
 
           if (existing) {
@@ -629,6 +636,7 @@ Deno.serve(async (req) => {
           { googleSpend, googleLeads, metaSpend, metaLeads },
           writeGoogle,
           writeMeta,
+          positiveColIndex >= 0 ? Math.round(parseNumber(row[positiveColIndex])) : null,
         );
 
         if (existing) {

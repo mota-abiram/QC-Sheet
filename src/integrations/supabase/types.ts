@@ -350,6 +350,7 @@ export type Database = {
           meta_leads: number
           meta_spend: number
           month: number
+          positive_leads: number | null
           updated_at: string
           year: number
         }
@@ -366,6 +367,7 @@ export type Database = {
           meta_leads?: number
           meta_spend?: number
           month: number
+          positive_leads?: number | null
           updated_at?: string
           year: number
         }
@@ -382,6 +384,7 @@ export type Database = {
           meta_leads?: number
           meta_spend?: number
           month?: number
+          positive_leads?: number | null
           updated_at?: string
           year?: number
         }
