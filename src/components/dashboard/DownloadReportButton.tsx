@@ -159,15 +159,25 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
+      // Never leave the caller waiting: a logo that can't load or be read must fail fast.
+      const timer = setTimeout(() => reject(new Error('Image load timed out')), 8000);
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0);
-        resolve(canvas.toDataURL('image/png'));
+        clearTimeout(timer);
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0);
+          resolve(canvas.toDataURL('image/png')); // throws if the image is cross-origin without CORS
+        } catch (e) {
+          reject(e);
+        }
       };
-      img.onerror = () => reject(new Error('Image load failed'));
+      img.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error('Image load failed'));
+      };
       img.src = src;
     });
   };
