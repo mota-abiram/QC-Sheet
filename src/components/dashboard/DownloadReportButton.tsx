@@ -70,8 +70,8 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       const [clientRes, perfRes, weeklyRes, scopeRes, campaignsRes, report] = await Promise.all([
         supabase.from("clients").select("logo_url, display_name, location, configuration, google_ads_customer_id, meta_ad_account_id, google_sheets_url").eq("id", clientId).maybeSingle(),
         supabase.from("daily_performance").select("date, google_spend, google_leads, meta_spend, meta_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
-        supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual").eq("client_id", clientId).eq("month", month).eq("year", year),
-        supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
+        supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual, quality_percent_actual, leads_achieved").eq("client_id", clientId).eq("month", month).eq("year", year),
+        supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits, positive_percentage").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
         supabase.functions.invoke("campaign-report", { body: { clientId, startDate, endDate } }),
         import("@/utils/clientReport"),
       ]);
@@ -85,6 +85,25 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         return vals.length ? vals.reduce((a, b) => a + Number(b), 0) : null;
       };
       const scope = scopeRes.data;
+
+      // Without positive-lead counts, fall back to the Positive % the dashboard shows
+      // (entered by hand, else the weekly meetings' lead quality) and estimate the counts.
+      let positive = { meta: sumWeekly("positive_leads_meta"), google: sumWeekly("positive_leads_google") };
+      let positiveEstimatedPct: number | undefined;
+      if (positive.meta === null && positive.google === null) {
+        const rated = weekly.filter((w) => w.quality_percent_actual !== null && w.quality_percent_actual !== undefined);
+        const weight = rated.reduce((t, w) => t + (Number(w.leads_achieved) || 0), 0);
+        const weeklyPct = !rated.length
+          ? null
+          : weight > 0
+            ? rated.reduce((t, w) => t + Number(w.quality_percent_actual) * (Number(w.leads_achieved) || 0), 0) / weight
+            : rated.reduce((t, w) => t + Number(w.quality_percent_actual), 0) / rated.length;
+        const pct = scope?.positive_percentage ?? (weeklyPct !== null ? Math.round(weeklyPct * 10) / 10 : null);
+        if (pct !== null && pct !== undefined) {
+          positive = { meta: Math.round((sum("meta_leads") * pct) / 100), google: Math.round((sum("google_leads") * pct) / 100) };
+          positiveEstimatedPct = pct;
+        }
+      }
       const campaigns = campaignsRes.error ? null : (campaignsRes.data as { google: unknown; meta: unknown } | null);
       const sideError = { error: campaignsRes.error?.message ?? "Campaign data unavailable" };
 
@@ -126,7 +145,8 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
           meta: { spend: sum("meta_spend"), leads: sum("meta_leads") },
           google: { spend: sum("google_spend"), leads: sum("google_leads") },
         },
-        positive: { meta: sumWeekly("positive_leads_meta"), google: sumWeekly("positive_leads_google") },
+        positive,
+        positiveEstimatedPct,
         siteVisits: scope?.manual_site_visits ?? sumWeekly("site_visits_actual"),
         targets: {
           budget: Number(scope?.total_scope) || 0,

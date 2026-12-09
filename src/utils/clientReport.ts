@@ -69,6 +69,8 @@ export interface ClientReportData {
   charts?: { summary?: string };
   /** Where each channel's leads come from: its ad platform, or the client's Google Sheet when no ad account is linked. */
   leadSource?: { meta: "platform" | "sheet"; google: "platform" | "sheet" };
+  /** Set when positive leads are estimated as leads × this Positive % (no counts were entered in the weekly meetings). */
+  positiveEstimatedPct?: number;
   /** Date shown in the header, e.g. "9 Dec 2026"; today when omitted. */
   generatedOn?: string;
 }
@@ -925,7 +927,8 @@ function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRow
         ? "No positive leads were entered in this month's weekly meetings. "
         : "";
   const fromSheet = (["meta", "google"] as const).filter((k) => d.leadSource?.[k] === "sheet").map((k) => (k === "meta" ? "Meta" : "Google"));
-  const sourceNote = fromSheet.length ? `${fromSheet.join(" and ")} leads come from the client's Google Sheet (no ad account is linked), so check these counts against that sheet. ` : "";
+  const estNote = d.positiveEstimatedPct !== undefined ? `Positive leads are estimated as leads × the Positive % of ${d.positiveEstimatedPct}% entered on the dashboard, because no counts were entered in the weekly meetings; enter the counts there for exact figures. ` : "";
+  const sourceNote = estNote + (fromSheet.length ? `${fromSheet.join(" and ")} leads come from the client's Google Sheet (no ad account is linked), so check these counts against that sheet. ` : "");
   r = note(ws, S, r, 10, `${sourceNote}${compare}The 95% range is a Wilson confidence interval for the true rate given the leads observed; smaller channels have wider ranges.${target !== null ? ` Positive rates are shaded against the ${d.targets.positivePct}% target.` : ""}`);
   r++;
 
