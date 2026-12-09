@@ -359,7 +359,7 @@ function note(ws: ExcelJS.Worksheet, S: Style, row: number, lastCol: number, tex
   c.alignment = { horizontal: "left", vertical: "top", wrapText: true };
   let width = 0;
   for (let col = 1; col <= lastCol; col++) width += ws.getColumn(col).width ?? 9;
-  const perLine = (width * 1.4 * 11) / S.note;
+  const perLine = (width * 1.0 * 11) / S.note;
   ws.getRow(row).height = Math.max(1, Math.ceil(text.length / perLine)) * S.note * 1.45 + 4;
   return row + 1;
 }

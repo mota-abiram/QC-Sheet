@@ -64,6 +64,9 @@ function renderSheet(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet): string {
       const fillColor = cell.fill && cell.fill.type === "pattern" ? hex((cell.fill.fgColor as { argb?: string } | undefined)?.argb) : undefined;
       const al = cell.alignment ?? {};
       const b = cell.border ?? {};
+      // Text only spills into the next cell when that one is empty, as in a spreadsheet
+      const next = ws.getRow(r).getCell(c + (sp?.cs ?? 1));
+      const nextFilled = next.value !== null && next.value !== undefined && next.value !== "";
       const maxH = heights.slice(r - 1, r - 1 + (sp?.rs ?? 1)).reduce((a, x) => a + x, 0);
       const style = [
         fillColor ? `background:${fillColor};` : "",
@@ -78,11 +81,11 @@ function renderSheet(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet): string {
         borderCss("left", b.left),
         borderCss("right", b.right),
         // Unwrapped text runs over empty neighbours, as in a spreadsheet
-        al.wrapText || sp ? "overflow:hidden;box-sizing:border-box;" : "overflow:visible;box-sizing:border-box;",
+        al.wrapText || sp || nextFilled ? "overflow:hidden;box-sizing:border-box;" : "overflow:visible;box-sizing:border-box;",
       ].join("");
       const text = esc(formatValue(cell.value, cell.numFmt));
       const wrap = al.wrapText ? "white-space:normal;word-break:break-word;" : "white-space:nowrap;";
-      html += `<td${sp ? ` colspan="${sp.cs}" rowspan="${sp.rs}"` : ""} style="${style}"><div style="max-height:${maxH}px;${al.wrapText || sp ? "overflow:hidden;" : ""}${wrap}">${text}</div></td>`;
+      html += `<td${sp ? ` colspan="${sp.cs}" rowspan="${sp.rs}"` : ""} style="${style}"><div style="max-height:${maxH}px;${al.wrapText || sp || nextFilled ? "overflow:hidden;" : ""}${wrap}">${text}</div></td>`;
     }
     html += "</tr>";
   }
