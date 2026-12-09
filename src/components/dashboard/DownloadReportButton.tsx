@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -34,6 +34,31 @@ const REPORT_SECTIONS = [
 
 // One item per line; blank lines dropped
 const lines = (s: string) => s.split("\n").map((l) => l.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean);
+
+/** Shows a rendered sheet scaled down to fit the dialog width so nothing is cut off at the right edge. */
+function PreviewPane({ html }: { html: string }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const fit = () => {
+      const o = outer.current, i = inner.current;
+      const sheet = i?.firstElementChild as HTMLElement | null;
+      if (!o || !i || !sheet) return;
+      const natural = parseFloat(sheet.style.width) || sheet.scrollWidth;
+      const room = o.clientWidth - 24;
+      i.style.zoom = natural > room && room > 0 ? String(room / natural) : "1";
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    if (outer.current) ro.observe(outer.current);
+    return () => ro.disconnect();
+  }, [html]);
+  return (
+    <div ref={outer} className="flex-1 overflow-auto bg-white rounded-md border p-3">
+      <div ref={inner} dangerouslySetInnerHTML={{ __html: html }} />
+    </div>
+  );
+}
 
 export const DownloadReportButton = ({ clientId, clientName, month, year }: DownloadReportButtonProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -515,7 +540,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
             ))}
           </div>
           {/* Built from the report's own data, with all text escaped */}
-          <div className="flex-1 overflow-auto bg-white rounded-md border p-3" dangerouslySetInnerHTML={{ __html: preview?.[previewTab]?.html ?? "" }} />
+          <PreviewPane html={preview?.[previewTab]?.html ?? ""} />
         </DialogContent>
       </Dialog>
     </>
