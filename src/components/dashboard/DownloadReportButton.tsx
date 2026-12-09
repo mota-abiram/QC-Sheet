@@ -90,7 +90,18 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       // (entered by hand, else the weekly meetings' lead quality) and estimate the counts.
       let positive = { meta: sumWeekly("positive_leads_meta"), google: sumWeekly("positive_leads_google") };
       let positiveEstimatedPct: number | undefined;
-      let positiveFromSheet = false;
+      let positiveFromSheet: "total" | "leads" | undefined;
+      // Leads rated Positive per channel in the client's lead tabs (sync-lead-quality)
+      const channelSum = (k: "meta_positive_leads" | "google_positive_leads") => {
+        const rows = perf.filter((r) => r[k] !== null && r[k] !== undefined);
+        return rows.length ? rows.reduce((t, r) => t + Number(r[k] || 0), 0) : null;
+      };
+      const chMeta = channelSum("meta_positive_leads");
+      const chGoogle = channelSum("google_positive_leads");
+      if (positive.meta === null && positive.google === null && (chMeta !== null || chGoogle !== null)) {
+        positive = { meta: chMeta, google: chGoogle };
+        positiveFromSheet = "leads";
+      }
       // Positive leads recorded in the client's sheet (a total across channels)
       const sheetRows = perf.filter((r) => r.positive_leads !== null && r.positive_leads !== undefined);
       if (positive.meta === null && positive.google === null && sheetRows.length > 0) {
@@ -98,7 +109,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
         const all = sum("meta_leads") + sum("google_leads");
         const meta = all > 0 ? Math.round((total * sum("meta_leads")) / all) : 0;
         positive = { meta, google: total - meta };
-        positiveFromSheet = true;
+        positiveFromSheet = "total";
       }
       if (positive.meta === null && positive.google === null) {
         const rated = weekly.filter((w) => w.quality_percent_actual !== null && w.quality_percent_actual !== undefined);

@@ -343,10 +343,12 @@ export type Database = {
           created_at: string
           date: string
           google_cpl: number
+          google_positive_leads: number | null
           google_leads: number
           google_spend: number
           id: string
           meta_cpl: number
+          meta_positive_leads: number | null
           meta_leads: number
           meta_spend: number
           month: number
@@ -360,10 +362,12 @@ export type Database = {
           created_at?: string
           date: string
           google_cpl?: number
+          google_positive_leads?: number | null
           google_leads?: number
           google_spend?: number
           id?: string
           meta_cpl?: number
+          meta_positive_leads?: number | null
           meta_leads?: number
           meta_spend?: number
           month: number
@@ -377,10 +381,12 @@ export type Database = {
           created_at?: string
           date?: string
           google_cpl?: number
+          google_positive_leads?: number | null
           google_leads?: number
           google_spend?: number
           id?: string
           meta_cpl?: number
+          meta_positive_leads?: number | null
           meta_leads?: number
           meta_spend?: number
           month?: number

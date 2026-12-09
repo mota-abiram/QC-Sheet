@@ -164,6 +164,17 @@ const Dashboard = () => {
         }
       }
 
+      // Lead quality (Positive ratings) from the client's lead tabs, when configured
+      if (hasSheet) {
+        const { data, error } = await supabase.functions.invoke('sync-lead-quality', {
+          body: { clientId: client.id, startDate, endDate }
+        });
+        if (error || data?.success === false) {
+          console.error('Lead quality sync error:', error || data);
+          failures.push('Lead quality');
+        }
+      }
+
       await refetchRef.current();
 
       if (manual) {

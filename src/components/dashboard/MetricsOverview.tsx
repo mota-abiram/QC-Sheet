@@ -173,12 +173,19 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   // A figure entered by hand wins; clearing it returns to the weekly meetings' Lead quality (%).
   const manualPositive = client.scope.positivePercentage ?? null;
   // Positive leads recorded day by day in the client's fallback sheet (when its positive column is mapped)
-  const sheetDays = client.dailyPerformance.filter((d) => d.positiveLeads !== null && d.positiveLeads !== undefined);
+  // Leads rated Positive per channel (from the lead tabs) come first; a daily total is the other source.
+  const has = (v: number | null | undefined): v is number => v !== null && v !== undefined;
+  const chDays = client.dailyPerformance.filter((d) => has(d.googlePositiveLeads) || has(d.metaPositiveLeads));
+  const chPositive = chDays.reduce((t, d) => t + (d.googlePositiveLeads || 0) + (d.metaPositiveLeads || 0), 0);
+  const chLeads = chDays.reduce((t, d) => t + (has(d.googlePositiveLeads) ? d.googleLeads || 0 : 0) + (has(d.metaPositiveLeads) ? d.metaLeads || 0 : 0), 0);
+  const sheetDays = client.dailyPerformance.filter((d) => has(d.positiveLeads));
   const sheetLeads = sheetDays.reduce((t, d) => t + (d.googleLeads || 0) + (d.metaLeads || 0), 0);
   const sheetPositive =
-    sheetDays.length > 0 && sheetLeads > 0
-      ? Math.round((sheetDays.reduce((t, d) => t + (d.positiveLeads || 0), 0) / sheetLeads) * 1000) / 10
-      : null;
+    chDays.length > 0 && chLeads > 0
+      ? Math.round((chPositive / chLeads) * 1000) / 10
+      : sheetDays.length > 0 && sheetLeads > 0
+        ? Math.round((sheetDays.reduce((t, d) => t + (d.positiveLeads || 0), 0) / sheetLeads) * 1000) / 10
+        : null;
   const positivePercentage =
     manualPositive !== null ? manualPositive : weeklyQuality !== null ? Math.round(weeklyQuality * 10) / 10 : sheetPositive;
 

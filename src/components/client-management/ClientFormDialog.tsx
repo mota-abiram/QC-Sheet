@@ -904,6 +904,10 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                             <span className="font-medium">{watch("sheetMappings.googleLeadsColumn") || "F"}</span>
                             <span className="text-muted-foreground">Positive Leads:</span>
                             <span className="font-medium">{watch("sheetMappings.positiveLeadsColumn") || "—"}</span>
+                            <span className="text-muted-foreground">Google quality tab:</span>
+                            <span className="font-medium">{watch("sheetMappings.googleQualityGid") ? `${watch("sheetMappings.googleQualityGid")} · col ${watch("sheetMappings.googleQualityColumn") || "?"}` : "—"}</span>
+                            <span className="text-muted-foreground">Meta quality tab:</span>
+                            <span className="font-medium">{watch("sheetMappings.metaQualityGid") ? `${watch("sheetMappings.metaQualityGid")} · col ${watch("sheetMappings.metaQualityColumn") || "?"}` : "—"}</span>
                           </div>
                         </div>
                       ) : (
@@ -975,7 +979,29 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                                 maxLength={2}
                               />
                             </div>
-                            <div className="space-y-2 sm:col-span-2">
+                            <div className="space-y-2 sm:col-span-2 border-t pt-3">
+                              <p className="text-sm font-medium">Lead quality tabs (optional)</p>
+                              <p className="text-xs text-muted-foreground">
+                                If the sheet has one tab of leads per channel with a Quality column, enter the tab's number (the gid at the end of its address) and the Quality column letter. Dates are read from column A.
+                              </p>
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="googleQualityGid">Google leads tab (gid)</Label>
+                              <Input id="googleQualityGid" {...register("sheetMappings.googleQualityGid")} placeholder="e.g., 692232117" />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="googleQualityColumn">Google Quality column</Label>
+                              <Input id="googleQualityColumn" {...register("sheetMappings.googleQualityColumn")} placeholder="e.g., F" maxLength={2} />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="metaQualityGid">Meta leads tab (gid)</Label>
+                              <Input id="metaQualityGid" {...register("sheetMappings.metaQualityGid")} placeholder="e.g., 146434981" />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="metaQualityColumn">Meta Quality column</Label>
+                              <Input id="metaQualityColumn" {...register("sheetMappings.metaQualityColumn")} placeholder="e.g., J" maxLength={2} />
+                            </div>
+                            <div className="space-y-2 sm:col-span-2 border-t pt-3">
                               <Label htmlFor="positiveLeadsColumn">Positive Leads Column (optional)</Label>
                               <Input
                                 id="positiveLeadsColumn"

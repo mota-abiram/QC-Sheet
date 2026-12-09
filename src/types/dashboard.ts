@@ -44,6 +44,9 @@ export interface DailyPerformance {
   averageCPL: number;
   /** Positive leads recorded in the client's sheet for the day (all channels); null when not recorded. */
   positiveLeads?: number | null;
+  /** Leads rated Positive in the client's lead sheet, per channel; null when none rated yet. */
+  googlePositiveLeads?: number | null;
+  metaPositiveLeads?: number | null;
 }
 
 export interface MarketingActivity {
