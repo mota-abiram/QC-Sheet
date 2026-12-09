@@ -67,6 +67,8 @@ export interface ClientReportData {
   branding?: { agencyLogo?: string; clientLogo?: string };
   /** Pre-rendered chart images (PNG data URLs) for the summary tab. */
   charts?: { summary?: string };
+  /** Where each channel's leads come from: its ad platform, or the client's Google Sheet when no ad account is linked. */
+  leadSource?: { meta: "platform" | "sheet"; google: "platform" | "sheet" };
   /** Date shown in the header, e.g. "9 Dec 2026"; today when omitted. */
   generatedOn?: string;
 }
@@ -878,12 +880,19 @@ function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRow
   const target = d.targets.positivePct ? d.targets.positivePct / 100 : null;
 
   let r = band(ws, S, base + 2, 10, "1. Lead Quality by Channel");
-  r = head(ws, S, r, ["Channel", "Leads", "Positive Leads", "Not Positive", "Positive Rate", "95% Range — Low", "95% Range — High", "Share of Positives"]);
+  r = head(ws, S, r, ["Channel", "Leads", "Positive Leads", "Not Positive", "Positive Rate", "95% Range — Low", "95% Range — High", "Share of Positives", "Lead Source"]);
   const zRow = r + 4;
   const Z = `$B$${zRow}`;
   const lo = (p: string, n: string) => `IFERROR(MAX(0,((${p}+${Z}^2/(2*${n}))-${Z}*SQRT(${p}*(1-${p})/${n}+${Z}^2/(4*${n}^2)))/(1+${Z}^2/${n})),"n/a")`;
   const hi = (p: string, n: string) => `IFERROR(MIN(1,((${p}+${Z}^2/(2*${n}))+${Z}*SQRT(${p}*(1-${p})/${n}+${Z}^2/(4*${n}^2)))/(1+${Z}^2/${n})),"n/a")`;
   const combinedRow = r + 2;
+  // Leads of a channel with no ad account come from the client's sheet, so they
+  // are the figures to check against it.
+  const sourceCell = (label: string): [Val, CellOpts][] => {
+    const src = label === "Meta Ads" ? d.leadSource?.meta : label === "Google Ads" ? d.leadSource?.google : undefined;
+    if (!src) return [[null, {}]];
+    return [[src === "sheet" ? "Sheet (fallback)" : "Ad platform", { fill: src === "sheet" ? C.warn : null }]];
+  };
   const channels: [string, string, number, number | null][] = [
     ["Meta Ads", "B", d.totals.meta.leads, pm],
     ["Google Ads", "C", d.totals.google.leads, pg],
@@ -900,6 +909,7 @@ function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRow
       [fx(lo(`E${r}`, `B${r}`), ci?.[0] ?? null), { fmt: FMT.pct }],
       [fx(hi(`E${r}`, `B${r}`), ci?.[1] ?? null), { fmt: FMT.pct }],
       [safe(`C${r}/$C$${combinedRow}`, pos !== null && pAll ? pos / pAll : null), { fmt: FMT.pct }],
+      ...sourceCell(label),
     ]);
   }
   r++;
@@ -914,7 +924,9 @@ function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRow
       : pAll === null
         ? "No positive leads were entered in this month's weekly meetings. "
         : "";
-  r = note(ws, S, r, 10, `${compare}The 95% range is a Wilson confidence interval for the true rate given the leads observed; smaller channels have wider ranges.${target !== null ? ` Positive rates are shaded against the ${d.targets.positivePct}% target.` : ""}`);
+  const fromSheet = (["meta", "google"] as const).filter((k) => d.leadSource?.[k] === "sheet").map((k) => (k === "meta" ? "Meta" : "Google"));
+  const sourceNote = fromSheet.length ? `${fromSheet.join(" and ")} leads come from the client's Google Sheet (no ad account is linked), so check these counts against that sheet. ` : "";
+  r = note(ws, S, r, 10, `${sourceNote}${compare}The 95% range is a Wilson confidence interval for the true rate given the leads observed; smaller channels have wider ranges.${target !== null ? ` Positive rates are shaded against the ${d.targets.positivePct}% target.` : ""}`);
   r++;
 
   // Site visits

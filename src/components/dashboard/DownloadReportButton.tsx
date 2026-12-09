@@ -68,7 +68,7 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       const fmtDay = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric" });
 
       const [clientRes, perfRes, weeklyRes, scopeRes, campaignsRes, report] = await Promise.all([
-        supabase.from("clients").select("logo_url, display_name, location, configuration").eq("id", clientId).maybeSingle(),
+        supabase.from("clients").select("logo_url, display_name, location, configuration, google_ads_customer_id, meta_ad_account_id, google_sheets_url").eq("id", clientId).maybeSingle(),
         supabase.from("daily_performance").select("date, google_spend, google_leads, meta_spend, meta_leads").eq("client_id", clientId).gte("date", startDate).lte("date", endDate),
         supabase.from("weekly_meetings").select("positive_leads_meta, positive_leads_google, site_visits_actual").eq("client_id", clientId).eq("month", month).eq("year", year),
         supabase.from("client_scopes").select("total_scope, target, average_cpl, site_visit_target, positive_percentage_target, manual_site_visits").eq("client_id", clientId).eq("month", month).eq("year", year).maybeSingle(),
@@ -106,6 +106,11 @@ export const DownloadReportButton = ({ clientId, clientName, month, year }: Down
       ]);
 
       const { buffer: buf, preview: sheets } = await report.buildClientReportWithPreview({
+        // With no ad account linked, that channel's leads are read from the client's sheet
+        leadSource: {
+          meta: !clientRes.data?.meta_ad_account_id && clientRes.data?.google_sheets_url ? "sheet" : "platform",
+          google: !clientRes.data?.google_ads_customer_id && clientRes.data?.google_sheets_url ? "sheet" : "platform",
+        },
         branding: { agencyLogo, clientLogo },
         charts: { summary: summaryChart },
         clientName: clientRes.data?.display_name || clientName,
