@@ -947,7 +947,7 @@ function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRow
   r = head(ws, S, r, ["Channel / Period", "Positive Leads", "Site Visits", "Visit Rate", "95% Range — Low", "95% Range — High", "Spend (₹)", "Cost per Visit (₹)"]);
   const ci = sv !== null && pAll ? wilson(Math.min(sv, pAll), pAll) : null;
   const vr = sv !== null && pAll ? sv / pAll : null;
-  r = line(ws, S, r, `Combined — ${d.periodLabel}`, [
+  r = line(ws, S, r, "Combined (all channels)", [
     [pAll === null ? "—" : fx(`${SUMMARY}!D${SUM_ROW.positive}`, pAll), { fmt: FMT.int }],
     [sv === null ? "—" : fx(`${SUMMARY}!D${SUM_ROW.visits}`, sv), { fmt: FMT.int }],
     [safe(`C${r}/B${r}`, vr), { fmt: FMT.pct, bold: true }],
