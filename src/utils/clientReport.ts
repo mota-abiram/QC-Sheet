@@ -873,7 +873,7 @@ function googleSheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRows
 
 function qualitySheet(wb: ExcelJS.Workbook, d: ClientReportData, SUM_ROW: SumRows) {
   const S = CALIBRI;
-  const ws = newSheet(wb, "Quality Analysis", [42, 14, 14, 14, 14, 14, 14, 14, 14, 14], 3, true);
+  const ws = newSheet(wb, "Quality Analysis", [42, 14, 14, 14, 14, 14, 14, 14, 20, 14], 3, true);
   const base = top(wb, ws, d, S, 10, "Lead Quality, Site Visits & Conversion Analysis");
   subline(ws, S, base, `Reporting Period: ${d.periodLabel}`);
 
