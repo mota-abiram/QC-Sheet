@@ -277,7 +277,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         // Load existing logo
         const { data: clientData } = await supabase
           .from("clients")
-          .select("logo_url")
+          .select("logo_url, sheet_column_mappings")
           .eq("id", client.id)
           .single();
         setLogoUrl(clientData?.logo_url || null);
@@ -298,7 +298,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           gbpLocationId: client.gbpLocationId || "",
           googleSheetsApiKey: "",
           clientType: (client as any).clientType || "both",
-          sheetMappings: { ...DEFAULT_MAPPINGS },
+          // Start from the saved mappings, so saving the form doesn't reset them to the defaults
+          sheetMappings: { ...DEFAULT_MAPPINGS, ...((clientData?.sheet_column_mappings as Record<string, string> | null) ?? {}) },
         });
         setEditMappings(false);
       }
@@ -901,6 +902,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                             <span className="font-medium">{watch("sheetMappings.googleSpendColumn") || "E"}</span>
                             <span className="text-muted-foreground">Google Leads:</span>
                             <span className="font-medium">{watch("sheetMappings.googleLeadsColumn") || "F"}</span>
+                            <span className="text-muted-foreground">Positive Leads:</span>
+                            <span className="font-medium">{watch("sheetMappings.positiveLeadsColumn") || "—"}</span>
                           </div>
                         </div>
                       ) : (
