@@ -106,11 +106,12 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const [siteVisitsInput, setSiteVisitsInput] = useState("");
   const [savingSiteVisits, setSavingSiteVisits] = useState(false);
 
-  // Positive % has no API source either — the team enters it from the client's
-  // own feedback on lead quality.
-  const [isEditingPositiveTarget, setIsEditingPositiveTarget] = useState(false);
-  const [positiveTargetInput, setPositiveTargetInput] = useState("");
-  const [savingPositiveTarget, setSavingPositiveTarget] = useState(false);
+  // Positive % has no API source either: it comes from the weekly meetings, and
+  // a month-to-date figure entered here (client.scope.positivePercentage) wins.
+  // The target is set in Edit Client.
+  const [isEditingPositive, setIsEditingPositive] = useState(false);
+  const [positiveInput, setPositiveInput] = useState("");
+  const [savingPositive, setSavingPositive] = useState(false);
   const [weeklyQuality, setWeeklyQuality] = useState<number | null>(null);
   const [tab, setTab] = useState<string>("overview");
 
@@ -169,35 +170,32 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     }
   };
 
-  // From the weekly meetings' Lead quality (%); an older manually entered
-  // monthly figure is only used when no week has one.
-  const positivePercentage =
-    weeklyQuality !== null ? Math.round(weeklyQuality * 10) / 10 : client.scope.positivePercentage ?? null;
+  // A figure entered by hand wins; clearing it returns to the weekly meetings' Lead quality (%).
+  const manualPositive = client.scope.positivePercentage ?? null;
+  const positivePercentage = manualPositive !== null ? manualPositive : weeklyQuality !== null ? Math.round(weeklyQuality * 10) / 10 : null;
 
-  const startEditingPositiveTarget = () => {
-    const t = client.scope.positivePercentageTarget;
-    setPositiveTargetInput(t && t > 0 ? String(t) : "");
-    setIsEditingPositiveTarget(true);
+  const startEditingPositive = () => {
+    setPositiveInput(positivePercentage !== null ? String(positivePercentage) : "");
+    setIsEditingPositive(true);
   };
 
-  const savePositiveTarget = async () => {
+  const savePositive = async () => {
     if (!onUpdateScope) return;
-    // Empty clears the target (0 = no target).
-    const parsed = positiveTargetInput.trim() === "" ? 0 : Number(positiveTargetInput);
-    if (isNaN(parsed) || parsed < 0 || parsed > 100) {
-      toast.error("Enter a target between 0 and 100");
+    // Empty clears the manual figure.
+    const parsed = positiveInput.trim() === "" ? undefined : Number(positiveInput);
+    if (parsed !== undefined && (isNaN(parsed) || parsed < 0 || parsed > 100)) {
+      toast.error("Enter a percentage between 0 and 100");
       return;
     }
-    setSavingPositiveTarget(true);
+    setSavingPositive(true);
     try {
-      await onUpdateScope({ ...client.scope, positivePercentageTarget: parsed });
-      setIsEditingPositiveTarget(false);
-      toast.success(parsed > 0 ? `Positive % target set to ${parsed}%` : "Positive % target cleared");
+      await onUpdateScope({ ...client.scope, positivePercentage: parsed });
+      setIsEditingPositive(false);
     } catch (err) {
-      console.error("Saving positive % target failed:", err);
-      toast.error(err instanceof Error ? err.message : "Couldn't save the Positive % target");
+      console.error("Saving positive % failed:", err);
+      toast.error(err instanceof Error ? err.message : "Couldn't save the Positive %");
     } finally {
-      setSavingPositiveTarget(false);
+      setSavingPositive(false);
     }
   };
 
@@ -295,22 +293,21 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   const positiveVariant: Variant = positiveDiff === null ? "default" : positiveDiff >= 0 ? "success" : "destructive";
   const positiveStatus =
     positiveTarget === null ? "No target set" : positivePercentage === null ? "Not entered yet" : positiveDiff! > 0 ? "Over Target" : positiveDiff! < 0 ? "Under Target" : "On track";
-  // Actual comes from weekly meetings; the pencil sets the month's target.
-  const positiveTargetCell = isEditingPositiveTarget ? (
+  const positiveCell = isEditingPositive ? (
     <InlineEdit
-      label="Positive percentage target"
+      label="Positive percentage"
       max={100}
-      value={positiveTargetInput}
-      onChange={setPositiveTargetInput}
-      onSave={savePositiveTarget}
-      onCancel={() => setIsEditingPositiveTarget(false)}
-      saving={savingPositiveTarget}
+      value={positiveInput}
+      onChange={setPositiveInput}
+      onSave={savePositive}
+      onCancel={() => setIsEditingPositive(false)}
+      saving={savingPositive}
     />
   ) : (
-    <span className="inline-flex items-center gap-1.5">
-      {positiveTarget !== null ? `${positiveTarget}%` : "—"}
-      {onUpdateScope && <EditButton onClick={startEditingPositiveTarget} label="Edit positive percentage target" />}
-    </span>
+    <div className="flex items-center justify-end gap-2">
+      {onUpdateScope && <EditButton onClick={startEditingPositive} label="Edit positive percentage" />}
+      <span>{positivePercentage !== null ? `${positivePercentage}%` : "—"}</span>
+    </div>
   );
 
   // Per-platform split (Google / Meta) — targets come from the month's scope.
@@ -451,11 +448,10 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
     },
     {
       metric: "Positive %",
-      hint: "Lead quality · from weekly meetings",
-      target: positiveTargetCell,
-      editingTarget: isEditingPositiveTarget,
+      hint: manualPositive !== null ? "Lead quality · manually entered" : "Lead quality · from weekly meetings",
+      target: positiveTarget !== null ? `${positiveTarget}%` : "—",
       mtdTarget: positiveTarget !== null ? `${positiveTarget}%` : "—",
-      actual: positivePercentage !== null ? `${positivePercentage}%` : "—",
+      actual: positiveCell,
       pace: positiveTarget !== null && positivePercentage !== null ? { actual: positivePercentage, target: positiveTarget, tone: positiveVariant } : undefined,
       paceLabel: "Actual vs target",
       diff: positiveDiff !== null ? `${Math.abs(Math.round(positiveDiff * 10) / 10)} pts` : "—",
