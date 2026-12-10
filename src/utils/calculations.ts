@@ -107,6 +107,34 @@ export const getDaysTillYesterday = (month: number, year: number, today: Date = 
   return daysInMonth;
 };
 
+/**
+ * Month-to-date targets and over/under. The home cards and the client dashboard
+ * both use this, so they cannot show different figures for the same client.
+ * Targets are prorated to yesterday; positive means above target.
+ */
+export const getPace = (input: {
+  spend: number;
+  leads: number;
+  dailyBudget: number;
+  leadTarget: number;
+  month: number;
+  year: number;
+  today?: Date;
+}) => {
+  const daysInMonth = new Date(input.year, input.month, 0).getDate();
+  const daysElapsed = getDaysTillYesterday(input.month, input.year, input.today);
+  const budgetMTDTarget = input.dailyBudget * daysElapsed;
+  const leadMTDTarget = (input.leadTarget / daysInMonth) * daysElapsed;
+  return {
+    daysElapsed,
+    daysInMonth,
+    budgetMTDTarget,
+    leadMTDTarget,
+    spendOverUnder: input.spend - budgetMTDTarget,
+    leadOverUnder: input.leads - leadMTDTarget,
+  };
+};
+
 export const formatCurrency = (amount: number | null | undefined): string => {
   const val = typeof amount === "number" && !isNaN(amount) ? amount : 0;
   return new Intl.NumberFormat("en-IN", {

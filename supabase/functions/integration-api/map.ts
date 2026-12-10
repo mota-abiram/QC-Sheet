@@ -93,7 +93,7 @@ export function toClientSummary(input: SummaryInput): ClientSummary {
   const metrics: Metric[] = [
     metric("leads", "Leads", some ? leads : null, {
       target: leadTarget, better: "higher",
-      status: rate(some && leadTarget ? (leads / days.length) * tillYesterday - (leadTarget / inMonth) * tillYesterday : null, "below"),
+      status: rate(some && leadTarget ? leads - (leadTarget / inMonth) * tillYesterday : null, "below"),
     }),
     metric("spend", "Spend", some ? spend : null, {
       unit: "INR", sensitivity: "money", target: budget,
