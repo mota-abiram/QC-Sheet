@@ -3,6 +3,9 @@ project_id = "jppcjdpwcbveptusjhpl"
 [functions.sync-sheet-data]
 verify_jwt = false
 
+[functions.sync-lead-quality]
+verify_jwt = false
+
 [functions.sync-google-ads]
 verify_jwt = false
 
@@ -27,6 +30,9 @@ verify_jwt = false
 [functions.ga4-backfill]
 verify_jwt = false
 
+[functions.ga4-range-summary]
+verify_jwt = false
+
 [functions.send-task-email]
 verify_jwt = false
 
@@ -34,6 +40,9 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.fetch-meta-creatives]
+verify_jwt = false
+
+[functions.client-funds]
 verify_jwt = false
 
 [functions.integration-api]

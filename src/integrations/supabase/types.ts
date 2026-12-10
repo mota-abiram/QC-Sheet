@@ -129,6 +129,8 @@ export type Database = {
           hotstar_spend: number | null
           id: string
           manual_site_visits: number | null
+          positive_percentage: number | null
+          positive_percentage_target: number | null
           meta_budget: number
           meta_budget_percentage: number
           meta_cpl: number
@@ -157,6 +159,8 @@ export type Database = {
           hotstar_spend?: number | null
           id?: string
           manual_site_visits?: number | null
+          positive_percentage?: number | null
+          positive_percentage_target?: number | null
           meta_budget?: number
           meta_budget_percentage?: number
           meta_cpl?: number
@@ -185,6 +189,8 @@ export type Database = {
           hotstar_spend?: number | null
           id?: string
           manual_site_visits?: number | null
+          positive_percentage?: number | null
+          positive_percentage_target?: number | null
           meta_budget?: number
           meta_budget_percentage?: number
           meta_cpl?: number
@@ -252,64 +258,79 @@ export type Database = {
       clients: {
         Row: {
           client_type: string
+          configuration: string | null
           created_at: string
           default_content_targets: Json | null
           display_name: string
           enabled_activities: Json | null
           ga_property_id: string | null
+          gbp_account_id: string | null
+          gbp_location_id: string | null
           google_ads_customer_id: string | null
           google_ads_login_customer_id: string | null
           google_sheets_api_key: string | null
           google_sheets_url: string | null
           id: string
+          location: string | null
           logo_url: string | null
           meta_ad_account_id: string | null
           meta_token_index: number | null
           name: string
           poc: string
           sheet_column_mappings: Json | null
+          spendflow_name: string | null
           updated_at: string
           whatsapp_group_id: string | null
         }
         Insert: {
           client_type?: string
+          configuration?: string | null
           created_at?: string
           default_content_targets?: Json | null
           display_name: string
           enabled_activities?: Json | null
           ga_property_id?: string | null
+          gbp_account_id?: string | null
+          gbp_location_id?: string | null
           google_ads_customer_id?: string | null
           google_ads_login_customer_id?: string | null
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
+          location?: string | null
           logo_url?: string | null
           meta_ad_account_id?: string | null
           meta_token_index?: number | null
           name: string
           poc: string
           sheet_column_mappings?: Json | null
+          spendflow_name?: string | null
           updated_at?: string
           whatsapp_group_id?: string | null
         }
         Update: {
           client_type?: string
+          configuration?: string | null
           created_at?: string
           default_content_targets?: Json | null
           display_name?: string
           enabled_activities?: Json | null
           ga_property_id?: string | null
+          gbp_account_id?: string | null
+          gbp_location_id?: string | null
           google_ads_customer_id?: string | null
           google_ads_login_customer_id?: string | null
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
+          location?: string | null
           logo_url?: string | null
           meta_ad_account_id?: string | null
           meta_token_index?: number | null
           name?: string
           poc?: string
           sheet_column_mappings?: Json | null
+          spendflow_name?: string | null
           updated_at?: string
           whatsapp_group_id?: string | null
         }
@@ -322,13 +343,16 @@ export type Database = {
           created_at: string
           date: string
           google_cpl: number
+          google_positive_leads: number | null
           google_leads: number
           google_spend: number
           id: string
           meta_cpl: number
+          meta_positive_leads: number | null
           meta_leads: number
           meta_spend: number
           month: number
+          positive_leads: number | null
           updated_at: string
           year: number
         }
@@ -338,13 +362,16 @@ export type Database = {
           created_at?: string
           date: string
           google_cpl?: number
+          google_positive_leads?: number | null
           google_leads?: number
           google_spend?: number
           id?: string
           meta_cpl?: number
+          meta_positive_leads?: number | null
           meta_leads?: number
           meta_spend?: number
           month: number
+          positive_leads?: number | null
           updated_at?: string
           year: number
         }
@@ -354,13 +381,16 @@ export type Database = {
           created_at?: string
           date?: string
           google_cpl?: number
+          google_positive_leads?: number | null
           google_leads?: number
           google_spend?: number
           id?: string
           meta_cpl?: number
+          meta_positive_leads?: number | null
           meta_leads?: number
           meta_spend?: number
           month?: number
+          positive_leads?: number | null
           updated_at?: string
           year?: number
         }
@@ -835,6 +865,8 @@ export type Database = {
           leads_target: number | null
           month: number
           notes: string | null
+          positive_leads_google: number | null
+          positive_leads_meta: number | null
           quality_percent_actual: number | null
           scope_vs_deliverable_actual: number | null
           seo_overview: number | null
@@ -865,6 +897,8 @@ export type Database = {
           leads_target?: number | null
           month: number
           notes?: string | null
+          positive_leads_google?: number | null
+          positive_leads_meta?: number | null
           quality_percent_actual?: number | null
           scope_vs_deliverable_actual?: number | null
           seo_overview?: number | null
@@ -895,6 +929,8 @@ export type Database = {
           leads_target?: number | null
           month?: number
           notes?: string | null
+          positive_leads_google?: number | null
+          positive_leads_meta?: number | null
           quality_percent_actual?: number | null
           scope_vs_deliverable_actual?: number | null
           seo_overview?: number | null
@@ -915,6 +951,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      carry_forward_client_scopes: {
+        Args: {
+          p_client_id?: string | null
+          p_month?: number | null
+          p_year?: number | null
+        }
+        Returns: number
+      }
       has_client_access: {
         Args: { _client_id: string; _user_id: string }
         Returns: boolean

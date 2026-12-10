@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { DashboardPageSkeleton } from "@/components/ui/skeleton";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { MetricCardSkeletonGrid } from "@/components/dashboard/MetricCardSkeleton";
 import { useParams, useNavigate } from "react-router-dom";
 import { useClientData } from "@/hooks/useClientData";
@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ClientHeader } from "@/components/dashboard/ClientHeader";
 import { MetricsOverview } from "@/components/dashboard/MetricsOverview";
+import { ClientHero } from "@/components/dashboard/ClientHero";
 import { PerformanceTable } from "@/components/dashboard/PerformanceTable";
 import { PlatformBreakdown } from "@/components/dashboard/PlatformBreakdown";
 import { DynamicMarketingActivities } from "@/components/dashboard/DynamicMarketingActivities";
@@ -23,11 +24,12 @@ import { MonthSelector } from "@/components/dashboard/MonthSelector";
 import { EditScopeDialog } from "@/components/dashboard/EditScopeDialog";
 import { DownloadReportButton } from "@/components/dashboard/DownloadReportButton";
 import { Logo } from "@/components/Logo";
+import { AdFundsCard } from "@/components/dashboard/AdFundsCard";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar, ClipboardList, Building2, Wallet, RefreshCw } from "lucide-react";
+import { Calendar, ClipboardList, Settings, Wallet, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 
 const Dashboard = () => {
@@ -162,6 +164,17 @@ const Dashboard = () => {
         }
       }
 
+      // Lead quality (Positive ratings) from the client's lead tabs, when configured
+      if (hasSheet) {
+        const { data, error } = await supabase.functions.invoke('sync-lead-quality', {
+          body: { clientId: client.id, startDate, endDate }
+        });
+        if (error || data?.success === false) {
+          console.error('Lead quality sync error:', error || data);
+          failures.push('Lead quality');
+        }
+      }
+
       await refetchRef.current();
 
       if (manual) {
@@ -184,7 +197,11 @@ const Dashboard = () => {
 
   // Early returns after all hooks
   if (clientsLoading) {
-    return <DashboardPageSkeleton />;
+    return (
+      <div className="min-h-screen app-bg flex items-center justify-center">
+        <LoadingSpinner text="Loading client data..." size="lg" />
+      </div>
+    );
   }
   
   if (!client) {
@@ -286,20 +303,14 @@ const Dashboard = () => {
         onSave={handleSaveClient}
       />
       
-      <div className="max-w-7xl mx-auto py-8 space-y-6 px-4 sm:px-6">
-        {/* Editorial Client Banner */}
-        <div className="bg-white rounded-card border border-hairline p-6 shadow-level1 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-gold" />
-              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
-                Client Quality Check
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
-              {client.displayName}
-            </h1>
-            <div className="pt-1">
+      <div className="container mx-auto py-6 space-y-6 px-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-5">
+            <Logo size="sm" />
+            <div className="border-l border-foreground/10 pl-5">
+            <h1 className="text-3xl font-extrabold mb-2">{client.displayName}</h1>
+            <p className="text-muted-foreground">Quality Check</p>
+            <div className="mt-2">
               <SyncStatusBar
                 clientId={client.id}
                 config={{
@@ -310,36 +321,29 @@ const Dashboard = () => {
                 }}
               />
             </div>
+            </div>
           </div>
-
-          {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="outline"
-              size="sm"
               onClick={() => navigate(`/pod-management?tab=daily-meetings&clientId=${client.id}`)}
-              className="font-semibold text-xs h-9 px-4 rounded-full"
             >
-              <ClipboardList className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
+              <ClipboardList className="h-4 w-4 mr-2" />
               Daily Meetings
             </Button>
             <Button
               variant="outline"
-              size="sm"
               onClick={() => navigate(`/pod-management?tab=weekly-meetings&clientId=${client.id}`)}
-              className="font-semibold text-xs h-9 px-4 rounded-full"
             >
-              <Calendar className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
+              <Calendar className="h-4 w-4 mr-2" />
               Weekly Meetings
             </Button>
             {(isAdmin() || isPodManager()) && (
               <Button
                 variant="outline"
-                size="sm"
                 onClick={() => setEditDialogOpen(true)}
-                className="font-semibold text-xs h-9 px-4 rounded-full"
               >
-                <Building2 className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
+                <Settings className="h-4 w-4 mr-2" />
                 Edit Client
               </Button>
             )}
@@ -353,31 +357,36 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <Tabs defaultValue="performance" className="space-y-6">
-          <div className="flex items-center justify-between flex-wrap gap-4 border-b border-hairline pb-4">
-            <TabsList className="h-11">
-              <TabsTrigger value="performance">Performance</TabsTrigger>
-              <TabsTrigger value="marketing">Marketing</TabsTrigger>
-              <TabsTrigger value="seo">SEO / GA4</TabsTrigger>
-            </TabsList>
-          </div>
+        <Tabs defaultValue="performance"className="space-y-6">
+          <TabsList>
+            <TabsTrigger value="performance">Performance</TabsTrigger>
+            <TabsTrigger value="marketing">Marketing</TabsTrigger>
+            <TabsTrigger value="seo">SEO / GA4</TabsTrigger>
+          </TabsList>
 
-          <TabsContent value="performance" className="space-y-6 mt-0">
+          <TabsContent value="performance" className="space-y-6">
+        {(client.clientType !== 'social_media' || hasPaidDataSource) && (
+          <AdFundsCard
+            client={client}
+            // QC's own spend fills gaps in SpendFlow's sync, but only for the
+            // current month: the funds card always shows today's position.
+            qcSpend={
+              scope && selectedMonth === new Date().getMonth() + 1 && selectedYear === new Date().getFullYear()
+                ? { rows: dailyPerformance, googleBudget: scope.googleBudget, metaBudget: scope.metaBudget, month: selectedMonth, year: selectedYear }
+                : undefined
+            }
+          />
+        )}
+
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <MonthSelector
             month={selectedMonth}
             year={selectedYear}
             onMonthChange={handleMonthChange}
           />
-          <div className="flex items-center gap-2.5">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => syncMonthData(true)}
-              disabled={isSyncing}
-              className="h-9 px-4 rounded-full font-semibold"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isSyncing ? 'animate-spin text-gold' : 'text-neutralx-secondary'}`} />
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => syncMonthData(true)} disabled={isSyncing}>
+              <RefreshCw className={`h-4 w-4 mr-2 ${isSyncing ? 'animate-spin' : ''}`} />
               {isSyncing ? 'Syncing…' : 'Sync Data'}
             </Button>
             {scope && (
@@ -416,6 +425,15 @@ const Dashboard = () => {
               <>
                 <MetricsOverview client={clientWithMonthlyData} metrics={metrics} selectedMonth={selectedMonth} selectedYear={selectedYear} onUpdateScope={updateScope} />
 
+                <ClientHero
+                  client={client}
+                  dailyPerformance={dailyPerformance}
+                  dailyBudget={scope.dailyBudget}
+                  amountSpent={metrics.amountSpent}
+                  selectedMonth={selectedMonth}
+                  selectedYear={selectedYear}
+                />
+
                 <PlatformBreakdown client={clientWithMonthlyData} metrics={metrics} />
 
                 <PerformanceCharts
@@ -441,66 +459,17 @@ const Dashboard = () => {
               year={selectedYear}
               onMonthChange={handleMonthChange}
             />
-            {client.clientType !== 'performance' && (
-              <div className="space-y-6">
-                <div>
-                  <h2 className="text-2xl font-bold mb-4">Marketing Activities</h2>
-                  {clientActivityTypes.length > 0 ? (
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                      {clientActivityTypes.map((cat) => {
-                        const totals = getActivityTotals();
-                        // "Social Media Creatives" is auto-fetched from the connected
-                        // Meta ad account instead of manually entered, when one is set.
-                        const isAutoCreatives = cat.activityType?.name === 'social_media_creatives'
-                          && !!client.metaAdAccountId;
-                        const produced = isAutoCreatives
-                          ? (metaCreativesCount ?? 0)
-                          : (totals[cat.activityTypeId] || 0);
-                        const target = cat.targetCount;
-                        const percentage = target > 0 ? (produced / target) * 100 : 0;
-                        return (
-                          <div key={cat.id} className="bg-card rounded-lg p-4 border">
-                            <p className="text-sm text-muted-foreground">
-                              {cat.activityType?.displayName}
-                              {isAutoCreatives && (
-                                <span className="ml-1 text-[10px] uppercase tracking-wide text-primary/70">
-                                  · from Meta
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-2xl font-bold">
-                              {isAutoCreatives && metaCreativesCount === null ? (
-                                <span className="text-muted-foreground text-base">Loading…</span>
-                              ) : (
-                                <>
-                                  <span className={percentage >= 100 ? "text-green-500" : percentage >= 70 ? "text-amber-500" : "text-red-500"}>
-                                    {produced}
-                                  </span>
-                                  <span className="text-muted-foreground">/{target}</span>
-                                </>
-                              )}
-                            </p>
-                            <p className="text-xs text-muted-foreground">{percentage.toFixed(0)}% complete</p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground mb-4">No activities configured for this client.</p>
-                  )}
-                </div>
-
-                
-              </div>
-            )}
             <DynamicMarketingActivities
-    clientActivityTypes={clientActivityTypes}
-    entries={entries}
-    onUpdateMonthly={updateMonthlyEntry}
-    canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
-  />
-
-</TabsContent>
+              clientActivityTypes={clientActivityTypes}
+              entries={entries}
+              onUpdateMonthly={updateMonthlyEntry}
+              canEdit={isAdmin() || isAccountManager() || isTeamLead() || isPodManager()}
+              selectedMonth={selectedMonth}
+              selectedYear={selectedYear}
+              metaCreativesCount={metaCreativesCount}
+              hasMetaAccount={!!client.metaAdAccountId}
+            />
+          </TabsContent>
           <TabsContent value="seo">
             <SeoAnalyticsTab
               clientId={client.id}

@@ -1,24 +1,24 @@
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ChevronDown, Save, Calendar, TrendingUp, Target, BarChart3, Download, Search, LineChart, FileText, AlertTriangle, CheckCircle, AlertCircle, Info, Table, ExternalLink, Users } from "lucide-react";
+import { ChevronDown, Save, Calendar, Download, Search, FileText, AlertTriangle, CheckCircle, AlertCircle, Info, ExternalLink, Users } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useWeeklyMeetings, WeeklyMeeting, getWeeksInMonth, calculateWeeklyTarget, formatDateLocal } from "@/hooks/useWeeklyMeetings";
+import { useWeeklyMeetings, WeeklyMeeting, getWeeksInMonth, weekShareOfTarget, formatDateLocal } from "@/hooks/useWeeklyMeetings";
 import { supabase } from "@/integrations/supabase/client";
 import { getDaysInMonth } from "date-fns";
 import { toast } from "sonner";
-import { LineChart as RechartsLineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
+import { ComposedChart, Bar, Line, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 import { Pod, PodClient } from '@/hooks/usePods';
+import { MonthlyComparison } from "./MonthlyComparison";
+import { cn } from "@/lib/utils";
 
 interface Client {
   id: string;
@@ -36,7 +36,6 @@ interface WeeklyMeetingSectionProps {
   onClientChange?: (clientId: string) => void;
   onPodChange?: (podId: string) => void;
   sharedPodId?: string;
-  sharedClientId?: string;
 }
 
 interface ActivityDeliverable {
@@ -58,9 +57,14 @@ interface MonthlyScope {
   target: number;
   siteVisitTarget: number;
   costPerSiteVisitTarget: number;
+  budget: number;
+  cplTarget: number;
+  positiveTarget: number;
 }
 
-export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClients, preSelectedClientId, readOnly = false, onClientChange, onPodChange, sharedPodId, sharedClientId }: WeeklyMeetingSectionProps) => {
+const EMPTY_SCOPE: MonthlyScope = { target: 0, siteVisitTarget: 0, costPerSiteVisitTarget: 0, budget: 0, cplTarget: 0, positiveTarget: 0 };
+
+export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClients, preSelectedClientId, readOnly = false, onClientChange, onPodChange, sharedPodId }: WeeklyMeetingSectionProps) => {
   const navigate = useNavigate();
   const currentDate = new Date();
   const [selectedPodId, setSelectedPodId] = useState<string>(sharedPodId || "");
@@ -78,20 +82,20 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
   const [compareYear, setCompareYear] = useState<number | null>(null);
   const [compareViewMode, setCompareViewMode] = useState<"graph" | "data">("graph");
   const [alertsExpanded, setAlertsExpanded] = useState(true);
-  const [monthlyScope, setMonthlyScope] = useState<MonthlyScope>({ target: 0, siteVisitTarget: 0, costPerSiteVisitTarget: 0 });
+  const [trendMetric, setTrendMetric] = useState<string>("leads");
+  const [monthlyScope, setMonthlyScope] = useState<MonthlyScope>(EMPTY_SCOPE);
+  const [activeTab, setActiveTab] = useState("weekly");
   const [podFilteredClients, setPodFilteredClients] = useState<Client[]>(clients);
 
   // Handle POD selection - filter clients based on selected POD
   useEffect(() => {
-    let cancelled = false;
     const filterClientsByPod = async () => {
       if (!selectedPodId) {
-        if (!cancelled) setPodFilteredClients(clients);
+        setPodFilteredClients(clients);
         return;
       }
 
       const podClientsList = await fetchPodClients(selectedPodId);
-      if (cancelled) return;
       const podClientIds = podClientsList.map(pc => pc.client_id);
       setPodFilteredClients(clients.filter(c => podClientIds.includes(c.id)));
       
@@ -102,10 +106,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     };
 
     filterClientsByPod();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedPodId, clients, fetchPodClients]);
+  }, [selectedPodId, clients, fetchPodClients, selectedClientId]);
 
   useEffect(() => {
     if (preSelectedClientId) {
@@ -120,24 +121,14 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     }
   }, [sharedPodId]);
 
+  // Notify parent of changes
   useEffect(() => {
-    if (sharedClientId !== undefined && sharedClientId !== selectedClientId) {
-      setSelectedClientId(sharedClientId);
-    }
-  }, [sharedClientId]);
-
-  // Notify parent of changes only when actually changed
-  useEffect(() => {
-    if (selectedClientId && selectedClientId !== sharedClientId) {
-      onClientChange?.(selectedClientId);
-    }
-  }, [selectedClientId, sharedClientId, onClientChange]);
+    onClientChange?.(selectedClientId);
+  }, [selectedClientId]);
 
   useEffect(() => {
-    if (selectedPodId && selectedPodId !== sharedPodId) {
-      onPodChange?.(selectedPodId);
-    }
-  }, [selectedPodId, sharedPodId, onPodChange]);
+    onPodChange?.(selectedPodId);
+  }, [selectedPodId]);
 
   const { meetings, loading, upsertMeeting, getWeeksInMonth: getWeeks } = useWeeklyMeetings(
     selectedClientId,
@@ -179,7 +170,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
       
       const { data } = await supabase
         .from("client_scopes")
-        .select("target, site_visit_target, cost_per_site_visit_target")
+        .select("target, site_visit_target, cost_per_site_visit_target, total_scope, average_cpl, positive_percentage_target")
         .eq("client_id", selectedClientId)
         .eq("month", selectedMonth)
         .eq("year", selectedYear)
@@ -190,9 +181,12 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
           target: data.target || 0,
           siteVisitTarget: data.site_visit_target || 0,
           costPerSiteVisitTarget: data.cost_per_site_visit_target || 0,
+          budget: data.total_scope || 0,
+          cplTarget: data.average_cpl || 0,
+          positiveTarget: data.positive_percentage_target || 0,
         });
       } else {
-        setMonthlyScope({ target: 0, siteVisitTarget: 0, costPerSiteVisitTarget: 0 });
+        setMonthlyScope(EMPTY_SCOPE);
       }
     };
 
@@ -269,11 +263,15 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
         if (perfData && perfData.length > 0) {
           const totalSpend = perfData.reduce((sum, d) => sum + Number(d.google_spend || 0) + Number(d.meta_spend || 0), 0);
           const totalLeads = perfData.reduce((sum, d) => sum + Number(d.google_leads || 0) + Number(d.meta_leads || 0), 0);
-          
+          const metaLeads = perfData.reduce((sum, d) => sum + Number(d.meta_leads || 0), 0);
+          const googleLeads = perfData.reduce((sum, d) => sum + Number(d.google_leads || 0), 0);
+
           calculated[week.weekNumber] = {
             cpl: totalLeads > 0 ? totalSpend / totalLeads : null,
             totalSpend,
             totalLeads,
+            metaLeads,
+            googleLeads,
           };
         } else {
           calculated[week.weekNumber] = { cpl: null, totalSpend: 0, totalLeads: 0 };
@@ -295,7 +293,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
           activityTypeId,
           name: target.name,
           monthlyTarget: target.monthlyTarget,
-          weeklyTarget: calculateWeeklyTarget(target.monthlyTarget, selectedMonth, selectedYear),
+          weeklyTarget: weekShareOfTarget(target.monthlyTarget, week, selectedMonth, selectedYear),
           delivered: deliveredByActivity[activityTypeId] || 0,
         }));
       }
@@ -369,17 +367,13 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     return value === null || value === undefined ? "" : String(value);
   };
 
-  // Calculate weekly targets from monthly scope
-  const getWeeklyTargets = () => {
-    const daysInMonth = getDaysInMonth(new Date(selectedYear, selectedMonth - 1));
-    return {
-      leadsTarget: Math.round((monthlyScope.target / daysInMonth) * 7),
-      siteVisitTarget: Math.round((monthlyScope.siteVisitTarget / daysInMonth) * 7),
-      costPerSiteVisitTarget: monthlyScope.costPerSiteVisitTarget,
-    };
-  };
-
-  const weeklyTargets = getWeeklyTargets();
+  // A week's targets: the monthly scope split by the days the week covers,
+  // so a short final week gets a short-week target.
+  const targetsFor = (week: { startDate: Date; endDate: Date; weekNumber: number; label: string }) => ({
+    leadsTarget: weekShareOfTarget(monthlyScope.target, week, selectedMonth, selectedYear),
+    siteVisitTarget: weekShareOfTarget(monthlyScope.siteVisitTarget, week, selectedMonth, selectedYear),
+    costPerSiteVisitTarget: monthlyScope.costPerSiteVisitTarget,
+  });
 
   const getScopeVsDeliverableStats = () => {
     let totalTarget = 0;
@@ -409,13 +403,13 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
       const weekDeliverables = weeklyDeliverables[week.weekNumber] || [];
 
       // Check leads achieved vs target
-      if (weekCalc?.totalLeads !== undefined && weeklyTargets.leadsTarget > 0) {
-        const percentage = (weekCalc.totalLeads / weeklyTargets.leadsTarget) * 100;
+      if (weekCalc?.totalLeads !== undefined && targetsFor(week).leadsTarget > 0) {
+        const percentage = (weekCalc.totalLeads / targetsFor(week).leadsTarget) * 100;
         if (percentage < 70) {
           alerts.push({
             weekNumber: week.weekNumber,
             type: "error",
-            message: `Leads at ${percentage.toFixed(0)}% of target (${weekCalc.totalLeads}/${weeklyTargets.leadsTarget})`,
+            message: `Leads at ${percentage.toFixed(0)}% of target (${weekCalc.totalLeads}/${targetsFor(week).leadsTarget})`,
             metric: "Leads",
           });
         }
@@ -449,30 +443,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     });
 
     return alerts;
-  }, [weeks, meetings, calculatedMetrics, weeklyDeliverables, weeklyTargets, monthlyScope]);
-
-  const getChartData = () => {
-    return weeks.map(week => {
-      const meeting = getMeetingForWeek(week.weekNumber);
-      const weekCalc = calculatedMetrics[week.weekNumber];
-      const compareMeeting = compareMeetings?.find(m => m.weekNumber === week.weekNumber);
-      
-      return {
-        name: `W${week.weekNumber}`,
-        leadsTarget: weeklyTargets.leadsTarget,
-        leadsAchieved: weekCalc?.totalLeads ?? meeting?.leadsAchieved ?? null,
-        siteVisits: meeting?.siteVisitsActual ?? null,
-        cplCalculated: weekCalc?.cpl ?? null,
-        costPerSiteVisit: meeting?.costPerSiteVisitActual ?? null,
-        seoOverview: meeting?.seoOverview ?? null,
-        engagementRate: meeting?.engagementRate ?? null,
-        cpm: meeting?.cpm ?? null,
-        // Compare data
-        leadsAchievedCompare: compareMeeting?.leadsAchieved ?? null,
-        cplCompare: null, // Would need separate calculation
-      };
-    });
-  };
+  }, [weeks, meetings, calculatedMetrics, weeklyDeliverables, monthlyScope]);
 
   const months = [
     { value: 1, label: "January" },
@@ -491,7 +462,6 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
 
   const years = [2024, 2025, 2026, 2027];
   const daysInMonth = getDaysInMonth(new Date(selectedYear, selectedMonth - 1));
-  const chartData = getChartData();
   const scopeStats = getScopeVsDeliverableStats();
 
   const exportToCSV = () => {
@@ -509,7 +479,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
       return [
         `Week ${week.weekNumber}`,
         `${week.startDate.getDate()}-${week.endDate.getDate()} ${week.startDate.toLocaleDateString('en-US', { month: 'short' })}`,
-        weeklyTargets.leadsTarget,
+        targetsFor(week).leadsTarget,
         weekCalc?.totalLeads ?? meeting?.leadsAchieved ?? "",
         meeting?.siteVisitsActual ?? "",
         weekCalc?.cpl?.toFixed(2) ?? "",
@@ -616,7 +586,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
         const weekCalc = calculatedMetrics[week.weekNumber];
         return [
           `Week ${week.weekNumber}`,
-          weeklyTargets.leadsTarget,
+          targetsFor(week).leadsTarget,
           weekCalc?.totalLeads ?? "-",
           meeting?.siteVisitsActual ?? "-",
           weekCalc?.cpl?.toFixed(2) ?? "-",
@@ -658,53 +628,317 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
     }
   };
 
+  const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+  const monthName = months.find((m) => m.value === selectedMonth)?.label ?? "";
+  const clientLabel = clients.find((c) => c.id === selectedClientId)?.display_name;
+  const pctTone = (pct: number) => (pct >= 100 ? "success" : pct >= 70 ? "warning" : "destructive");
+  const PILL: Record<string, string> = {
+    success: "bg-success/10 text-success",
+    warning: "bg-warning/15 text-warning",
+    destructive: "bg-destructive/10 text-destructive",
+    default: "bg-foreground/5 text-muted-foreground",
+  };
+  const BAR: Record<string, string> = {
+    success: "bg-success",
+    warning: "bg-warning",
+    destructive: "bg-destructive",
+    default: "bg-primary",
+  };
+  const labelCls = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
+  const thCls = "px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap";
+  const tabTrigger =
+    "-mb-px rounded-none border-b-2 border-transparent bg-transparent px-0 pb-2.5 pt-0 text-sm font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-none";
+
+  const Progress = ({ value, tone }: { value: number; tone: string }) => (
+    <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+      <div className={cn("h-full rounded-full", BAR[tone])} style={{ width: `${Math.min(100, value)}%` }} />
+    </div>
+  );
+
+  const RoleChip = ({ role }: { role: "pm" | "am" }) => (
+    <span
+      className={cn(
+        "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+        role === "pm" ? "bg-[#1a73e8]/10 text-[#1a73e8]" : "bg-[#c13584]/10 text-[#c13584]",
+      )}
+    >
+      {role === "pm" ? "Performance marketer" : "Account manager"}
+    </span>
+  );
+
+  // A labelled number input. A render function rather than a component so
+  // the input isn't remounted (and doesn't lose focus) on every keystroke.
+  const numberField = (f: {
+    id: string;
+    label: string;
+    value: string;
+    onChange: (v: string) => void;
+    help?: string;
+    prefix?: string;
+    suffix?: string;
+    step?: string;
+  }) => (
+    <div key={f.id} className="space-y-1.5">
+      <Label htmlFor={f.id} className="text-xs font-medium text-muted-foreground">
+        {f.label}
+      </Label>
+      <div className="relative">
+        {f.prefix && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">{f.prefix}</span>}
+        <Input
+          id={f.id}
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step={f.step}
+          value={f.value}
+          onChange={(e) => f.onChange(e.target.value)}
+          onWheel={(e) => e.currentTarget.blur()}
+          placeholder="—"
+          className={cn("h-10 font-semibold tabular-nums", f.prefix && "pl-7", f.suffix && "pr-8")}
+          aria-describedby={f.help ? `${f.id}-help` : undefined}
+        />
+        {f.suffix && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">{f.suffix}</span>}
+      </div>
+      {f.help && (
+        <p id={`${f.id}-help`} className="text-xs text-muted-foreground">
+          {f.help}
+        </p>
+      )}
+    </div>
+  );
+
+  // Month roll-ups (same rules as before: sums for counts, spend ÷ leads for CPL, mean of entered weeks for rates)
+  const totalLeads = Object.values(calculatedMetrics).reduce((sum, w) => sum + (w.totalLeads || 0), 0);
+  const totalSpend = Object.values(calculatedMetrics).reduce((sum, w) => sum + (w.totalSpend || 0), 0);
+  const avgCpl = totalLeads > 0 ? totalSpend / totalLeads : 0;
+  const entered = (key: keyof WeeklyMeeting) =>
+    weeks.map((w) => getMeetingForWeek(w.weekNumber)?.[key] as number | null | undefined).filter((v): v is number => !!v);
+  const mean = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0);
+  const totalSiteVisits = entered("siteVisitsActual").reduce((a, b) => a + b, 0);
+  // Cost per site visit: spend in the weeks that have site visits entered, ÷ those visits
+  const svSpend = weeks.reduce(
+    (sum, w) => sum + ((getMeetingForWeek(w.weekNumber)?.siteVisitsActual ?? 0) > 0 ? calculatedMetrics[w.weekNumber]?.totalSpend || 0 : 0),
+    0,
+  );
+  const costPerSv = totalSiteVisits > 0 && svSpend > 0 ? svSpend / totalSiteVisits : 0;
+  // Lead quality: leads-weighted across the weeks it was entered for
+  const quality = weeks.reduce(
+    (acc, w) => {
+      const q = getMeetingForWeek(w.weekNumber)?.qualityPercentActual;
+      const l = calculatedMetrics[w.weekNumber]?.totalLeads || 0;
+      return q !== null && q !== undefined && l > 0 ? { pos: acc.pos + (q * l) / 100, leads: acc.leads + l } : acc;
+    },
+    { pos: 0, leads: 0 },
+  );
+  const leadQuality = quality.leads > 0 ? (quality.pos / quality.leads) * 100 : null;
+  const savedWeeks = weeks.filter((w) => getMeetingForWeek(w.weekNumber)).length;
+  const avgSeo = mean(entered("seoOverview"));
+  const avgEngagement = mean(entered("engagementRate"));
+  const avgCpm = mean(entered("cpm"));
+  // Where the month says we should be today (100% for past months)
+  const nowD = new Date();
+  const isCurrentMonth = nowD.getMonth() + 1 === selectedMonth && nowD.getFullYear() === selectedYear;
+  const expectedPct = isCurrentMonth ? (Math.max(0, nowD.getDate() - 1) / daysInMonth) * 100 : 100;
+  const paceTone = (pct: number) =>
+    expectedPct <= 0 ? "default" : pct >= expectedPct ? "success" : pct >= expectedPct * 0.7 ? "warning" : "destructive";
+  const leadsPct = monthlyScope.target > 0 ? (totalLeads / monthlyScope.target) * 100 : 0;
+  const svPct = monthlyScope.siteVisitTarget > 0 ? (totalSiteVisits / monthlyScope.siteVisitTarget) * 100 : 0;
+  const spendPct = monthlyScope.budget > 0 ? (totalSpend / monthlyScope.budget) * 100 : 0;
+  const isFutureMonth = selectedYear > nowD.getFullYear() || (selectedYear === nowD.getFullYear() && selectedMonth > nowD.getMonth() + 1);
+  const daysElapsed = isCurrentMonth ? Math.max(0, nowD.getDate() - 1) : isFutureMonth ? 0 : daysInMonth;
+  const daysLeft = daysInMonth - daysElapsed;
+  // Status of a count goal (leads, site visits) given the share of the month gone
+  const goalStatus = (pct: number): { label: string; tone: "success" | "warning" | "destructive" | "default" } => {
+    if (pct >= 100) return { label: "Target met", tone: "success" };
+    if (isFutureMonth) return { label: "Not started", tone: "default" };
+    if (!isCurrentMonth) return { label: "Missed", tone: "destructive" };
+    if (expectedPct <= 0) return { label: "Just started", tone: "default" };
+    return pct >= expectedPct
+      ? { label: "On pace", tone: "success" }
+      : pct >= expectedPct * 0.7
+        ? { label: "Slightly behind", tone: "warning" }
+        : { label: "Behind", tone: "destructive" };
+  };
+  // "Need N more · ~M a day", or how it ended for a past month
+  const goalFooter = (actual: number, target: number) => {
+    const gap = Math.max(0, Math.ceil(target - actual));
+    if (gap === 0) return `${Math.round(actual - target).toLocaleString("en-IN")} over target`;
+    if (!isCurrentMonth && !isFutureMonth) return `Short by ${gap.toLocaleString("en-IN")}`;
+    return daysLeft > 0 ? `Need ${gap.toLocaleString("en-IN")} more · ~${Math.ceil(gap / daysLeft)} a day` : `Need ${gap.toLocaleString("en-IN")} more`;
+  };
+  // Activities are judged against the share of the month gone in the current month
+  const activityTone = (pct: number) =>
+    pct >= 100 ? "success" : isCurrentMonth ? (pct >= expectedPct ? "success" : pct >= expectedPct * 0.7 ? "warning" : "destructive") : pctTone(pct);
+  const openWeek = (weekNumber: number) => {
+    setActiveTab("weekly");
+    setExpandedWeeks((prev) => (prev.includes(weekNumber) ? prev : [...prev, weekNumber]));
+  };
+
+  // Activities across all weeks, for the scope grid and the monthly table
+  const activityList: { id: string; name: string; monthlyTarget: number; delivered: number }[] = [];
+  Object.values(weeklyDeliverables).forEach((weekDels) =>
+    weekDels.forEach((d) => {
+      const found = activityList.find((a) => a.id === d.activityTypeId);
+      if (found) found.delivered += d.delivered;
+      else activityList.push({ id: d.activityTypeId, name: d.name, monthlyTarget: d.monthlyTarget, delivered: d.delivered });
+    }),
+  );
+
+  const alertCounts = getWeeklyAlerts.reduce(
+    (c, a) => ({ ...c, [a.type]: (c[a.type] ?? 0) + 1 }),
+    {} as Record<string, number>,
+  );
+
+  // ---- Trends: one row per week with every metric and its target ----
+  type TrendKey = "leads" | "spend" | "siteVisits" | "cpl" | "costPerSv" | "cpm" | "quality" | "seo" | "engagement";
+  const count = (v: number) => Math.round(v).toLocaleString("en-IN");
+  const TREND_METRICS: {
+    key: TrendKey;
+    label: string;
+    group: "Volume" | "Cost" | "Quality & content";
+    fmt: (v: number) => string;
+    better: "up" | "down" | null;
+    kind: "bar" | "line";
+    month: number | null;
+    monthLabel: string;
+    help: string;
+  }[] = [
+    { key: "leads", label: "Leads", group: "Volume", fmt: count, better: "up", kind: "bar", month: totalLeads, monthLabel: "Month to date", help: "Google + Meta leads from daily performance" },
+    { key: "spend", label: "Spend", group: "Volume", fmt: inr, better: null, kind: "bar", month: totalSpend, monthLabel: "Month to date", help: "Google + Meta spend; the target is the budget's share for the week" },
+    { key: "siteVisits", label: "Site visits", group: "Volume", fmt: count, better: "up", kind: "bar", month: totalSiteVisits, monthLabel: "Month to date", help: "Entered in each week's meeting" },
+    { key: "cpl", label: "Cost per lead", group: "Cost", fmt: inr, better: "down", kind: "line", month: avgCpl || null, monthLabel: "Month", help: "Spend ÷ leads" },
+    { key: "costPerSv", label: "Cost per site visit", group: "Cost", fmt: inr, better: "down", kind: "line", month: costPerSv || null, monthLabel: "Month", help: "Spend ÷ site visits" },
+    { key: "cpm", label: "CPM", group: "Cost", fmt: inr, better: "down", kind: "line", month: avgCpm || null, monthLabel: "Average", help: "Cost per 1,000 impressions" },
+    { key: "quality", label: "Lead quality", group: "Quality & content", fmt: (v) => `${v.toFixed(1)}%`, better: "up", kind: "line", month: leadQuality, monthLabel: "Month", help: "Positive leads ÷ leads" },
+    { key: "seo", label: "SEO overview", group: "Quality & content", fmt: (v) => v.toFixed(1), better: "up", kind: "line", month: avgSeo || null, monthLabel: "Average", help: "Score out of 100" },
+    { key: "engagement", label: "Engagement rate", group: "Quality & content", fmt: (v) => `${v.toFixed(2)}%`, better: "up", kind: "line", month: avgEngagement || null, monthLabel: "Average", help: "Social engagement" },
+  ];
+  const trendRows = weeks.map((w) => {
+    const m = getMeetingForWeek(w.weekNumber);
+    const c = calculatedMetrics[w.weekNumber];
+    const t = targetsFor(w);
+    const started = w.startDate <= nowD;
+    const spend = started && c ? c.totalSpend || 0 : null;
+    const sv = m?.siteVisitsActual ?? null;
+    const v: Record<TrendKey, number | null> = {
+      leads: started && c ? c.totalLeads ?? 0 : null,
+      spend,
+      siteVisits: sv,
+      cpl: c?.cpl ?? null,
+      costPerSv: sv && spend ? spend / sv : null,
+      cpm: m?.cpm ?? null,
+      quality: m?.qualityPercentActual ?? null,
+      seo: m?.seoOverview ?? null,
+      engagement: m?.engagementRate ?? null,
+    };
+    const target: Partial<Record<TrendKey, number | null>> = {
+      leads: t.leadsTarget || null,
+      siteVisits: t.siteVisitTarget || null,
+      spend: monthlyScope.budget ? weekShareOfTarget(monthlyScope.budget, w, selectedMonth, selectedYear) : null,
+      cpl: monthlyScope.cplTarget || null,
+      costPerSv: monthlyScope.costPerSiteVisitTarget || null,
+      quality: monthlyScope.positiveTarget || null,
+    };
+    return { week: w, name: `W${w.weekNumber}`, started, v, target };
+  });
+  const trend = TREND_METRICS.find((m) => m.key === trendMetric) ?? TREND_METRICS[0];
+  // Latest entered week, the one before it, and the change between them
+  const trendSummary = (key: TrendKey) => {
+    const pts = trendRows.filter((r) => r.v[key] !== null);
+    const last = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    const change = last && prev && prev.v[key] ? ((last.v[key]! - prev.v[key]!) / prev.v[key]!) * 100 : null;
+    return { last, prev, change, n: pts.length };
+  };
+  // Good or bad depends on the metric: lower is better for costs
+  const changeTone = (change: number | null, better: "up" | "down" | null) =>
+    change === null || better === null || Math.abs(change) < 0.5
+      ? "default"
+      : (change > 0) === (better === "up")
+        ? "success"
+        : "destructive";
+  const sparkline = (key: TrendKey, active: boolean) => {
+    const vals = trendRows.map((r) => r.v[key]);
+    const nums = vals.filter((x): x is number => x !== null);
+    if (nums.length === 0) return <div className="h-7 w-24" aria-hidden="true" />;
+    const lo = Math.min(...nums);
+    const hi = Math.max(...nums);
+    const W = 96;
+    const H = 28;
+    const x = (i: number) => (vals.length === 1 ? W / 2 : 3 + (i * (W - 6)) / (vals.length - 1));
+    const y = (v: number) => (hi === lo ? H / 2 : H - 4 - ((v - lo) / (hi - lo)) * (H - 8));
+    // Split at gaps so missing weeks aren't bridged
+    const segs: string[] = [];
+    let cur: string[] = [];
+    vals.forEach((v, i) => {
+      if (v === null) {
+        if (cur.length) segs.push(cur.join(" "));
+        cur = [];
+      } else cur.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+    });
+    if (cur.length) segs.push(cur.join(" "));
+    const lastI = vals.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0).pop()!;
+    const color = active ? "#b7790b" : "hsl(var(--muted-foreground))";
+    return (
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="shrink-0" aria-hidden="true">
+        {segs.map((pts, i) => (
+          <polyline key={i} points={pts} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+        <circle cx={x(lastI)} cy={y(vals[lastI]!)} r={3} fill={color} stroke="hsl(var(--card))" strokeWidth={1.5} />
+      </svg>
+    );
+  };
+
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-5 w-5 text-primary" />
-            <CardTitle>Weekly Meetings</CardTitle>
-            {readOnly && <Badge variant="secondary">View Only</Badge>}
+    <div className="space-y-5">
+      {/* Header + filters */}
+      <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Weekly meetings">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-lg font-semibold">
+              Weekly meetings
+              {readOnly && (
+                <span className="rounded-full bg-foreground/5 px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">View only</span>
+              )}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {clientLabel ? `${clientLabel} · ` : ""}
+              {monthName} {selectedYear}
+              {selectedClientId && ` · ${weeks.length} weeks`}
+            </p>
           </div>
-          <div className="flex items-center gap-2">
-            {selectedClientId && (
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={() => navigate(`/dashboard/${selectedClientId}`)}
-              >
-                <ExternalLink className="h-4 w-4 mr-2" />
+          {selectedClientId && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => navigate(`/dashboard/${selectedClientId}`)} className="gap-1.5">
+                <ExternalLink className="h-4 w-4" />
                 Dashboard
               </Button>
-            )}
-            {selectedClientId && !loading && (
-              <>
-                <Button variant="outline" size="sm" onClick={exportToCSV}>
-                  <Download className="h-4 w-4 mr-2" />
-                  CSV
-                </Button>
-                <Button variant="outline" size="sm" onClick={exportToPDF}>
-                  <FileText className="h-4 w-4 mr-2" />
-                  PDF
-                </Button>
-              </>
-            )}
-          </div>
+              {!loading && (
+                <>
+                  <Button variant="outline" size="sm" onClick={exportToCSV} className="gap-1.5">
+                    <Download className="h-4 w-4" />
+                    CSV
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={exportToPDF} className="gap-1.5">
+                    <FileText className="h-4 w-4" />
+                    PDF
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div>
-            <Label>POD (Optional)</Label>
+
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.4fr_1fr_0.7fr]">
+          <div className="space-y-1.5">
+            <Label className={labelCls}>POD</Label>
             <Select value={selectedPodId || "all"} onValueChange={(val) => setSelectedPodId(val === "all" ? "" : val)}>
               <SelectTrigger>
                 <SelectValue placeholder="All PODs" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All PODs</SelectItem>
-                {pods.map(pod => (
+                {pods.map((pod) => (
                   <SelectItem key={pod.id} value={pod.id}>
                     <div className="flex items-center gap-2">
                       <Users className="h-3 w-3" />
@@ -715,18 +949,21 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
               </SelectContent>
             </Select>
           </div>
-          <div>
-            <Label>Client</Label>
-            <Select value={selectedClientId} onValueChange={(value) => {
-              setSelectedClientId(value);
-              setSearchQuery("");
-            }}>
+          <div className="space-y-1.5">
+            <Label className={labelCls}>Client</Label>
+            <Select
+              value={selectedClientId}
+              onValueChange={(value) => {
+                setSelectedClientId(value);
+                setSearchQuery("");
+              }}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="Select a client" />
               </SelectTrigger>
               <SelectContent>
-                <div className="flex items-center px-2 pb-2 sticky top-0 bg-popover">
-                  <Search className="h-4 w-4 text-muted-foreground mr-2" />
+                <div className="sticky top-0 flex items-center bg-popover px-2 pb-2">
+                  <Search className="mr-2 h-4 w-4 text-muted-foreground" />
                   <Input
                     placeholder="Search clients..."
                     value={searchQuery}
@@ -738,7 +975,7 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
                 </div>
                 <ScrollArea className="h-[200px]">
                   {filteredClients.length > 0 ? (
-                    filteredClients.map(client => (
+                    filteredClients.map((client) => (
                       <SelectItem key={client.id} value={client.id}>
                         {client.display_name}
                       </SelectItem>
@@ -752,14 +989,14 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
               </SelectContent>
             </Select>
           </div>
-          <div>
-            <Label>Month</Label>
-            <Select value={String(selectedMonth)} onValueChange={v => setSelectedMonth(parseInt(v))}>
+          <div className="space-y-1.5">
+            <Label className={labelCls}>Month</Label>
+            <Select value={String(selectedMonth)} onValueChange={(v) => setSelectedMonth(parseInt(v))}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {months.map(m => (
+                {months.map((m) => (
                   <SelectItem key={m.value} value={String(m.value)}>
                     {m.label}
                   </SelectItem>
@@ -767,14 +1004,14 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
               </SelectContent>
             </Select>
           </div>
-          <div>
-            <Label>Year</Label>
-            <Select value={String(selectedYear)} onValueChange={v => setSelectedYear(parseInt(v))}>
+          <div className="space-y-1.5">
+            <Label className={labelCls}>Year</Label>
+            <Select value={String(selectedYear)} onValueChange={(v) => setSelectedYear(parseInt(v))}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {years.map(y => (
+                {years.map((y) => (
                   <SelectItem key={y} value={String(y)}>
                     {y}
                   </SelectItem>
@@ -783,1138 +1020,1243 @@ export const WeeklyMeetingSection = ({ clients, pods, podClients, fetchPodClient
             </Select>
           </div>
         </div>
+      </section>
 
-        {!selectedClientId ? (
-          <div className="text-center py-8 text-muted-foreground">
-            Select a client to view weekly meetings
-          </div>
-        ) : loading ? (
+      {!selectedClientId ? (
+        <section className="glass flex flex-col items-center gap-3 rounded-3xl px-6 py-14 text-center">
+          <span className="rounded-2xl bg-primary/10 p-3">
+            <Calendar className="h-7 w-7 text-primary" />
+          </span>
+          <p className="font-medium">Select a client to view weekly meetings</p>
+          <p className="text-sm text-muted-foreground">Pick a POD to narrow the client list.</p>
+        </section>
+      ) : loading ? (
+        <section className="glass rounded-3xl py-14">
           <LoadingSpinner text="Loading weekly meetings..." size="md" />
-        ) : (
-          <>
-            {/* Collapsible Alerts */}
-            {getWeeklyAlerts.length > 0 && (
-              <Collapsible open={alertsExpanded} onOpenChange={setAlertsExpanded}>
-                <Card className="mb-4 border-amber-500/30 bg-amber-500/5">
-                  <CollapsibleTrigger className="w-full">
-                    <CardHeader className="pb-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <AlertTriangle className="h-5 w-5 text-amber-500" />
-                          <CardTitle className="text-base">Performance Alerts ({getWeeklyAlerts.length})</CardTitle>
-                        </div>
-                        <ChevronDown className={`h-5 w-5 transition-transform ${alertsExpanded ? "rotate-180" : ""}`} />
-                      </div>
-                    </CardHeader>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <CardContent>
-                      <ScrollArea className="max-h-[150px]">
-                        <div className="space-y-2">
-                          {getWeeklyAlerts.slice(0, 10).map((alert, idx) => (
-                            <div 
-                              key={idx}
-                              className={`flex items-start gap-2 p-2 rounded text-sm ${
-                                alert.type === "error" 
-                                  ? "bg-destructive/10 text-destructive" 
-                                  : alert.type === "warning"
-                                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                                  : "bg-muted text-muted-foreground"
-                              }`}
-                            >
-                              {alert.type === "error" ? (
-                                <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                              ) : alert.type === "warning" ? (
-                                <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                              ) : (
-                                <Info className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                              )}
-                              <span>
-                                <strong>Week {alert.weekNumber}:</strong> {alert.message}
-                              </span>
-                            </div>
-                          ))}
-                          {getWeeklyAlerts.length > 10 && (
-                            <p className="text-xs text-muted-foreground text-center">
-                              +{getWeeklyAlerts.length - 10} more alerts
-                            </p>
-                          )}
-                        </div>
-                      </ScrollArea>
-                    </CardContent>
-                  </CollapsibleContent>
-                </Card>
-              </Collapsible>
-            )}
+        </section>
+      ) : (
+        <>
+          {/* Alerts */}
+          {getWeeklyAlerts.length > 0 ? (
+            <Collapsible open={alertsExpanded} onOpenChange={setAlertsExpanded}>
+              <section className="glass rounded-3xl p-4 sm:px-6" aria-label="Performance alerts">
+                <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 text-left">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-warning" />
+                    <span className="font-semibold">Performance alerts</span>
+                    {alertCounts.error > 0 && (
+                      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", PILL.destructive)}>{alertCounts.error} critical</span>
+                    )}
+                    {alertCounts.warning > 0 && (
+                      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", PILL.warning)}>{alertCounts.warning} warning</span>
+                    )}
+                    {alertCounts.info > 0 && (
+                      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", PILL.default)}>{alertCounts.info} info</span>
+                    )}
+                  </span>
+                  <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", alertsExpanded && "rotate-180")} />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <ul className="mt-3 divide-y divide-border/60 rounded-2xl border bg-card/60">
+                    {getWeeklyAlerts.slice(0, 10).map((alert, idx) => (
+                      <li key={idx} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                        {alert.type === "error" ? (
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                        ) : alert.type === "warning" ? (
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                        ) : (
+                          <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                        )}
+                        <span className="shrink-0 rounded-md bg-foreground/5 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground">
+                          W{alert.weekNumber}
+                        </span>
+                        <span>{alert.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {getWeeklyAlerts.length > 10 && (
+                    <p className="mt-2 text-center text-xs text-muted-foreground">+{getWeeklyAlerts.length - 10} more alerts</p>
+                  )}
+                </CollapsibleContent>
+              </section>
+            </Collapsible>
+          ) : (
+            meetings.length > 0 && (
+              <div className="flex items-center gap-2 rounded-2xl border border-success/20 bg-success/5 px-4 py-2.5 text-sm font-medium text-success">
+                <CheckCircle className="h-4 w-4" />
+                All metrics within acceptable thresholds
+              </div>
+            )
+          )}
 
-            {getWeeklyAlerts.length === 0 && meetings.length > 0 && (
-              <Card className="mb-4 border-green-500/30 bg-green-500/5">
-                <CardContent className="py-3">
-                  <div className="flex items-center gap-2 text-green-600 dark:text-green-400">
-                    <CheckCircle className="h-5 w-5" />
-                    <span className="text-sm font-medium">All metrics within acceptable thresholds</span>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="h-auto w-full justify-start gap-6 overflow-x-auto rounded-none border-x-0 border-t-0 border-b bg-transparent p-0 backdrop-blur-none">
+              <TabsTrigger value="weekly" className={tabTrigger}>Weekly</TabsTrigger>
+              <TabsTrigger value="monthly" className={tabTrigger}>Monthly</TabsTrigger>
+              <TabsTrigger value="deliverables" className={tabTrigger}>Scope</TabsTrigger>
+              <TabsTrigger value="charts" className={tabTrigger}>Trends</TabsTrigger>
+              <TabsTrigger value="compare" className={tabTrigger}>Compare</TabsTrigger>
+            </TabsList>
+
+            {/* Weekly entries */}
+            <TabsContent value="weekly" className="mt-5">
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Weekly entries">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Weekly entries</h3>
+                    <p className="text-sm text-muted-foreground">Open a week to review its numbers and add the manual figures</p>
                   </div>
-                </CardContent>
-              </Card>
-            )}
+                  <p className="text-xs text-muted-foreground">
+                    <span className="font-semibold text-foreground">{meetings.length}</span> of {weeks.length} weeks saved
+                  </p>
+                </div>
+                <div className="space-y-2.5">
+                  {weeks.map((week) => {
+                    const meeting = getMeetingForWeek(week.weekNumber);
+                    const isExpanded = expandedWeeks.includes(week.weekNumber);
+                    const hasEdits = !!editingValues[week.weekNumber];
+                    const weekCalc = calculatedMetrics[week.weekNumber];
+                    const leads = weekCalc?.totalLeads ?? null;
+                    const leadPct = targetsFor(week).leadsTarget > 0 && leads !== null ? (leads / targetsFor(week).leadsTarget) * 100 : null;
+                    const sv = parseFloat(getValue(week.weekNumber, "siteVisitsActual")) || 0;
+                    const spend = weekCalc?.totalSpend || 0;
+                    const costPerSV = sv > 0 && spend > 0 ? spend / sv : null;
+                    const future = week.startDate > new Date();
+                    const shownLeads = future ? null : leads;
 
-            <Tabs defaultValue="weekly" className="w-full">
-              <TabsList className="grid w-full grid-cols-5 h-auto">
-                <TabsTrigger value="weekly" className="flex items-center gap-1.5 text-xs sm:text-sm px-2 py-2">
-                  <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Weekly</span>
-                </TabsTrigger>
-                <TabsTrigger value="monthly" className="flex items-center gap-1.5 text-xs sm:text-sm px-2 py-2">
-                  <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Monthly</span>
-                </TabsTrigger>
-                <TabsTrigger value="deliverables" className="flex items-center gap-1.5 text-xs sm:text-sm px-2 py-2">
-                  <Target className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Scope</span>
-                </TabsTrigger>
-                <TabsTrigger value="charts" className="flex items-center gap-1.5 text-xs sm:text-sm px-2 py-2">
-                  <LineChart className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Trends</span>
-                </TabsTrigger>
-                <TabsTrigger value="compare" className="flex items-center gap-1.5 text-xs sm:text-sm px-2 py-2">
-                  <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Compare</span>
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="weekly" className="mt-4">
-                <ScrollArea className="h-[500px] pr-4">
-                  <div className="space-y-4">
-                    {weeks.map(week => {
-                      const meeting = getMeetingForWeek(week.weekNumber);
-                      const isExpanded = expandedWeeks.includes(week.weekNumber);
-                      const hasEdits = !!editingValues[week.weekNumber];
-                      const weekCalc = calculatedMetrics[week.weekNumber];
-
-                      return (
-                        <Collapsible
-                          key={week.weekNumber}
-                          open={isExpanded}
-                          onOpenChange={() => toggleWeek(week.weekNumber)}
-                        >
-                          <Card>
-                            <CollapsibleTrigger className="w-full">
-                              <div className="flex items-center justify-between p-4">
-                                <div className="flex items-center gap-3">
-                                  <ChevronDown
-                                    className={`h-5 w-5 transition-transform ${isExpanded ? "rotate-180" : ""}`}
-                                  />
-                                  <span className="font-medium">{week.label}</span>
-                                  {meeting && (
-                                    <Badge variant="secondary" className="ml-2">
-                                      Data Entered
-                                    </Badge>
-                                  )}
+                    return (
+                      <Collapsible key={week.weekNumber} open={isExpanded} onOpenChange={() => toggleWeek(week.weekNumber)}>
+                        <div className={cn("rounded-2xl border bg-card/70 transition-shadow", isExpanded && "shadow-sm")}>
+                          <CollapsibleTrigger className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-left">
+                            <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", isExpanded && "rotate-180")} />
+                            <span className="min-w-[180px] font-medium">{week.label}</span>
+                            {hasEdits ? (
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", PILL.warning)}>Unsaved changes</span>
+                            ) : meeting ? (
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", PILL.success)}>Saved</span>
+                            ) : (
+                              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", PILL.default)}>
+                                {future ? "Upcoming" : "Not entered"}
+                              </span>
+                            )}
+                            <span className="ml-auto hidden items-center gap-5 text-xs text-muted-foreground md:flex">
+                              <span>
+                                Leads{" "}
+                                <span className={cn("font-semibold tabular-nums", leadPct !== null && !future && leadPct >= 100 ? "text-success" : "text-foreground")}>
+                                  {shownLeads ?? "—"}
+                                </span>
+                                <span className="tabular-nums">/{targetsFor(week).leadsTarget}</span>
+                              </span>
+                              <span>
+                                CPL <span className="font-semibold tabular-nums text-foreground">{weekCalc?.cpl ? inr(weekCalc.cpl) : "—"}</span>
+                              </span>
+                              <span>
+                                Site visits <span className="font-semibold tabular-nums text-foreground">{sv || "—"}</span>
+                              </span>
+                            </span>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent>
+                            <div className="space-y-5 border-t px-4 pb-4 pt-4 sm:px-5">
+                              {/* 1. Read-only: this week against its targets */}
+                              <div>
+                                <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+                                  <p className={labelCls}>This week at a glance</p>
+                                  <span className="text-xs text-muted-foreground">Calculated from daily performance and the monthly scope</span>
                                 </div>
-                                {hasEdits && (
-                                  <Badge variant="outline" className="bg-amber-500/10 text-amber-500">
-                                    Unsaved Changes
-                                  </Badge>
-                                )}
-                              </div>
-                            </CollapsibleTrigger>
-                            <CollapsibleContent>
-                              <div className="p-4 pt-0 space-y-4">
-                                {/* Row 1: Targets (Auto-calculated) - Performance Marketer Color */}
-                                <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4">
-                                  <div className="flex items-center gap-2 mb-3">
-                                    <Target className="h-4 w-4 text-blue-500" />
-                                    <span className="font-medium text-sm text-blue-600 dark:text-blue-400">Row 1: Weekly Targets (Auto-calculated)</span>
-                                    <Badge className="bg-blue-500/20 text-blue-600 dark:text-blue-400 text-xs">Performance Marketer</Badge>
-                                  </div>
-                                  <div className="grid grid-cols-3 gap-4">
-                                    <div className="bg-background rounded-lg p-3 text-center">
-                                      <p className="text-sm text-muted-foreground">Leads Target</p>
-                                      <p className="text-2xl font-bold">{weeklyTargets.leadsTarget}</p>
-                                      <p className="text-xs text-muted-foreground">Monthly: {monthlyScope.target}</p>
-                                    </div>
-                                    <div className="bg-background rounded-lg p-3 text-center">
-                                      <p className="text-sm text-muted-foreground">Site Visit Target</p>
-                                      <p className="text-2xl font-bold">{weeklyTargets.siteVisitTarget}</p>
-                                      <p className="text-xs text-muted-foreground">Monthly: {monthlyScope.siteVisitTarget}</p>
-                                    </div>
-                                    <div className="bg-background rounded-lg p-3 text-center">
-                                      <p className="text-sm text-muted-foreground">Cost per Site Visit Target</p>
-                                      <p className="text-2xl font-bold">₹{weeklyTargets.costPerSiteVisitTarget}</p>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* Row 2: Actuals - Performance Marketer Color */}
-                                <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4">
-                                  <div className="flex items-center gap-2 mb-3">
-                                    <BarChart3 className="h-4 w-4 text-blue-500" />
-                                    <span className="font-medium text-sm text-blue-600 dark:text-blue-400">Row 2: Actuals</span>
-                                    <Badge className="bg-blue-500/20 text-blue-600 dark:text-blue-400 text-xs">Performance Marketer</Badge>
-                                  </div>
-                                  <div className="grid grid-cols-4 gap-4">
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">CPL (Auto)</Label>
-                                      <div className="bg-muted p-2 rounded text-center">
-                                        <p className="font-bold text-lg">
-                                          {weekCalc?.cpl !== null && weekCalc?.cpl !== undefined 
-                                            ? `₹${weekCalc.cpl.toFixed(2)}` 
-                                            : "—"}
-                                        </p>
-                                        <p className="text-xs text-muted-foreground">
-                                          Spend: ₹{(weekCalc?.totalSpend || 0).toLocaleString('en-IN')}
-                                        </p>
-                                      </div>
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">Leads Achieved (Auto)</Label>
-                                      <div className="bg-muted p-2 rounded text-center">
-                                        <p className="font-bold text-lg">{weekCalc?.totalLeads ?? "—"}</p>
-                                        {weeklyTargets.leadsTarget > 0 && weekCalc?.totalLeads !== undefined && (
-                                          <p className={`text-xs ${weekCalc.totalLeads >= weeklyTargets.leadsTarget ? "text-green-500" : "text-red-500"}`}>
-                                            {((weekCalc.totalLeads / weeklyTargets.leadsTarget) * 100).toFixed(0)}% of target
+                                <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
+                                  {(() => {
+                                    const q = parseFloat(getValue(week.weekNumber, "qualityPercentActual"));
+                                    const svPct = targetsFor(week).siteVisitTarget > 0 ? (sv / targetsFor(week).siteVisitTarget) * 100 : null;
+                                    const tiles: { label: string; value: string; sub?: string; pct?: number | null; tone?: "success" | "warning" | "destructive" | "default" }[] = [
+                                      {
+                                        label: "Leads",
+                                        value: shownLeads !== null ? String(shownLeads) : "—",
+                                        sub: `Target ${targetsFor(week).leadsTarget}`,
+                                        pct: future ? null : leadPct,
+                                      },
+                                      { label: "Spend", value: future ? "—" : inr(spend), sub: "Google + Meta" },
+                                      { label: "CPL", value: weekCalc?.cpl ? inr(weekCalc.cpl) : "—", sub: "Spend ÷ leads" },
+                                      {
+                                        label: "Site visits",
+                                        value: sv ? String(sv) : "—",
+                                        sub: `Target ${targetsFor(week).siteVisitTarget}`,
+                                        pct: sv ? svPct : null,
+                                      },
+                                      {
+                                        label: "Cost / site visit",
+                                        value: costPerSV !== null ? inr(costPerSV) : "—",
+                                        sub: targetsFor(week).costPerSiteVisitTarget ? `Target ${inr(targetsFor(week).costPerSiteVisitTarget)}` : "No target",
+                                        tone:
+                                          costPerSV !== null && targetsFor(week).costPerSiteVisitTarget > 0
+                                            ? costPerSV <= targetsFor(week).costPerSiteVisitTarget
+                                              ? "success"
+                                              : "destructive"
+                                            : "default",
+                                      },
+                                      { label: "Lead quality", value: isNaN(q) ? "—" : `${q}%`, sub: "Positive ÷ leads" },
+                                    ];
+                                    return tiles.map((t) => {
+                                      const tone = t.tone ?? (t.pct === null || t.pct === undefined ? "default" : t.pct >= 100 ? "success" : t.pct >= 70 ? "warning" : "destructive");
+                                      return (
+                                        <div key={t.label} className="rounded-xl bg-foreground/[0.035] px-3 py-2.5">
+                                          <p className="text-xs text-muted-foreground">{t.label}</p>
+                                          <p className={cn("mt-0.5 font-display text-xl font-bold tabular-nums", t.tone && t.tone !== "default" && (t.tone === "success" ? "text-success" : "text-destructive"))}>
+                                            {t.value}
                                           </p>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">Site Visits (Manual)</Label>
-                                      <Input
-                                        type="number"
-                                        value={getValue(week.weekNumber, "siteVisitsActual")}
-                                        onChange={e => {
-                                          handleInputChange(week.weekNumber, "siteVisitsActual", e.target.value);
-                                          // Auto-calculate cost per site visit
-                                          const siteVisits = parseFloat(e.target.value);
-                                          const weekSpend = weekCalc?.totalSpend || 0;
-                                          if (siteVisits > 0 && weekSpend > 0) {
-                                            const costPerSV = weekSpend / siteVisits;
-                                            setEditingValues(prev => ({
-                                              ...prev,
-                                              [week.weekNumber]: {
-                                                ...prev[week.weekNumber],
-                                                siteVisitsActual: siteVisits,
-                                                costPerSiteVisitActual: parseFloat(costPerSV.toFixed(2)),
-                                              },
-                                            }));
-                                          }
-                                        }}
-                                        placeholder="Enter"
-                                        onWheel={e => e.currentTarget.blur()}
-                                        disabled={readOnly}
-                                      />
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">Cost per Site Visit (Auto)</Label>
-                                      <div className="bg-muted p-2 rounded text-center">
-                                        {(() => {
-                                          const siteVisits = parseFloat(getValue(week.weekNumber, "siteVisitsActual")) || 0;
-                                          const weekSpend = weekCalc?.totalSpend || 0;
-                                          const costPerSV = siteVisits > 0 && weekSpend > 0 ? weekSpend / siteVisits : null;
-                                          return (
-                                            <>
-                                              <p className="font-bold text-lg">
-                                                {costPerSV !== null ? `₹${costPerSV.toFixed(2)}` : "—"}
-                                              </p>
-                                              <p className="text-xs text-muted-foreground">Spend ÷ Site Visits</p>
-                                            </>
-                                          );
-                                        })()}
-                                      </div>
-                                    </div>
-                                  </div>
+                                          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                            <span className="truncate">{t.sub}</span>
+                                            {t.pct !== null && t.pct !== undefined && (
+                                              <span className={cn("font-semibold tabular-nums", tone === "success" ? "text-success" : tone === "warning" ? "text-warning" : "text-destructive")}>
+                                                {Math.round(t.pct)}%
+                                              </span>
+                                            )}
+                                          </div>
+                                          {t.pct !== null && t.pct !== undefined && (
+                                            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+                                              <div
+                                                className={cn("h-full rounded-full", tone === "success" ? "bg-success" : tone === "warning" ? "bg-warning" : "bg-destructive")}
+                                                style={{ width: `${Math.min(100, t.pct)}%` }}
+                                              />
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    });
+                                  })()}
                                 </div>
+                              </div>
 
-                                {/* Row 3: Account Manager Metrics */}
-                                <div className="bg-purple-500/10 border border-purple-500/30 rounded-lg p-4">
-                                  <div className="flex items-center gap-2 mb-3">
-                                    <TrendingUp className="h-4 w-4 text-purple-500" />
-                                    <span className="font-medium text-sm text-purple-600 dark:text-purple-400">Row 3: Content & SEO Metrics</span>
-                                    <Badge className="bg-purple-500/20 text-purple-600 dark:text-purple-400 text-xs">Account Manager</Badge>
+                              {/* 2. Manual entry, grouped by who fills it in */}
+                              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                                <fieldset className="rounded-xl border bg-card/60 p-4" disabled={readOnly}>
+                                  <legend className="sr-only">Leads and site visits</legend>
+                                  <div className="mb-3 flex items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-sm font-semibold">Leads &amp; site visits</p>
+                                      <p className="text-xs text-muted-foreground">From the client&apos;s feedback this week</p>
+                                    </div>
+                                    <RoleChip role="pm" />
                                   </div>
-                                  <div className="grid grid-cols-3 gap-4">
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">SEO Overview (Manual)</Label>
-                                      <Input
-                                        type="number"
-                                        value={getValue(week.weekNumber, "seoOverview")}
-                                        onChange={e => handleInputChange(week.weekNumber, "seoOverview", e.target.value)}
-                                        placeholder="Enter score"
-                                        onWheel={e => e.currentTarget.blur()}
-                                        disabled={readOnly}
-                                      />
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">Engagement Rate (Manual) %</Label>
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        value={getValue(week.weekNumber, "engagementRate")}
-                                        onChange={e => handleInputChange(week.weekNumber, "engagementRate", e.target.value)}
-                                        placeholder="Enter %"
-                                        onWheel={e => e.currentTarget.blur()}
-                                        disabled={readOnly}
-                                      />
-                                    </div>
-                                    <div className="space-y-1">
-                                      <Label className="text-sm">CPM (Manual)</Label>
-                                      <div className="flex items-center gap-1">
-                                        <span className="text-muted-foreground">₹</span>
-                                        <Input
-                                          type="number"
-                                          step="0.01"
-                                          value={getValue(week.weekNumber, "cpm")}
-                                          onChange={e => handleInputChange(week.weekNumber, "cpm", e.target.value)}
-                                          placeholder="Enter"
-                                          onWheel={e => e.currentTarget.blur()}
-                                          disabled={readOnly}
-                                        />
-                                      </div>
-                                    </div>
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    {numberField({
+                                      id: `sv-${week.weekNumber}`,
+                                      label: "Site visits",
+                                      value: getValue(week.weekNumber, "siteVisitsActual"),
+                                      help: `Target ${targetsFor(week).siteVisitTarget}`,
+                                      onChange: (v) => {
+                                        handleInputChange(week.weekNumber, "siteVisitsActual", v);
+                                        const siteVisits = parseFloat(v);
+                                        const weekSpend = weekCalc?.totalSpend || 0;
+                                        if (siteVisits > 0 && weekSpend > 0) {
+                                          setEditingValues((prev) => ({
+                                            ...prev,
+                                            [week.weekNumber]: {
+                                              ...prev[week.weekNumber],
+                                              siteVisitsActual: siteVisits,
+                                              costPerSiteVisitActual: parseFloat((weekSpend / siteVisits).toFixed(2)),
+                                            },
+                                          }));
+                                        }
+                                      },
+                                    })}
+                                    {(["meta", "google"] as const).map((ch) => {
+                                      const key = ch === "meta" ? "positiveLeadsMeta" : "positiveLeadsGoogle";
+                                      const chLeads = weekCalc?.[ch === "meta" ? "metaLeads" : "googleLeads"] ?? null;
+                                      return numberField({
+                                        id: `pl-${ch}-${week.weekNumber}`,
+                                        label: `Positive leads · ${ch === "meta" ? "Meta" : "Google"}`,
+                                        value: getValue(week.weekNumber, key),
+                                        help: chLeads !== null ? `of ${chLeads} ${ch === "meta" ? "Meta" : "Google"} leads` : "From client feedback",
+                                        onChange: (v) => {
+                                          // Keep the week's Lead quality % in step: positive ÷ leads.
+                                          const other = ch === "meta" ? "positiveLeadsGoogle" : "positiveLeadsMeta";
+                                          const mine = v === "" ? 0 : parseFloat(v) || 0;
+                                          const theirs = parseFloat(getValue(week.weekNumber, other)) || 0;
+                                          const weekLeads = weekCalc?.totalLeads || 0;
+                                          setEditingValues((prev) => ({
+                                            ...prev,
+                                            [week.weekNumber]: {
+                                              ...prev[week.weekNumber],
+                                              [key]: v === "" ? null : mine,
+                                              qualityPercentActual:
+                                                weekLeads > 0 && (mine > 0 || theirs > 0) ? parseFloat((((mine + theirs) / weekLeads) * 100).toFixed(1)) : null,
+                                            },
+                                          }));
+                                        },
+                                      });
+                                    })}
                                   </div>
-                                </div>
+                                </fieldset>
 
-                                {/* Notes */}
-                                <div>
-                                  <Label>Notes</Label>
-                                  <Textarea
-                                    value={getValue(week.weekNumber, "notes") || ""}
-                                    onChange={e => handleNotesChange(week.weekNumber, e.target.value)}
-                                    placeholder="Add notes for this week's meeting..."
-                                    className="mt-1"
-                                    disabled={readOnly}
-                                  />
-                                </div>
+                                <fieldset className="rounded-xl border bg-card/60 p-4" disabled={readOnly}>
+                                  <legend className="sr-only">Content and SEO</legend>
+                                  <div className="mb-3 flex items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-sm font-semibold">Content &amp; SEO</p>
+                                      <p className="text-xs text-muted-foreground">From GA4, Search Console and social insights</p>
+                                    </div>
+                                    <RoleChip role="am" />
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    {numberField({
+                                      id: `seo-${week.weekNumber}`,
+                                      label: "SEO overview",
+                                      value: getValue(week.weekNumber, "seoOverview"),
+                                      help: "Score out of 100",
+                                      onChange: (v) => handleInputChange(week.weekNumber, "seoOverview", v),
+                                    })}
+                                    {numberField({
+                                      id: `eng-${week.weekNumber}`,
+                                      label: "Engagement rate",
+                                      value: getValue(week.weekNumber, "engagementRate"),
+                                      suffix: "%",
+                                      step: "0.01",
+                                      help: "Social posts",
+                                      onChange: (v) => handleInputChange(week.weekNumber, "engagementRate", v),
+                                    })}
+                                    {numberField({
+                                      id: `cpm-${week.weekNumber}`,
+                                      label: "CPM",
+                                      value: getValue(week.weekNumber, "cpm"),
+                                      prefix: "₹",
+                                      step: "0.01",
+                                      help: "Cost per 1,000 impressions",
+                                      onChange: (v) => handleInputChange(week.weekNumber, "cpm", v),
+                                    })}
+                                  </div>
+                                </fieldset>
+                              </div>
 
-                                {!readOnly && (
-                                  <div className="flex justify-end">
-                                    <Button onClick={() => handleSave(week.weekNumber)} disabled={!hasEdits}>
-                                      <Save className="h-4 w-4 mr-2" />
-                                      Save Week {week.weekNumber}
+                              {/* 3. Notes */}
+                              <div className="space-y-1.5">
+                                <Label htmlFor={`notes-${week.weekNumber}`} className="text-sm font-semibold">
+                                  Meeting notes
+                                </Label>
+                                <Textarea
+                                  id={`notes-${week.weekNumber}`}
+                                  value={getValue(week.weekNumber, "notes") || ""}
+                                  onChange={(e) => handleNotesChange(week.weekNumber, e.target.value)}
+                                  placeholder="Decisions, blockers and next steps from this week's meeting…"
+                                  disabled={readOnly}
+                                  className="min-h-[96px]"
+                                />
+                              </div>
+
+                              {!readOnly && (
+                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-foreground/[0.035] px-4 py-3">
+                                  <p className="text-xs text-muted-foreground">
+                                    {hasEdits ? (
+                                      <span className="font-semibold text-warning">Unsaved changes</span>
+                                    ) : meeting ? (
+                                      "All changes saved"
+                                    ) : (
+                                      "Nothing entered for this week yet"
+                                    )}
+                                  </p>
+                                  <div className="flex items-center gap-2">
+                                    {hasEdits && (
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() =>
+                                          setEditingValues((prev) => {
+                                            const next = { ...prev };
+                                            delete next[week.weekNumber];
+                                            return next;
+                                          })
+                                        }
+                                      >
+                                        Discard
+                                      </Button>
+                                    )}
+                                    <Button size="sm" onClick={() => handleSave(week.weekNumber)} disabled={!hasEdits} className="gap-1.5">
+                                      <Save className="h-4 w-4" />
+                                      Save week {week.weekNumber}
                                     </Button>
                                   </div>
-                                )}
-                              </div>
-                            </CollapsibleContent>
-                          </Card>
-                        </Collapsible>
+                                </div>
+                              )}
+                            </div>
+                          </CollapsibleContent>
+                        </div>
+                      </Collapsible>
+                    );
+                  })}
+                </div>
+              </section>
+            </TabsContent>
+
+            {/* Month summary */}
+            <TabsContent value="monthly" className="mt-5 space-y-5">
+              {/* 1. Goals: the month against its targets */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Monthly goals">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">
+                      {monthName} {selectedYear} at a glance
+                    </h3>
+                    <p className="text-sm text-muted-foreground">Month to date against the monthly scope</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full bg-foreground/5 px-2.5 py-1 font-medium tabular-nums text-muted-foreground">
+                      {isCurrentMonth
+                        ? `${daysElapsed} of ${daysInMonth} days done · ${Math.round(expectedPct)}% of the month`
+                        : isFutureMonth
+                          ? "Month not started"
+                          : "Month closed"}
+                    </span>
+                    <span className="rounded-full bg-foreground/5 px-2.5 py-1 font-medium tabular-nums text-muted-foreground">
+                      {savedWeeks} of {weeks.length} weeks entered
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {(() => {
+                    const goals: {
+                      label: string;
+                      value: string;
+                      of?: string;
+                      pct: number | null;
+                      status?: { label: string; tone: "success" | "warning" | "destructive" | "default" };
+                      footer?: string;
+                      footerTone?: string;
+                      tick?: number | null;
+                      tickTitle?: string;
+                      barTone?: "success" | "warning" | "destructive" | "default";
+                      empty?: string;
+                    }[] = [
+                      {
+                        label: "Leads",
+                        value: totalLeads.toLocaleString("en-IN"),
+                        of: monthlyScope.target > 0 ? `/ ${monthlyScope.target.toLocaleString("en-IN")}` : undefined,
+                        pct: monthlyScope.target > 0 ? leadsPct : null,
+                        status: monthlyScope.target > 0 ? goalStatus(leadsPct) : undefined,
+                        footer: monthlyScope.target > 0 ? goalFooter(totalLeads, monthlyScope.target) : undefined,
+                        tick: isCurrentMonth ? expectedPct : null,
+                        tickTitle: `Expected by today: ${Math.round(expectedPct)}%`,
+                        empty: "No leads target in the scope",
+                      },
+                      {
+                        label: "Site visits",
+                        value: totalSiteVisits.toLocaleString("en-IN"),
+                        of: monthlyScope.siteVisitTarget > 0 ? `/ ${monthlyScope.siteVisitTarget.toLocaleString("en-IN")}` : undefined,
+                        pct: monthlyScope.siteVisitTarget > 0 ? svPct : null,
+                        status: monthlyScope.siteVisitTarget > 0 ? goalStatus(svPct) : undefined,
+                        footer: monthlyScope.siteVisitTarget > 0 ? goalFooter(totalSiteVisits, monthlyScope.siteVisitTarget) : undefined,
+                        tick: isCurrentMonth ? expectedPct : null,
+                        tickTitle: `Expected by today: ${Math.round(expectedPct)}%`,
+                        empty: "No site visit target in the scope",
+                      },
+                      {
+                        label: "Spend",
+                        value: inr(totalSpend),
+                        of: monthlyScope.budget > 0 ? `/ ${inr(monthlyScope.budget)}` : undefined,
+                        pct: monthlyScope.budget > 0 ? spendPct : null,
+                        status:
+                          monthlyScope.budget > 0
+                            ? spendPct > 100
+                              ? { label: "Over budget", tone: "destructive" }
+                              : isCurrentMonth && expectedPct > 0 && spendPct > expectedPct * 1.15
+                                ? { label: "Spending fast", tone: "warning" }
+                                : isCurrentMonth && expectedPct > 0 && spendPct < expectedPct * 0.7
+                                  ? { label: "Underspending", tone: "warning" }
+                                  : { label: `${Math.round(spendPct)}% used`, tone: "default" }
+                            : undefined,
+                        footer:
+                          monthlyScope.budget > 0
+                            ? totalSpend <= monthlyScope.budget
+                              ? `${inr(monthlyScope.budget - totalSpend)} left${isCurrentMonth && daysLeft > 0 ? ` · ~${inr((monthlyScope.budget - totalSpend) / daysLeft)} a day` : ""}`
+                              : `${inr(totalSpend - monthlyScope.budget)} over budget`
+                            : undefined,
+                        tick: isCurrentMonth ? expectedPct : null,
+                        tickTitle: `Expected by today: ${Math.round(expectedPct)}%`,
+                        barTone: spendPct > 100 ? "destructive" : "default",
+                        empty: "No budget in the scope",
+                      },
+                      {
+                        label: "Lead quality",
+                        value: leadQuality !== null ? `${leadQuality.toFixed(1)}%` : "—",
+                        of: monthlyScope.positiveTarget > 0 ? `/ ${monthlyScope.positiveTarget}%` : undefined,
+                        pct: leadQuality,
+                        status:
+                          leadQuality === null
+                            ? { label: "Not entered yet", tone: "default" }
+                            : monthlyScope.positiveTarget > 0
+                              ? leadQuality >= monthlyScope.positiveTarget
+                                ? { label: "On target", tone: "success" }
+                                : leadQuality >= monthlyScope.positiveTarget - 5
+                                  ? { label: "Slightly under", tone: "warning" }
+                                  : { label: "Under target", tone: "destructive" }
+                              : undefined,
+                        footer:
+                          leadQuality === null
+                            ? "Add positive leads in each week"
+                            : `${Math.round(quality.pos).toLocaleString("en-IN")} positive of ${quality.leads.toLocaleString("en-IN")} leads` +
+                              (monthlyScope.positiveTarget > 0
+                                ? ` · ${leadQuality >= monthlyScope.positiveTarget ? "+" : "−"}${Math.abs(leadQuality - monthlyScope.positiveTarget).toFixed(1)} pts`
+                                : ""),
+                        tick: monthlyScope.positiveTarget > 0 ? monthlyScope.positiveTarget : null,
+                        tickTitle: `Target ${monthlyScope.positiveTarget}%`,
+                        barTone:
+                          leadQuality !== null && monthlyScope.positiveTarget > 0
+                            ? leadQuality >= monthlyScope.positiveTarget
+                              ? "success"
+                              : leadQuality >= monthlyScope.positiveTarget - 5
+                                ? "warning"
+                                : "destructive"
+                            : "default",
+                      },
+                    ];
+                    return goals.map((g) => (
+                      <div key={g.label} className="flex flex-col rounded-2xl border bg-card/70 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className={labelCls}>{g.label}</p>
+                          {g.status && (
+                            <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold", PILL[g.status.tone])}>
+                              {g.status.label}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 flex items-baseline gap-1.5">
+                          <span className="font-display text-3xl font-bold tabular-nums">{g.value}</span>
+                          {g.of && <span className="text-sm font-medium tabular-nums text-muted-foreground">{g.of}</span>}
+                        </p>
+                        <div className="flex-1" />
+                        {g.pct !== null ? (
+                          <div className="mt-3">
+                            <div className="relative">
+                              <Progress value={g.pct} tone={g.barTone ?? (g.status ? g.status.tone : "default")} />
+                              {g.tick !== null && g.tick !== undefined && (
+                                <span
+                                  className="absolute -top-1 h-3.5 w-0.5 rounded-full bg-foreground/60"
+                                  style={{ left: `${Math.min(100, g.tick)}%` }}
+                                  title={g.tickTitle}
+                                />
+                              )}
+                            </div>
+                            {g.footer && <p className="mt-2 text-xs tabular-nums text-muted-foreground">{g.footer}</p>}
+                          </div>
+                        ) : (
+                          <p className="mt-3 text-xs text-muted-foreground">{g.footer ?? g.empty}</p>
+                        )}
+                      </div>
+                    ));
+                  })()}
+                </div>
+                {isCurrentMonth && (
+                  <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="inline-block h-3 w-0.5 rounded-full bg-foreground/60" aria-hidden="true" />
+                    The tick marks where the month should be by today; on Lead quality it marks the target
+                  </p>
+                )}
+              </section>
+
+              {/* 2. Efficiency and content, side by side like the week form */}
+              <div className="grid gap-5 lg:grid-cols-5">
+                <section className="glass rounded-3xl p-5 sm:p-6 lg:col-span-3" aria-label="Cost efficiency">
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold">Cost efficiency</h3>
+                    <p className="text-sm text-muted-foreground">What each result cost this month · lower is better</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {[
+                      { label: "Cost per lead", value: avgCpl, target: monthlyScope.cplTarget, sub: "Spend ÷ leads" },
+                      { label: "Cost per site visit", value: costPerSv, target: monthlyScope.costPerSiteVisitTarget, sub: "Spend ÷ site visits" },
+                      { label: "Avg CPM", value: avgCpm, target: 0, sub: "Cost per 1,000 impressions" },
+                    ].map((k) => {
+                      const diff = k.value && k.target ? ((k.value - k.target) / k.target) * 100 : null;
+                      return (
+                        <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
+                          <p className={labelCls}>{k.label}</p>
+                          <p className="mt-2 font-display text-2xl font-bold tabular-nums">{k.value ? inr(k.value) : "—"}</p>
+                          <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                            {k.target ? `Target ${inr(k.target)}` : k.sub}
+                          </p>
+                          {diff !== null && (
+                            <span
+                              className={cn(
+                                "mt-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                                PILL[diff <= 0 ? "success" : diff <= 15 ? "warning" : "destructive"],
+                              )}
+                            >
+                              {Math.abs(Math.round(diff))}% {diff <= 0 ? "under target" : "over target"}
+                            </span>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
-                </ScrollArea>
-              </TabsContent>
+                </section>
 
-              <TabsContent value="monthly" className="mt-4">
-                <div className="space-y-6">
-                  {/* Scope Targets */}
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-lg">
-                        Monthly Summary - {months.find(m => m.value === selectedMonth)?.label} {selectedYear}
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                        <div className="bg-muted rounded-lg p-4 text-center">
-                          <p className="text-sm text-muted-foreground mb-1">Total Leads Target</p>
-                          <p className="text-2xl font-bold">{monthlyScope.target}</p>
-                        </div>
-                        <div className="bg-muted rounded-lg p-4 text-center">
-                          <p className="text-sm text-muted-foreground mb-1">Total Leads Achieved</p>
-                          <p className="text-2xl font-bold">
-                            {Object.values(calculatedMetrics).reduce((sum, w) => sum + (w.totalLeads || 0), 0)}
-                          </p>
-                        </div>
-                        <div className="bg-muted rounded-lg p-4 text-center">
-                          <p className="text-sm text-muted-foreground mb-1">Site Visit Target</p>
-                          <p className="text-2xl font-bold">{monthlyScope.siteVisitTarget}</p>
-                        </div>
-                        <div className="bg-muted rounded-lg p-4 text-center">
-                          <p className="text-sm text-muted-foreground mb-1">Target Cost/Site Visit</p>
-                          <p className="text-2xl font-bold">₹{monthlyScope.costPerSiteVisitTarget}</p>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  {/* Monthly Overview - Accumulated Weekly Data */}
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-lg flex items-center gap-2">
-                        <TrendingUp className="h-5 w-5" />
-                        Monthly Overview (Accumulated Weekly Data)
-                      </CardTitle>
-                      <p className="text-sm text-muted-foreground">
-                        Aggregated actuals from all weeks entered so far this month
-                      </p>
-                    </CardHeader>
-                    <CardContent>
-                      {(() => {
-                        const totalLeads = Object.values(calculatedMetrics).reduce((sum, w) => sum + (w.totalLeads || 0), 0);
-                        const totalSpend = Object.values(calculatedMetrics).reduce((sum, w) => sum + (w.totalSpend || 0), 0);
-                        const avgCpl = totalLeads > 0 ? totalSpend / totalLeads : 0;
-
-                        let totalSiteVisits = 0;
-                        let totalCostPerSiteVisit = 0;
-                        let csvCount = 0;
-                        let totalSeo = 0;
-                        let seoCount = 0;
-                        let totalEngagement = 0;
-                        let engCount = 0;
-                        let totalCpm = 0;
-                        let cpmCount = 0;
-
-                        weeks.forEach(week => {
-                          const meeting = getMeetingForWeek(week.weekNumber);
-                          if (meeting?.siteVisitsActual) totalSiteVisits += meeting.siteVisitsActual;
-                          if (meeting?.costPerSiteVisitActual) { totalCostPerSiteVisit += meeting.costPerSiteVisitActual; csvCount++; }
-                          if (meeting?.seoOverview) { totalSeo += meeting.seoOverview; seoCount++; }
-                          if (meeting?.engagementRate) { totalEngagement += meeting.engagementRate; engCount++; }
-                          if (meeting?.cpm) { totalCpm += meeting.cpm; cpmCount++; }
-                        });
-
-                        const leadsPercent = monthlyScope.target > 0 ? (totalLeads / monthlyScope.target) * 100 : 0;
-                        const siteVisitPercent = monthlyScope.siteVisitTarget > 0 ? (totalSiteVisits / monthlyScope.siteVisitTarget) * 100 : 0;
-
-                        return (
-                          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Total Leads</p>
-                              <p className="text-2xl font-bold">{totalLeads}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {leadsPercent.toFixed(0)}% of target ({monthlyScope.target})
-                              </p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Total Spend</p>
-                              <p className="text-2xl font-bold">₹{totalSpend.toLocaleString('en-IN')}</p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Avg CPL</p>
-                              <p className="text-2xl font-bold">₹{avgCpl.toFixed(2)}</p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Total Site Visits</p>
-                              <p className="text-2xl font-bold">{totalSiteVisits}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {siteVisitPercent.toFixed(0)}% of target ({monthlyScope.siteVisitTarget})
-                              </p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Avg Cost/Site Visit</p>
-                              <p className="text-2xl font-bold">₹{csvCount > 0 ? (totalCostPerSiteVisit / csvCount).toFixed(2) : '0'}</p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Avg SEO Overview</p>
-                              <p className="text-2xl font-bold">{seoCount > 0 ? (totalSeo / seoCount).toFixed(1) : '0'}</p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Avg Engagement Rate</p>
-                              <p className="text-2xl font-bold">{engCount > 0 ? (totalEngagement / engCount).toFixed(2) : '0'}%</p>
-                            </div>
-                            <div className="bg-muted rounded-lg p-4">
-                              <p className="text-sm text-muted-foreground">Avg CPM</p>
-                              <p className="text-2xl font-bold">₹{cpmCount > 0 ? (totalCpm / cpmCount).toFixed(2) : '0'}</p>
-                            </div>
+                <section className="glass rounded-3xl p-5 sm:p-6 lg:col-span-2" aria-label="Content and SEO">
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold">Content & SEO</h3>
+                    <p className="text-sm text-muted-foreground">Average of the weeks entered</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {[
+                      { label: "SEO overview", value: avgSeo ? avgSeo.toFixed(1) : "—", of: avgSeo ? "/ 100" : undefined, pct: avgSeo || null, n: entered("seoOverview").length },
+                      { label: "Engagement rate", value: avgEngagement ? `${avgEngagement.toFixed(2)}%` : "—", n: entered("engagementRate").length },
+                    ].map((k) => (
+                      <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
+                        <p className={labelCls}>{k.label}</p>
+                        <p className="mt-2 flex items-baseline gap-1.5">
+                          <span className="font-display text-2xl font-bold tabular-nums">{k.value}</span>
+                          {k.of && <span className="text-sm text-muted-foreground">{k.of}</span>}
+                        </p>
+                        {k.pct ? (
+                          <div className="mt-2.5">
+                            <Progress value={k.pct} tone={k.pct >= 70 ? "success" : k.pct >= 50 ? "warning" : "destructive"} />
                           </div>
-                        );
-                      })()}
-                    </CardContent>
-                  </Card>
-
-                  {/* Scope vs Deliverable Summary */}
-                  <Card>
-                    <CardHeader>
-                      <div className="flex items-center justify-between">
-                        <CardTitle className="text-lg flex items-center gap-2">
-                          <Target className="h-5 w-5" />
-                          Scope vs Deliverable Overview
-                        </CardTitle>
-                        <Badge 
-                          className={
-                            scopeStats.percentage >= 100 
-                              ? "bg-green-500/10 text-green-500" 
-                              : scopeStats.percentage >= 70 
-                              ? "bg-amber-500/10 text-amber-500" 
-                              : "bg-red-500/10 text-red-500"
-                          }
-                        >
-                          Overall: {scopeStats.percentage.toFixed(1)}%
-                        </Badge>
+                        ) : null}
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          {k.n > 0 ? `From ${k.n} week${k.n === 1 ? "" : "s"}` : "Not entered yet"}
+                        </p>
                       </div>
-                    </CardHeader>
-                    <CardContent>
-                      {(() => {
-                        // Aggregate deliverables across all weeks by activity
-                        const activityTotals: Record<string, { name: string; monthlyTarget: number; totalDelivered: number }> = {};
-                        Object.values(weeklyDeliverables).forEach(weekDels => {
-                          weekDels.forEach(d => {
-                            if (!activityTotals[d.activityTypeId]) {
-                              activityTotals[d.activityTypeId] = { name: d.name, monthlyTarget: d.monthlyTarget, totalDelivered: 0 };
-                            }
-                            activityTotals[d.activityTypeId].totalDelivered += d.delivered;
-                          });
-                        });
+                    ))}
+                  </div>
+                </section>
+              </div>
 
-                        return (
-                          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                            {Object.values(activityTotals).map((activity, idx) => {
-                              const percent = activity.monthlyTarget > 0 ? (activity.totalDelivered / activity.monthlyTarget) * 100 : 0;
-                              return (
-                                <div 
-                                  key={idx}
-                                  className={`p-3 rounded-lg ${
-                                    percent >= 100 ? "bg-green-500/5 border border-green-500/20" 
-                                    : percent >= 70 ? "bg-amber-500/5 border border-amber-500/20"
-                                    : "bg-red-500/5 border border-red-500/20"
-                                  }`}
-                                >
-                                  <p className="text-sm font-medium">{activity.name}</p>
-                                  <p className={`text-lg font-bold ${
-                                    percent >= 100 ? "text-green-500" : percent >= 70 ? "text-amber-500" : "text-red-500"
-                                  }`}>
-                                    {activity.totalDelivered}/{activity.monthlyTarget}
-                                  </p>
-                                  <p className="text-xs text-muted-foreground">{percent.toFixed(0)}% delivered</p>
-                                </div>
-                              );
-                            })}
-                            {Object.keys(activityTotals).length === 0 && (
-                              <p className="col-span-full text-sm text-muted-foreground text-center py-4">
-                                No activity targets configured for this client
-                              </p>
+              {/* 3. Week by week */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Week by week">
+                <div className="mb-4">
+                  <h3 className="text-lg font-semibold">Week by week</h3>
+                  <p className="text-sm text-muted-foreground">Open a week to see or edit its entry</p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                  {weeks.map((week) => {
+                    const meeting = getMeetingForWeek(week.weekNumber);
+                    const calc = calculatedMetrics[week.weekNumber];
+                    const future = week.startDate > nowD;
+                    const leads = future ? null : calc?.totalLeads ?? null;
+                    const lp = leads !== null && targetsFor(week).leadsTarget > 0 ? (leads / targetsFor(week).leadsTarget) * 100 : null;
+                    const [, title = week.label, dates = ""] = week.label.match(/^(Week \d+)\s*\((.*)\)$/) ?? [];
+                    const rows: [string, string][] = [
+                      ["Spend", !future && calc?.totalSpend ? inr(calc.totalSpend) : "—"],
+                      ["CPL", calc?.cpl ? inr(calc.cpl) : "—"],
+                      ["Site visits", meeting?.siteVisitsActual ? String(meeting.siteVisitsActual) : "—"],
+                      ["Lead quality", meeting?.qualityPercentActual ? `${Number(meeting.qualityPercentActual).toFixed(1)}%` : "—"],
+                    ];
+                    return (
+                      <button
+                        key={week.weekNumber}
+                        type="button"
+                        onClick={() => openWeek(week.weekNumber)}
+                        className={cn(
+                          "group rounded-2xl border bg-card/70 p-4 text-left transition-colors hover:border-primary/50 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          future && "opacity-60",
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-semibold">{title}</p>
+                            <p className="text-xs text-muted-foreground">{dates}</p>
+                          </div>
+                          <span
+                            className={cn(
+                              "whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                              meeting ? PILL.success : PILL.default,
+                            )}
+                          >
+                            {meeting ? "Saved" : future ? "Upcoming" : "Not entered"}
+                          </span>
+                        </div>
+                        <div className="mt-3">
+                          <div className="flex items-baseline justify-between text-xs">
+                            <span className="text-muted-foreground">Leads</span>
+                            <span className="tabular-nums">
+                              <span className="font-display text-lg font-bold">{leads ?? "—"}</span>
+                              <span className="text-muted-foreground"> / {targetsFor(week).leadsTarget}</span>
+                            </span>
+                          </div>
+                          <div className="mt-1.5">
+                            <Progress value={lp ?? 0} tone={lp === null ? "default" : pctTone(lp)} />
+                          </div>
+                        </div>
+                        <dl className="mt-3 space-y-1.5 border-t pt-3 text-xs">
+                          {rows.map(([k, v]) => (
+                            <div key={k} className="flex justify-between gap-2">
+                              <dt className="text-muted-foreground">{k}</dt>
+                              <dd className="font-semibold tabular-nums">{v}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        <p className="mt-3 text-xs font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                          Open week →
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 4. Scope vs deliverable */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Scope versus deliverable">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Scope vs deliverable</h3>
+                    <p className="text-sm text-muted-foreground">Activities delivered this month against the monthly scope</p>
+                  </div>
+                  {activityList.length > 0 &&
+                    (() => {
+                      const delivered = activityList.reduce((n, a) => n + a.delivered, 0);
+                      const target = activityList.reduce((n, a) => n + a.monthlyTarget, 0);
+                      const pct = target > 0 ? (delivered / target) * 100 : 0;
+                      return (
+                        <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums", PILL[activityTone(pct)])}>
+                          {delivered} of {target} delivered · {Math.round(pct)}%
+                        </span>
+                      );
+                    })()}
+                </div>
+                {activityList.length === 0 ? (
+                  <p className="rounded-2xl border border-dashed py-8 text-center text-sm text-muted-foreground">
+                    No activity targets configured for this client
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {activityList.map((a) => {
+                      const pct = a.monthlyTarget > 0 ? (a.delivered / a.monthlyTarget) * 100 : 0;
+                      const tone = activityTone(pct);
+                      const left = Math.max(0, a.monthlyTarget - a.delivered);
+                      return (
+                        <div key={a.id} className="rounded-2xl border bg-card/70 p-4">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-medium leading-snug">{a.name}</p>
+                            <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums", PILL[tone])}>
+                              {Math.round(pct)}%
+                            </span>
+                          </div>
+                          <p className="mt-2 flex items-baseline gap-1.5">
+                            <span className="font-display text-2xl font-bold tabular-nums">{a.delivered}</span>
+                            <span className="text-sm tabular-nums text-muted-foreground">/ {a.monthlyTarget}</span>
+                          </p>
+                          <div className="relative mt-2.5">
+                            <Progress value={pct} tone={tone} />
+                            {isCurrentMonth && (
+                              <span
+                                className="absolute -top-1 h-3.5 w-0.5 rounded-full bg-foreground/60"
+                                style={{ left: `${expectedPct}%` }}
+                                title={`Expected by today: ${Math.round(expectedPct)}%`}
+                              />
                             )}
                           </div>
-                        );
-                      })()}
-                    </CardContent>
-                  </Card>
-                </div>
-              </TabsContent>
+                          <p className="mt-2 text-xs tabular-nums text-muted-foreground">{left > 0 ? `${left} to go` : "Done"}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </TabsContent>
 
-              <TabsContent value="deliverables" className="mt-4">
-                <Card>
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-lg">Scope vs Deliverable</CardTitle>
-                      <Badge 
-                        className={
-                          scopeStats.percentage >= 100 
-                            ? "bg-green-500/10 text-green-500" 
-                            : scopeStats.percentage >= 70 
-                            ? "bg-amber-500/10 text-amber-500" 
-                            : "bg-red-500/10 text-red-500"
-                        }
-                      >
-                        Overall: {scopeStats.percentage.toFixed(1)}%
-                      </Badge>
+            {/* Scope grid: activity × week */}
+            <TabsContent value="deliverables" className="mt-5">
+              {(() => {
+                const today0 = new Date();
+                today0.setHours(0, 0, 0, 0);
+                const stateOf = (w: (typeof weeks)[number]) =>
+                  w.startDate > today0 ? "upcoming" : w.endDate >= today0 ? "current" : "past";
+                // Targets come from the scope for every week; delivered counts only exist for weeks that have started
+                const cellOf = (week: (typeof weeks)[number], a: (typeof activityList)[number]) => ({
+                  target: weekShareOfTarget(a.monthlyTarget, week, selectedMonth, selectedYear),
+                  delivered: (weeklyDeliverables[week.weekNumber] || []).find((x) => x.activityTypeId === a.id)?.delivered ?? 0,
+                });
+                // Tone of a delivered/target pair: upcoming weeks aren't judged, the
+                // current week only once it's met, past weeks by how close they got.
+                const toneOf = (delivered: number, target: number, state: string) =>
+                  state === "upcoming"
+                    ? "default"
+                    : target <= 0
+                      ? delivered > 0 ? "success" : "default"
+                      : delivered >= target
+                        ? "success"
+                        : state === "current"
+                          ? "default"
+                          : pctTone((delivered / target) * 100);
+                const weekTotals = weeks.map((w) => {
+                  const cells = activityList.map((a) => cellOf(w, a));
+                  return {
+                    week: w,
+                    state: stateOf(w),
+                    target: cells.reduce((n, c) => n + c.target, 0),
+                    delivered: cells.reduce((n, c) => n + c.delivered, 0),
+                  };
+                });
+                const monthDelivered = activityList.reduce((n, a) => n + a.delivered, 0);
+                const monthTarget = activityList.reduce((n, a) => n + a.monthlyTarget, 0);
+                const started = weekTotals.filter((t) => t.state !== "upcoming");
+                // What should be done by today: the whole month for a past month, its elapsed share for this one
+                const dueByNow = isFutureMonth ? 0 : isCurrentMonth ? Math.round((monthTarget * expectedPct) / 100) : monthTarget;
+                const closed = weekTotals.filter((t) => t.state === "past" && t.target > 0);
+                const weeksOnTarget = closed.filter((t) => t.delivered >= t.target).length;
+                const current = weekTotals.find((t) => t.state === "current");
+                const doneActivities = activityList.filter((a) => a.monthlyTarget > 0 && a.delivered >= a.monthlyTarget).length;
+                const daysLeftInWeek = current ? Math.round((current.week.endDate.getTime() - today0.getTime()) / 86400000) + 1 : 0;
+                const short = (w: (typeof weeks)[number]) => w.label.match(/\((.*)\)/)?.[1] ?? "";
+
+                const kpis: { label: string; value: string; of?: string; sub: string; pct: number | null; tone: string }[] = [
+                  {
+                    label: "Delivered so far",
+                    value: String(monthDelivered),
+                    of: dueByNow > 0 ? `/ ${dueByNow} due${isCurrentMonth ? " by today" : ""}` : undefined,
+                    sub: `${monthTarget} in the month's scope`,
+                    pct: dueByNow > 0 ? Math.min(100, (monthDelivered / dueByNow) * 100) : null,
+                    tone: dueByNow > 0 ? pctTone((monthDelivered / dueByNow) * 100) : "default",
+                  },
+                  current
+                    ? {
+                        label: "This week",
+                        value: String(current.delivered),
+                        of: `/ ${current.target}`,
+                        sub: `${short(current.week)} · ${daysLeftInWeek} day${daysLeftInWeek === 1 ? "" : "s"} left`,
+                        pct: current.target > 0 ? (current.delivered / current.target) * 100 : null,
+                        tone: current.target > 0 && current.delivered >= current.target ? "success" : "default",
+                      }
+                    : {
+                        label: "Best week",
+                        value: (() => {
+                          const best = [...started].filter((t) => t.target > 0).sort((a, b) => b.delivered / b.target - a.delivered / a.target)[0];
+                          return best ? `Week ${best.week.weekNumber}` : "—";
+                        })(),
+                        sub: "Highest share of its weekly target",
+                        pct: null,
+                        tone: "default",
+                      },
+                  {
+                    label: "Weeks on target",
+                    value: String(weeksOnTarget),
+                    of: `/ ${closed.length}`,
+                    sub: closed.length ? "Finished weeks that met their target" : "No finished weeks yet",
+                    pct: closed.length ? (weeksOnTarget / closed.length) * 100 : null,
+                    tone: closed.length ? pctTone((weeksOnTarget / closed.length) * 100) : "default",
+                  },
+                  {
+                    label: "Activities complete",
+                    value: String(doneActivities),
+                    of: `/ ${activityList.length}`,
+                    sub: "Met their monthly target",
+                    pct: activityList.length ? (doneActivities / activityList.length) * 100 : null,
+                    tone: "success",
+                  },
+                ];
+
+                const cellBox = (delivered: number, target: number, state: string, emphasis = false) => {
+                  const tone = toneOf(delivered, target, state);
+                  return (
+                    <div
+                      className={cn(
+                        "rounded-xl px-2.5 py-2",
+                        state === "upcoming" ? "bg-foreground/[0.02]" : emphasis ? "bg-foreground/[0.05]" : "bg-foreground/[0.035]",
+                      )}
+                    >
+                      <p className="flex items-baseline justify-center gap-1 tabular-nums">
+                        <span className={cn("font-semibold", state === "upcoming" && "text-muted-foreground/60", emphasis && "font-display text-base")}>
+                          {state === "upcoming" ? "–" : delivered}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">/ {target}</span>
+                      </p>
+                      <div className="mt-1.5">
+                        <Progress value={state === "upcoming" ? 0 : target > 0 ? (delivered / target) * 100 : delivered > 0 ? 100 : 0} tone={tone} />
+                      </div>
                     </div>
-                    <p className="text-sm text-muted-foreground">
-                      Weekly targets based on monthly scope ÷ {daysInMonth} days × 7 days/week
-                    </p>
-                  </CardHeader>
-                  <CardContent>
-                    <ScrollArea className="h-[400px]">
-                      <div className="space-y-6">
-                        {weeks.map(week => {
-                          const deliverables = weeklyDeliverables[week.weekNumber] || [];
-                          const weekTotal = deliverables.reduce((sum, d) => sum + d.weeklyTarget, 0);
-                          const weekDelivered = deliverables.reduce((sum, d) => sum + d.delivered, 0);
-                          const weekPercentage = weekTotal > 0 ? (weekDelivered / weekTotal) * 100 : 0;
+                  );
+                };
 
-                          return (
-                            <div key={week.weekNumber} className="border rounded-lg p-4">
-                              <div className="flex items-center justify-between mb-3">
-                                <h4 className="font-medium">{week.label}</h4>
-                                <Badge 
-                                  className={
-                                    weekPercentage >= 100 
-                                      ? "bg-green-500/10 text-green-500" 
-                                      : weekPercentage >= 70 
-                                      ? "bg-amber-500/10 text-amber-500" 
-                                      : "bg-red-500/10 text-red-500"
-                                  }
-                                >
-                                  {weekDelivered}/{weekTotal} ({weekPercentage.toFixed(0)}%)
-                                </Badge>
+                return (
+                  <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Scope by week">
+                    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-semibold">Scope by week</h3>
+                        <p className="text-sm text-muted-foreground">
+                          Each activity's monthly target split across the weeks by their days
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                        {[
+                          ["bg-success", "Met"],
+                          ["bg-warning", "70–99%"],
+                          ["bg-destructive", "Under 70%"],
+                          ["bg-primary", "In progress"],
+                        ].map(([c, l]) => (
+                          <span key={l} className="flex items-center gap-1.5">
+                            <span className={cn("h-2 w-2 rounded-full", c)} aria-hidden="true" />
+                            {l}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {activityList.length === 0 ? (
+                      <p className="rounded-2xl border border-dashed py-8 text-center text-sm text-muted-foreground">
+                        No activity targets configured for this client
+                      </p>
+                    ) : (
+                      <>
+                        <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+                          {kpis.map((k) => (
+                            <div key={k.label} className="rounded-2xl border bg-card/70 p-4">
+                              <p className={labelCls}>{k.label}</p>
+                              <p className="mt-2 flex items-baseline gap-1.5">
+                                <span className="font-display text-2xl font-bold tabular-nums">{k.value}</span>
+                                {k.of && <span className="text-sm tabular-nums text-muted-foreground">{k.of}</span>}
+                              </p>
+                              {k.pct !== null && (
+                                <div className="mt-2.5">
+                                  <Progress value={k.pct} tone={k.tone} />
+                                </div>
+                              )}
+                              <p className="mt-2 text-xs tabular-nums text-muted-foreground">{k.sub}</p>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Wide screens: activity × week grid */}
+                        <div className="hidden overflow-x-auto rounded-2xl border bg-card/70 md:block">
+                          <table className="w-full min-w-[760px] border-separate border-spacing-0 text-sm">
+                            <thead>
+                              <tr>
+                                <th scope="col" className={cn(thCls, "border-b text-left")}>Activity</th>
+                                {weekTotals.map(({ week, state }) => (
+                                  <th
+                                    key={week.weekNumber}
+                                    scope="col"
+                                    className={cn(thCls, "border-b text-center", state === "current" && "bg-primary/[0.07]")}
+                                  >
+                                    <span className="block">Week {week.weekNumber}</span>
+                                    <span className="block font-normal normal-case tracking-normal">
+                                      {state === "current" ? "This week" : short(week)}
+                                    </span>
+                                  </th>
+                                ))}
+                                <th scope="col" className={cn(thCls, "border-b border-l text-center")}>
+                                  <span className="block">Month</span>
+                                  <span className="block font-normal normal-case tracking-normal">Total</span>
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {activityList.map((a) => (
+                                <tr key={a.id}>
+                                  <th scope="row" className="border-b border-border/60 px-3 py-2 text-left font-medium">
+                                    {a.name}
+                                  </th>
+                                  {weekTotals.map(({ week, state }) => {
+                                    const d = cellOf(week, a);
+                                    return (
+                                      <td
+                                        key={week.weekNumber}
+                                        className={cn("border-b border-border/60 px-1.5 py-2", state === "current" && "bg-primary/[0.07]")}
+                                      >
+                                        {cellBox(d.delivered, d.target, state)}
+                                      </td>
+                                    );
+                                  })}
+                                  <td className="border-b border-l border-border/60 px-2 py-2">
+                                    {cellBox(a.delivered, a.monthlyTarget, isFutureMonth ? "upcoming" : isCurrentMonth ? "current" : "past", true)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <th scope="row" className="px-3 py-2 text-left font-semibold">All activities</th>
+                                {weekTotals.map((t) => (
+                                  <td key={t.week.weekNumber} className={cn("px-1.5 py-2", t.state === "current" && "bg-primary/[0.07]")}>
+                                    {cellBox(t.delivered, t.target, t.state, true)}
+                                  </td>
+                                ))}
+                                <td className="border-l px-2 py-2">
+                                  {cellBox(monthDelivered, monthTarget, isFutureMonth ? "upcoming" : isCurrentMonth ? "current" : "past", true)}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+
+                        {/* Small screens: one card per activity */}
+                        <div className="grid grid-cols-1 gap-3 md:hidden">
+                          {activityList.map((a) => (
+                            <div key={a.id} className="rounded-2xl border bg-card/70 p-4">
+                              <div className="flex items-baseline justify-between gap-2">
+                                <p className="font-medium">{a.name}</p>
+                                <p className="text-sm tabular-nums">
+                                  <span className="font-semibold">{a.delivered}</span>
+                                  <span className="text-muted-foreground"> / {a.monthlyTarget}</span>
+                                </p>
                               </div>
-                              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                                {deliverables.map(d => {
-                                  const percent = d.weeklyTarget > 0 ? (d.delivered / d.weeklyTarget) * 100 : 0;
-                                  const isUnderDelivered = percent < 100;
+                              <div className="mt-3 grid grid-cols-5 gap-1.5">
+                                {weekTotals.map(({ week, state }) => {
+                                  const d = cellOf(week, a);
                                   return (
-                                    <div 
-                                      key={d.activityTypeId} 
-                                      className={`p-3 rounded-lg ${isUnderDelivered ? "bg-red-500/5 border border-red-500/20" : "bg-green-500/5 border border-green-500/20"}`}
-                                    >
-                                      <p className="text-sm font-medium">{d.name}</p>
-                                      <p className={`text-lg font-bold ${isUnderDelivered ? "text-red-500" : "text-green-500"}`}>
-                                        {d.delivered}/{d.weeklyTarget}
-                                      </p>
-                                      <p className="text-xs text-muted-foreground">{percent.toFixed(0)}%</p>
+                                    <div key={week.weekNumber}>
+                                      <p className="mb-1 text-center text-[10px] font-semibold uppercase text-muted-foreground">W{week.weekNumber}</p>
+                                      {cellBox(d.delivered, d.target, state)}
                                     </div>
                                   );
                                 })}
                               </div>
                             </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                );
+              })()}
+            </TabsContent>
+
+            {/* Trends: one metric at a time, so scales never mix */}
+            <TabsContent value="charts" className="mt-5 space-y-5">
+              {/* 1. Every metric at a glance; pick one to chart */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Metric overview">
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold">Weekly trends</h3>
+                    <p className="text-sm text-muted-foreground">
+                      {monthName} {selectedYear} · latest week and its change from the week before · pick a metric to chart it
+                    </p>
+                  </div>
+                </div>
+                <div className="grid gap-3 md:grid-cols-3">
+                  {(["Volume", "Cost", "Quality & content"] as const).map((group) => (
+                    <div key={group} className="rounded-2xl border bg-card/70 p-2">
+                      <p className={cn(labelCls, "px-2.5 pb-1 pt-1.5")}>{group}</p>
+                      <div className="space-y-1">
+                        {TREND_METRICS.filter((m) => m.group === group).map((m) => {
+                          const { last, change } = trendSummary(m.key);
+                          const active = trend.key === m.key;
+                          const tone = changeTone(change, m.better);
+                          return (
+                            <button
+                              key={m.key}
+                              type="button"
+                              onClick={() => setTrendMetric(m.key)}
+                              aria-pressed={active}
+                              className={cn(
+                                "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                active ? "bg-primary/10 ring-1 ring-primary/40" : "hover:bg-foreground/[0.04]",
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className={cn("truncate text-xs", active ? "font-semibold text-foreground" : "text-muted-foreground")}>{m.label}</p>
+                                <p className="flex flex-wrap items-baseline gap-x-2">
+                                  <span className="font-display text-lg font-bold tabular-nums">{last ? m.fmt(last.v[m.key]!) : "—"}</span>
+                                  {last && <span className="text-[11px] text-muted-foreground">W{last.week.weekNumber}</span>}
+                                </p>
+                              </div>
+                              {change !== null && (
+                                <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums", PILL[tone])}>
+                                  {change > 0 ? "▲" : change < 0 ? "▼" : ""} {Math.abs(change).toFixed(0)}%
+                                </span>
+                              )}
+                              {sparkline(m.key, active)}
+                            </button>
                           );
                         })}
                       </div>
-                    </ScrollArea>
-                  </CardContent>
-                </Card>
-              </TabsContent>
-
-              <TabsContent value="charts" className="mt-4">
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-lg">Weekly Trends - All Data</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    {/* Leads Chart */}
-                    <div>
-                      <h4 className="text-sm font-medium mb-2">Leads: Target vs Achieved</h4>
-                      <div className="h-[200px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RechartsLineChart data={chartData}>
-                            <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                            <XAxis dataKey="name" className="text-xs" />
-                            <YAxis className="text-xs" />
-                            <Tooltip />
-                            <Legend />
-                            <Line type="monotone" dataKey="leadsTarget" name="Leads Target" stroke="hsl(var(--muted-foreground))" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 4 }} />
-                            <Line type="monotone" dataKey="leadsAchieved" name="Leads Achieved" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 4 }} />
-                          </RechartsLineChart>
-                        </ResponsiveContainer>
-                      </div>
                     </div>
+                  ))}
+                </div>
+              </section>
 
-                    {/* CPL & Cost per Site Visit Chart */}
-                    <div>
-                      <h4 className="text-sm font-medium mb-2">CPL & Cost per Site Visit (₹)</h4>
-                      <div className="h-[200px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RechartsLineChart data={chartData}>
-                            <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                            <XAxis dataKey="name" className="text-xs" />
-                            <YAxis className="text-xs" />
-                            <Tooltip />
-                            <Legend />
-                            <Line type="monotone" dataKey="cplCalculated" name="CPL" stroke="hsl(var(--chart-1))" strokeWidth={2} dot={{ r: 4 }} />
-                            <Line type="monotone" dataKey="costPerSiteVisit" name="Cost/Site Visit" stroke="hsl(var(--chart-2))" strokeWidth={2} dot={{ r: 4 }} />
-                          </RechartsLineChart>
-                        </ResponsiveContainer>
+              {/* 2. The chosen metric, week by week against its target */}
+              <section className="glass rounded-3xl p-5 sm:p-6" aria-label={`${trend.label} by week`}>
+                {(() => {
+                  const hasTarget = trendRows.some((r) => r.target[trend.key]);
+                  const data = trendRows.map((r) => ({ name: r.name, value: r.v[trend.key], target: r.target[trend.key] ?? null, row: r }));
+                  const { n } = trendSummary(trend.key);
+                  const vsTarget = (v: number | null, t: number | null | undefined) =>
+                    v === null || !t || trend.better === null ? null : ((v - t) / t) * 100;
+                  const targetTone = (d: number | null) =>
+                    d === null ? "default" : (trend.better === "up" ? d >= 0 : d <= 0) ? "success" : Math.abs(d) <= 15 ? "warning" : "destructive";
+                  return (
+                    <>
+                      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                          <h3 className="text-lg font-semibold">{trend.label} by week</h3>
+                          <p className="text-sm text-muted-foreground">{trend.help}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className={labelCls}>{trend.monthLabel}</p>
+                          <p className="font-display text-2xl font-bold tabular-nums">{trend.month !== null ? trend.fmt(trend.month) : "—"}</p>
+                        </div>
                       </div>
-                    </div>
 
-                    {/* Site Visits Chart */}
-                    <div>
-                      <h4 className="text-sm font-medium mb-2">Site Visits</h4>
-                      <div className="h-[200px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RechartsLineChart data={chartData}>
-                            <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                            <XAxis dataKey="name" className="text-xs" />
-                            <YAxis className="text-xs" />
-                            <Tooltip />
-                            <Legend />
-                            <Line type="monotone" dataKey="siteVisits" name="Site Visits" stroke="hsl(var(--chart-3))" strokeWidth={2} dot={{ r: 4 }} />
-                          </RechartsLineChart>
-                        </ResponsiveContainer>
+                      <div className="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          {trend.kind === "bar" ? (
+                            <span className="h-2.5 w-2.5 rounded-[3px] bg-[#b7790b]" aria-hidden="true" />
+                          ) : (
+                            <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="#b7790b" strokeWidth="2" /></svg>
+                          )}
+                          {trend.label}
+                        </span>
+                        {hasTarget && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <svg width="18" height="4" aria-hidden="true"><line x1="0" y1="2" x2="18" y2="2" stroke="#64748b" strokeWidth="2" strokeDasharray="4 3" /></svg>
+                            {trend.key === "spend" ? "Budget for the week" : "Target"}
+                          </span>
+                        )}
                       </div>
-                    </div>
 
-                    {/* Account Manager Metrics Chart */}
-                    <div>
-                      <h4 className="text-sm font-medium mb-2">Account Manager Metrics</h4>
-                      <div className="h-[200px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RechartsLineChart data={chartData}>
-                            <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                            <XAxis dataKey="name" className="text-xs" />
-                            <YAxis className="text-xs" />
-                            <Tooltip />
-                            <Legend />
-                            <Line type="monotone" dataKey="seoOverview" name="SEO Overview" stroke="hsl(var(--chart-4))" strokeWidth={2} dot={{ r: 4 }} />
-                            <Line type="monotone" dataKey="engagementRate" name="Engagement Rate %" stroke="hsl(var(--chart-5))" strokeWidth={2} dot={{ r: 4 }} />
-                            <Line type="monotone" dataKey="cpm" name="CPM" stroke="hsl(217, 91%, 60%)" strokeWidth={2} dot={{ r: 4 }} />
-                          </RechartsLineChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </TabsContent>
-
-              <TabsContent value="compare" className="mt-4">
-                <Card>
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-lg">Monthly Totals & Comparison</CardTitle>
-                      <div className="flex items-center gap-2">
-                        <Button 
-                          variant={compareViewMode === "graph" ? "default" : "outline"} 
-                          size="sm"
-                          onClick={() => setCompareViewMode("graph")}
-                        >
-                          <LineChart className="h-4 w-4 mr-1" />
-                          Graph
-                        </Button>
-                        <Button 
-                          variant={compareViewMode === "data" ? "default" : "outline"} 
-                          size="sm"
-                          onClick={() => setCompareViewMode("data")}
-                        >
-                          <Table className="h-4 w-4 mr-1" />
-                          Data
-                        </Button>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {/* Multi-month compare selectors */}
-                    <div className="space-y-3">
-                      <Label className="text-sm font-medium">Add months to compare</Label>
-                      <div className="flex gap-2 flex-wrap">
-                        {compareMonths.map(cm => (
-                          <Badge key={`${cm.month}-${cm.year}`} variant="secondary" className="flex items-center gap-1 px-3 py-1">
-                            {months.find(m => m.value === cm.month)?.label} {cm.year}
-                            <button onClick={() => removeCompareMonth(cm.month, cm.year)} className="ml-1 hover:text-destructive">×</button>
-                          </Badge>
-                        ))}
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <Select value="" onValueChange={v => {
-                          const [month, year] = v.split('-').map(Number);
-                          // This list re-filters on every add, which is exactly the
-                          // timing window that makes Radix's hidden native <select>
-                          // remount and fire a spurious empty change event — ignore
-                          // it instead of pushing a NaN/undefined month into state.
-                          if (!month || !year) return;
-                          addCompareMonth(month, year);
-                        }}>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Add month to compare..." />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {years.flatMap(y => months.map(m => ({ month: m.value, year: y, label: `${m.label} ${y}` })))
-                              .filter(opt => !(opt.month === selectedMonth && opt.year === selectedYear))
-                              .filter(opt => !compareMonths.some(cm => cm.month === opt.month && cm.year === opt.year))
-                              .map(opt => (
-                                <SelectItem key={`${opt.month}-${opt.year}`} value={`${opt.month}-${opt.year}`}>
-                                  {opt.label}
-                                </SelectItem>
-                              ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-
-                    {/* Monthly Totals with Expandable Weekly Breakdown */}
-                    {(() => {
-                      // Calculate monthly totals from all weeks
-                      const monthlyTotals = {
-                        siteVisits: 0,
-                        costPerSiteVisit: 0,
-                        cpl: 0,
-                        seoOverview: 0,
-                        engagementRate: 0,
-                        cpm: 0,
-                        totalSpend: 0,
-                      };
-                      
-                      let cplCount = 0;
-                      let costPerSiteVisitCount = 0;
-                      let seoCount = 0;
-                      let engagementCount = 0;
-                      let cpmCount = 0;
-
-                      weeks.forEach(week => {
-                        const meeting = getMeetingForWeek(week.weekNumber);
-                        const weekCalc = calculatedMetrics[week.weekNumber];
-                        
-                        if (meeting?.siteVisitsActual) monthlyTotals.siteVisits += meeting.siteVisitsActual;
-                        if (meeting?.costPerSiteVisitActual) {
-                          monthlyTotals.costPerSiteVisit += meeting.costPerSiteVisitActual;
-                          costPerSiteVisitCount++;
-                        }
-                        if (weekCalc?.cpl) {
-                          monthlyTotals.cpl += weekCalc.cpl;
-                          cplCount++;
-                        }
-                        if (weekCalc?.totalSpend) monthlyTotals.totalSpend += weekCalc.totalSpend;
-                        if (meeting?.seoOverview) {
-                          monthlyTotals.seoOverview += meeting.seoOverview;
-                          seoCount++;
-                        }
-                        if (meeting?.engagementRate) {
-                          monthlyTotals.engagementRate += meeting.engagementRate;
-                          engagementCount++;
-                        }
-                        if (meeting?.cpm) {
-                          monthlyTotals.cpm += meeting.cpm;
-                          cpmCount++;
-                        }
-                      });
-
-                      // Calculate averages for rate-based metrics
-                      const avgCpl = cplCount > 0 ? monthlyTotals.cpl / cplCount : 0;
-                      const avgCostPerSiteVisit = costPerSiteVisitCount > 0 ? monthlyTotals.costPerSiteVisit / costPerSiteVisitCount : 0;
-                      const avgSeo = seoCount > 0 ? monthlyTotals.seoOverview / seoCount : 0;
-                      const avgEngagement = engagementCount > 0 ? monthlyTotals.engagementRate / engagementCount : 0;
-                      const avgCpm = cpmCount > 0 ? monthlyTotals.cpm / cpmCount : 0;
-
-                      // Compare month totals
-                      const compareMonthlyTotals = {
-                        siteVisits: 0,
-                        costPerSiteVisit: 0,
-                        cpl: 0,
-                        seoOverview: 0,
-                        engagementRate: 0,
-                        cpm: 0,
-                      };
-
-                      let compareCplCount = 0;
-                      let compareCostPerSiteVisitCount = 0;
-                      let compareSeoCount = 0;
-                      let compareEngagementCount = 0;
-                      let compareCpmCount = 0;
-
-                      if (compareMonth && compareYear && compareMeetings) {
-                        compareMeetings.forEach(meeting => {
-                          if (meeting.siteVisitsActual) compareMonthlyTotals.siteVisits += meeting.siteVisitsActual;
-                          if (meeting.costPerSiteVisitActual) {
-                            compareMonthlyTotals.costPerSiteVisit += meeting.costPerSiteVisitActual;
-                            compareCostPerSiteVisitCount++;
-                          }
-                          if (meeting.cplActual) {
-                            compareMonthlyTotals.cpl += meeting.cplActual;
-                            compareCplCount++;
-                          }
-                          if (meeting.seoOverview) {
-                            compareMonthlyTotals.seoOverview += meeting.seoOverview;
-                            compareSeoCount++;
-                          }
-                          if (meeting.engagementRate) {
-                            compareMonthlyTotals.engagementRate += meeting.engagementRate;
-                            compareEngagementCount++;
-                          }
-                          if (meeting.cpm) {
-                            compareMonthlyTotals.cpm += meeting.cpm;
-                            compareCpmCount++;
-                          }
-                        });
-                      }
-
-                      const compareAvgCpl = compareCplCount > 0 ? compareMonthlyTotals.cpl / compareCplCount : 0;
-                      const compareAvgCostPerSiteVisit = compareCostPerSiteVisitCount > 0 ? compareMonthlyTotals.costPerSiteVisit / compareCostPerSiteVisitCount : 0;
-                      const compareAvgSeo = compareSeoCount > 0 ? compareMonthlyTotals.seoOverview / compareSeoCount : 0;
-                      const compareAvgEngagement = compareEngagementCount > 0 ? compareMonthlyTotals.engagementRate / compareEngagementCount : 0;
-                      const compareAvgCpm = compareCpmCount > 0 ? compareMonthlyTotals.cpm / compareCpmCount : 0;
-
-                      // Define all metric cards (excluding leads as requested)
-                      const metricCards = [
-                        {
-                          key: "siteVisits",
-                          label: "Site Visits",
-                          total: monthlyTotals.siteVisits,
-                          compareTotal: compareMonthlyTotals.siteVisits,
-                          isSum: true,
-                          format: (v: number) => v.toLocaleString(),
-                          weeklyKey: "siteVisitsActual" as keyof WeeklyMeeting,
-                        },
-                        {
-                          key: "costPerSiteVisit",
-                          label: "Avg Cost/Site Visit",
-                          total: avgCostPerSiteVisit,
-                          compareTotal: compareAvgCostPerSiteVisit,
-                          isSum: false,
-                          format: (v: number) => `₹${v.toFixed(2)}`,
-                          weeklyKey: "costPerSiteVisitActual" as keyof WeeklyMeeting,
-                        },
-                        {
-                          key: "cpl",
-                          label: "Avg CPL",
-                          total: avgCpl,
-                          compareTotal: compareAvgCpl,
-                          isSum: false,
-                          format: (v: number) => `₹${v.toFixed(2)}`,
-                          useCalculated: true,
-                        },
-                        {
-                          key: "totalSpend",
-                          label: "Total Spend",
-                          total: monthlyTotals.totalSpend,
-                          compareTotal: 0, // We don't have this for compare month
-                          isSum: true,
-                          format: (v: number) => `₹${v.toLocaleString()}`,
-                          useCalculated: true,
-                        },
-                        {
-                          key: "seoOverview",
-                          label: "Avg SEO Overview",
-                          total: avgSeo,
-                          compareTotal: compareAvgSeo,
-                          isSum: false,
-                          format: (v: number) => v.toFixed(1),
-                          weeklyKey: "seoOverview" as keyof WeeklyMeeting,
-                        },
-                        {
-                          key: "engagementRate",
-                          label: "Avg Engagement Rate",
-                          total: avgEngagement,
-                          compareTotal: compareAvgEngagement,
-                          isSum: false,
-                          format: (v: number) => `${v.toFixed(2)}%`,
-                          weeklyKey: "engagementRate" as keyof WeeklyMeeting,
-                        },
-                        {
-                          key: "cpm",
-                          label: "Avg CPM",
-                          total: avgCpm,
-                          compareTotal: compareAvgCpm,
-                          isSum: false,
-                          format: (v: number) => `₹${v.toFixed(2)}`,
-                          weeklyKey: "cpm" as keyof WeeklyMeeting,
-                        },
-                      ];
-
-                      return (
-                        <div className="space-y-4">
-                          {/* Monthly Total Cards */}
-                          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                            {metricCards.map(metric => {
-                              const diff = compareMonth && compareYear ? metric.total - metric.compareTotal : null;
-                              const diffPercent = compareMonth && compareYear && metric.compareTotal > 0 
-                                ? ((metric.total - metric.compareTotal) / metric.compareTotal) * 100 
-                                : null;
-                              
-                              return (
-                                <Collapsible key={metric.key}>
-                                  <CollapsibleTrigger asChild>
-                                    <div className="bg-muted rounded-lg p-4 cursor-pointer hover:bg-muted/80 transition-colors">
-                                      <div className="flex items-center justify-between">
-                                        <p className="text-sm text-muted-foreground">{metric.label}</p>
-                                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                                      </div>
-                                      <p className="text-2xl font-bold mt-1">{metric.format(metric.total)}</p>
-                                      {diff !== null && metric.compareTotal > 0 && (
-                                        <p className={`text-xs mt-1 ${diff > 0 ? "text-green-500" : diff < 0 ? "text-red-500" : "text-muted-foreground"}`}>
-                                          {diff > 0 ? "↑" : diff < 0 ? "↓" : "="} {Math.abs(diffPercent || 0).toFixed(1)}% vs {months.find(m => m.value === compareMonth)?.label}
+                      {n === 0 ? (
+                        <p className="flex h-[260px] items-center justify-center rounded-2xl border border-dashed text-sm text-muted-foreground">
+                          No {trend.label.toLowerCase()} entered for {monthName} yet
+                        </p>
+                      ) : (
+                        <div className="h-[260px]">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+                              <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.6} />
+                              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={{ stroke: "hsl(var(--border))" }} padding={trend.kind === "line" ? { left: 28, right: 28 } : undefined} />
+                              <YAxis
+                                tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                                tickLine={false}
+                                axisLine={false}
+                                width={64}
+                                tickFormatter={(v: number) => trend.fmt(v)}
+                              />
+                              <Tooltip
+                                cursor={trend.kind === "bar" ? { fill: "hsl(var(--foreground))", fillOpacity: 0.04 } : { stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }}
+                                content={({ active, payload }) => {
+                                  if (!active || !payload?.length) return null;
+                                  const p = payload[0].payload as (typeof data)[number];
+                                  const i = data.indexOf(p);
+                                  const prev = data.slice(0, i).reverse().find((d) => d.value !== null);
+                                  const d = vsTarget(p.value, p.target);
+                                  const ch = p.value !== null && prev?.value ? ((p.value - prev.value) / prev.value) * 100 : null;
+                                  return (
+                                    <div className="min-w-[190px] rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+                                      <p className="mb-1 font-semibold">{p.row.week.label}</p>
+                                      <p className="flex justify-between gap-3">
+                                        <span className="text-muted-foreground">{trend.label}</span>
+                                        <span className="font-medium tabular-nums">{p.value === null ? (p.row.started ? "Not entered" : "Upcoming") : trend.fmt(p.value)}</span>
+                                      </p>
+                                      {p.target ? (
+                                        <p className="flex justify-between gap-3">
+                                          <span className="text-muted-foreground">{trend.key === "spend" ? "Budget" : "Target"}</span>
+                                          <span className="font-medium tabular-nums">{trend.fmt(p.target)}</span>
+                                        </p>
+                                      ) : null}
+                                      {d !== null && (
+                                        <p className="flex justify-between gap-3">
+                                          <span className="text-muted-foreground">vs target</span>
+                                          <span className={cn("font-medium tabular-nums", targetTone(d) === "success" ? "text-success" : targetTone(d) === "warning" ? "text-warning" : "text-destructive")}>
+                                            {d > 0 ? "+" : ""}{d.toFixed(0)}%
+                                          </span>
+                                        </p>
+                                      )}
+                                      {ch !== null && (
+                                        <p className="flex justify-between gap-3">
+                                          <span className="text-muted-foreground">vs previous week</span>
+                                          <span className="font-medium tabular-nums">{ch > 0 ? "+" : ""}{ch.toFixed(0)}%</span>
                                         </p>
                                       )}
                                     </div>
-                                  </CollapsibleTrigger>
-                                  <CollapsibleContent>
-                                    <div className="mt-2 bg-background border rounded-lg p-3 space-y-2">
-                                      <p className="text-xs font-medium text-muted-foreground mb-2">Weekly Breakdown</p>
-                                      {weeks.map(week => {
-                                        const meeting = getMeetingForWeek(week.weekNumber);
-                                        const weekCalc = calculatedMetrics[week.weekNumber];
-                                        let weekValue: number | null = null;
-                                        
-                                        if (metric.useCalculated) {
-                                          if (metric.key === "cpl") {
-                                            weekValue = weekCalc?.cpl ?? null;
-                                          } else if (metric.key === "totalSpend") {
-                                            weekValue = weekCalc?.totalSpend ?? null;
-                                          }
-                                        } else if (metric.weeklyKey && meeting) {
-                                          weekValue = meeting[metric.weeklyKey] as number | null;
-                                        }
-
-                                        // Get compare week value
-                                        const compareMeeting = compareMeetings?.find(m => m.weekNumber === week.weekNumber);
-                                        let compareWeekValue: number | null = null;
-                                        if (compareMonth && compareYear && compareMeeting && metric.weeklyKey) {
-                                          compareWeekValue = compareMeeting[metric.weeklyKey] as number | null;
-                                        }
-
-                                        const weekDiff = weekValue !== null && compareWeekValue !== null 
-                                          ? weekValue - compareWeekValue 
-                                          : null;
-
-                                        return (
-                                          <div key={week.weekNumber} className="flex items-center justify-between text-sm py-1 border-b last:border-0">
-                                            <span className="text-muted-foreground">{week.label}</span>
-                                            <div className="flex items-center gap-2">
-                                              <span className="font-medium">
-                                                {weekValue !== null ? metric.format(weekValue) : "-"}
-                                              </span>
-                                              {weekDiff !== null && (
-                                                <span className={`text-xs ${weekDiff > 0 ? "text-green-500" : weekDiff < 0 ? "text-red-500" : "text-muted-foreground"}`}>
-                                                  ({weekDiff > 0 ? "+" : ""}{metric.format(weekDiff)})
-                                                </span>
-                                              )}
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </CollapsibleContent>
-                                </Collapsible>
-                              );
-                            })}
-                          </div>
-
-                          {/* Graph/Data View for Comparison */}
-                          {compareMonth && compareYear && (
-                            <>
-                              <div className="border-t pt-4 mt-4">
-                                <h4 className="text-sm font-medium mb-4">Comparison Visualization</h4>
-                              </div>
-                              {compareViewMode === "graph" ? (
-                                <div className="space-y-4">
-                                  {/* Site Visits Comparison */}
-                                  <div>
-                                    <h4 className="text-xs font-medium mb-2 text-muted-foreground">Site Visits</h4>
-                                    <div className="h-[180px]">
-                                      <ResponsiveContainer width="100%" height="100%">
-                                        <RechartsLineChart data={chartData.map((d, i) => ({
-                                          ...d,
-                                          siteVisitsCompare: compareMeetings?.find(m => m.weekNumber === i + 1)?.siteVisitsActual ?? null,
-                                        }))}>
-                                          <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                                          <XAxis dataKey="name" className="text-xs" />
-                                          <YAxis className="text-xs" />
-                                          <Tooltip />
-                                          <Legend />
-                                          <Line type="monotone" dataKey="siteVisits" name={`Site Visits (${months.find(m => m.value === selectedMonth)?.label})`} stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 4 }} />
-                                          <Line type="monotone" dataKey="siteVisitsCompare" name={`Site Visits (${months.find(m => m.value === compareMonth)?.label})`} stroke="hsl(var(--primary))" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 4 }} />
-                                        </RechartsLineChart>
-                                      </ResponsiveContainer>
-                                    </div>
-                                  </div>
-
-                                  {/* CPL & Cost per Site Visit Comparison */}
-                                  <div>
-                                    <h4 className="text-xs font-medium mb-2 text-muted-foreground">CPL & Cost per Site Visit</h4>
-                                    <div className="h-[180px]">
-                                      <ResponsiveContainer width="100%" height="100%">
-                                        <RechartsLineChart data={chartData.map((d, i) => ({
-                                          ...d,
-                                          costPerSiteVisitCompare: compareMeetings?.find(m => m.weekNumber === i + 1)?.costPerSiteVisitActual ?? null,
-                                        }))}>
-                                          <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                                          <XAxis dataKey="name" className="text-xs" />
-                                          <YAxis className="text-xs" />
-                                          <Tooltip formatter={(value: number) => `₹${value?.toFixed(2) ?? '-'}`} />
-                                          <Legend />
-                                          <Line type="monotone" dataKey="cplCalculated" name={`CPL (${months.find(m => m.value === selectedMonth)?.label})`} stroke="hsl(var(--chart-1))" strokeWidth={2} dot={{ r: 4 }} />
-                                          <Line type="monotone" dataKey="costPerSiteVisit" name={`Cost/SV (${months.find(m => m.value === selectedMonth)?.label})`} stroke="hsl(var(--chart-2))" strokeWidth={2} dot={{ r: 4 }} />
-                                          <Line type="monotone" dataKey="costPerSiteVisitCompare" name={`Cost/SV (${months.find(m => m.value === compareMonth)?.label})`} stroke="hsl(var(--chart-2))" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 4 }} />
-                                        </RechartsLineChart>
-                                      </ResponsiveContainer>
-                                    </div>
-                                  </div>
-
-                                  {/* AM Metrics Comparison */}
-                                  <div>
-                                    <h4 className="text-xs font-medium mb-2 text-muted-foreground">Account Manager Metrics</h4>
-                                    <div className="h-[180px]">
-                                      <ResponsiveContainer width="100%" height="100%">
-                                        <RechartsLineChart data={chartData.map((d, i) => ({
-                                          ...d,
-                                          seoOverviewCompare: compareMeetings?.find(m => m.weekNumber === i + 1)?.seoOverview ?? null,
-                                          engagementRateCompare: compareMeetings?.find(m => m.weekNumber === i + 1)?.engagementRate ?? null,
-                                          cpmCompare: compareMeetings?.find(m => m.weekNumber === i + 1)?.cpm ?? null,
-                                        }))}>
-                                          <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                                          <XAxis dataKey="name" className="text-xs" />
-                                          <YAxis className="text-xs" />
-                                          <Tooltip />
-                                          <Legend />
-                                          <Line type="monotone" dataKey="seoOverview" name={`SEO (${months.find(m => m.value === selectedMonth)?.label})`} stroke="hsl(var(--chart-4))" strokeWidth={2} dot={{ r: 4 }} />
-                                          <Line type="monotone" dataKey="seoOverviewCompare" name={`SEO (${months.find(m => m.value === compareMonth)?.label})`} stroke="hsl(var(--chart-4))" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 4 }} />
-                                          <Line type="monotone" dataKey="engagementRate" name={`Eng% (${months.find(m => m.value === selectedMonth)?.label})`} stroke="hsl(var(--chart-5))" strokeWidth={2} dot={{ r: 4 }} />
-                                          <Line type="monotone" dataKey="engagementRateCompare" name={`Eng% (${months.find(m => m.value === compareMonth)?.label})`} stroke="hsl(var(--chart-5))" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 4 }} />
-                                        </RechartsLineChart>
-                                      </ResponsiveContainer>
-                                    </div>
-                                  </div>
-                                </div>
+                                  );
+                                }}
+                              />
+                              {trend.kind === "bar" ? (
+                                <Bar dataKey="value" fill="#b7790b" radius={[4, 4, 0, 0]} maxBarSize={44} isAnimationActive={false} />
                               ) : (
-                                <div className="overflow-x-auto">
-                                  <table className="w-full text-sm">
-                                    <thead>
-                                      <tr className="border-b bg-muted/50">
-                                        <th className="text-left p-2">Week</th>
-                                        <th className="text-right p-2">Site Visits</th>
-                                        <th className="text-right p-2">Cost/SV</th>
-                                        <th className="text-right p-2">CPL</th>
-                                        <th className="text-right p-2">SEO</th>
-                                        <th className="text-right p-2">Eng%</th>
-                                        <th className="text-right p-2">CPM</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {weeks.map(week => {
-                                        const meeting = getMeetingForWeek(week.weekNumber);
-                                        const weekCalc = calculatedMetrics[week.weekNumber];
-                                        const compareMeeting = compareMeetings?.find(m => m.weekNumber === week.weekNumber);
-                                        
-                                        const renderCell = (current: number | null | undefined, compare: number | null | undefined, format: (v: number) => string) => {
-                                          const diff = current !== null && current !== undefined && compare !== null && compare !== undefined 
-                                            ? current - compare 
-                                            : null;
-                                          return (
-                                            <td className="text-right p-2">
-                                              <div className="flex flex-col items-end">
-                                                <span>{current !== null && current !== undefined ? format(current) : "-"}</span>
-                                                {diff !== null && (
-                                                  <span className={`text-xs ${diff > 0 ? "text-green-500" : diff < 0 ? "text-red-500" : "text-muted-foreground"}`}>
-                                                    {diff > 0 ? "+" : ""}{format(diff)}
-                                                  </span>
-                                                )}
-                                              </div>
-                                            </td>
-                                          );
-                                        };
-
-                                        return (
-                                          <tr key={week.weekNumber} className="border-b">
-                                            <td className="p-2 font-medium">{week.label}</td>
-                                            {renderCell(meeting?.siteVisitsActual, compareMeeting?.siteVisitsActual, (v) => v.toLocaleString())}
-                                            {renderCell(meeting?.costPerSiteVisitActual, compareMeeting?.costPerSiteVisitActual, (v) => `₹${v.toFixed(0)}`)}
-                                            {renderCell(weekCalc?.cpl, compareMeeting?.cplActual, (v) => `₹${v.toFixed(0)}`)}
-                                            {renderCell(meeting?.seoOverview, compareMeeting?.seoOverview, (v) => v.toFixed(1))}
-                                            {renderCell(meeting?.engagementRate, compareMeeting?.engagementRate, (v) => `${v.toFixed(1)}%`)}
-                                            {renderCell(meeting?.cpm, compareMeeting?.cpm, (v) => `₹${v.toFixed(0)}`)}
-                                          </tr>
-                                        );
-                                      })}
-                                      {/* Totals row */}
-                                      <tr className="border-t-2 font-bold bg-muted/30">
-                                        <td className="p-2">Total/Avg</td>
-                                        <td className="text-right p-2">{monthlyTotals.siteVisits.toLocaleString()}</td>
-                                        <td className="text-right p-2">₹{avgCostPerSiteVisit.toFixed(0)}</td>
-                                        <td className="text-right p-2">₹{avgCpl.toFixed(0)}</td>
-                                        <td className="text-right p-2">{avgSeo.toFixed(1)}</td>
-                                        <td className="text-right p-2">{avgEngagement.toFixed(1)}%</td>
-                                        <td className="text-right p-2">₹{avgCpm.toFixed(0)}</td>
-                                      </tr>
-                                    </tbody>
-                                  </table>
-                                </div>
+                                <Line
+                                  type="monotone"
+                                  dataKey="value"
+                                  stroke="#b7790b"
+                                  strokeWidth={2}
+                                  dot={{ r: 4, fill: "#b7790b", stroke: "hsl(var(--card))", strokeWidth: 2 }}
+                                  activeDot={{ r: 5 }}
+                                  connectNulls={false}
+                                  isAnimationActive={false}
+                                />
                               )}
-                            </>
-                          )}
-
-                          {compareMonths.length === 0 ? (
-                            <div className="text-center py-4 text-muted-foreground text-sm">
-                              Add months above to compare data
-                            </div>
-                          ) : null}
+                              {hasTarget && trend.kind === "bar" && (
+                                // Each week has its own target, so mark it across that week's bar
+                                <Scatter
+                                  dataKey="target"
+                                  isAnimationActive={false}
+                                  shape={(props: { cx?: number; cy?: number }) =>
+                                    props.cx === undefined || props.cy === undefined ? <g /> : (
+                                      <line x1={props.cx - 30} x2={props.cx + 30} y1={props.cy} y2={props.cy} stroke="#64748b" strokeWidth={2} strokeDasharray="4 3" />
+                                    )
+                                  }
+                                />
+                              )}
+                              {hasTarget && trend.kind === "line" && (
+                                <Line
+                                  type="linear"
+                                  dataKey="target"
+                                  stroke="#64748b"
+                                  strokeWidth={2}
+                                  strokeDasharray="4 3"
+                                  dot={false}
+                                  activeDot={false}
+                                  isAnimationActive={false}
+                                />
+                              )}
+                            </ComposedChart>
+                          </ResponsiveContainer>
                         </div>
-                      );
-                    })()}
-                  </CardContent>
-                </Card>
-              </TabsContent>
-            </Tabs>
-          </>
-        )}
-      </CardContent>
-    </Card>
+                      )}
+
+                      {/* The same numbers as a table of weeks */}
+                      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+                        {data.map((p) => {
+                          const d = vsTarget(p.value, p.target);
+                          return (
+                            <div key={p.name} className={cn("rounded-xl bg-foreground/[0.035] px-3 py-2.5", !p.row.started && "opacity-60")}>
+                              <p className="text-xs text-muted-foreground">{p.row.week.label}</p>
+                              <p className="mt-0.5 font-display text-base font-bold tabular-nums">
+                                {p.value !== null ? trend.fmt(p.value) : p.row.started ? "—" : "Upcoming"}
+                              </p>
+                              <p className="flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+                                <span>{p.target ? `${trend.key === "spend" ? "Budget" : "Target"} ${trend.fmt(p.target)}` : " "}</span>
+                                {d !== null && (
+                                  <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-semibold", PILL[targetTone(d)])}>
+                                    {d > 0 ? "+" : ""}{d.toFixed(0)}%
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                })()}
+              </section>
+            </TabsContent>
+
+            <TabsContent value="compare" className="mt-5">
+              <MonthlyComparison
+                clientId={selectedClientId}
+                selectedMonth={selectedMonth}
+                selectedYear={selectedYear}
+                meetings={meetings}
+                calculatedMetrics={calculatedMetrics}
+                compareMonths={compareMonths}
+                activeCompare={compareMonth && compareYear ? { month: compareMonth, year: compareYear } : null}
+                compareMeetings={compareMeetings}
+                monthOptions={years
+                  .flatMap((y) => months.map((m) => ({ month: m.value, year: y })))
+                  .filter((o) => !(o.month === selectedMonth && o.year === selectedYear))
+                  .filter((o) => !compareMonths.some((cm) => cm.month === o.month && cm.year === o.year))}
+                onAdd={(m) => addCompareMonth(m.month, m.year)}
+                onRemove={(m) => removeCompareMonth(m.month, m.year)}
+                onSelect={(m) => {
+                  setCompareMonth(m.month);
+                  setCompareYear(m.year);
+                }}
+                view={compareViewMode}
+                onViewChange={setCompareViewMode}
+              />
+            </TabsContent>
+          </Tabs>
+        </>
+      )}
+    </div>
   );
 };

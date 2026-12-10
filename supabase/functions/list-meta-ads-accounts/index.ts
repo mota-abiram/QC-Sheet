@@ -7,7 +7,8 @@
 // logged-in user session (see _shared/sync-auth.ts) — this enumerates every
 // connected ad account's name and ID.
 //
-// Response: { success: true, accounts: [{ adAccountId, name, tokenIndex }, ...] }
+// Response: { success: true, accounts: [{ adAccountId, name, tokenIndex }, ...],
+//             failures: [{ tokenIndex, message }] }  — tokens whose accounts are missing
 // ============================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -50,8 +51,8 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const accounts = await listAllAdAccounts(tokens);
-    return json({ success: true, accounts });
+    const { accounts, failures } = await listAllAdAccounts(tokens);
+    return json({ success: true, accounts, failures, tokenCount: tokens.length });
   } catch (e) {
     return json({ success: false, error: (e as Error).message, accounts: [] }, 500);
   }

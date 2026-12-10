@@ -4,6 +4,8 @@ import { AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { useSyncStatus, SYNC_PLATFORM_LABELS, type SyncStatusConfig } from "@/hooks/useSyncStatus";
 import { cn } from "@/lib/utils";
 
+const STALE_THRESHOLD_MS = 48 * 60 * 60 * 1000; // 48h
+
 function formatSyncError(msg: string | null): string {
   if (!msg) return "Last sync attempt failed";
 

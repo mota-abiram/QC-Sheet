@@ -1,5 +1,4 @@
 import type { Config } from "tailwindcss";
-import tailwindcssAnimate from "tailwindcss-animate";
 
 export default {
   darkMode: ["class"],
@@ -16,7 +15,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ["Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
-        display: ["'Plus Jakarta Sans'", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        display: ["Space Grotesk", "Inter", "system-ui", "sans-serif"],
         mono: ["'JetBrains Mono'", "ui-monospace", "monospace"],
       },
       fontSize: {
@@ -66,18 +65,18 @@ export default {
           foreground: "hsl(var(--destructive-foreground))",
         },
         success: {
-          DEFAULT: "#1F9D55",
+          DEFAULT: "hsl(var(--success))",
           tint: "#E6F6EC",
           foreground: "hsl(var(--success-foreground))",
+        },
+        warning: {
+          DEFAULT: "hsl(var(--warning))",
+          tint: "#FFF4D6",
+          foreground: "hsl(var(--warning-foreground))",
         },
         danger: {
           DEFAULT: "#D93D3D",
           tint: "#FDECEC",
-        },
-        warning: {
-          DEFAULT: "#A85D00",
-          tint: "#FFF4D6",
-          foreground: "hsl(var(--warning-foreground))",
         },
         info: {
           DEFAULT: "#111013",
@@ -100,18 +99,18 @@ export default {
           foreground: "hsl(var(--card-foreground))",
         },
         chart: {
-          "1": "#F0BC00",
-          "2": "#0866FF",
-          "3": "#1F9D55",
-          "4": "#D93D3D",
-          "5": "#B87500",
+          "1": "hsl(var(--chart-1))",
+          "2": "hsl(var(--chart-2))",
+          "3": "hsl(var(--chart-3))",
+          "4": "hsl(var(--chart-4))",
+          "5": "hsl(var(--chart-5))",
         },
         brand: {
-          green: "#1F9D55",
-          blue: "#2563EB",
-          orange: "#EA580C",
-          purple: "#7C3AED",
-          yellow: "#F0BC00",
+          green: "hsl(var(--brand-green))",
+          blue: "hsl(var(--brand-blue))",
+          orange: "hsl(var(--brand-orange))",
+          purple: "hsl(var(--brand-purple))",
+          yellow: "hsl(var(--brand-yellow))",
         },
         highlight: {
           DEFAULT: "hsl(var(--highlight))",
@@ -120,12 +119,12 @@ export default {
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",
-          primary: "#F0BC00",
-          "primary-foreground": "#111013",
-          accent: "#F0EFEA",
-          "accent-foreground": "#111013",
-          border: "#E7E6E1",
-          ring: "#F0BC00",
+          primary: "hsl(var(--sidebar-primary))",
+          "primary-foreground": "hsl(var(--sidebar-primary-foreground))",
+          accent: "hsl(var(--sidebar-accent))",
+          "accent-foreground": "hsl(var(--sidebar-accent-foreground))",
+          border: "hsl(var(--sidebar-border))",
+          ring: "hsl(var(--sidebar-ring))",
         },
       },
       borderRadius: {
@@ -181,5 +180,5 @@ export default {
       },
     },
   },
-  plugins: [tailwindcssAnimate],
+  plugins: [require("tailwindcss-animate")],
 } satisfies Config;

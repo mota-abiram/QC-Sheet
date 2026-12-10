@@ -42,7 +42,14 @@ export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities,
 
   useEffect(() => {
     if (scope) {
-      setFormData(scope);
+      const googleLeads = scope.googleCPL > 0 ? Math.round(scope.googleBudget / scope.googleCPL) : 0;
+      const metaLeads = scope.metaCPL > 0 ? Math.round(scope.metaBudget / scope.metaCPL) : 0;
+      setFormData({
+        ...scope,
+        googleLeads,
+        metaLeads,
+        target: googleLeads + metaLeads,
+      });
     }
   }, [scope]);
 
@@ -285,6 +292,20 @@ export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities,
                 onWheel={(e) => e.currentTarget.blur()}
                 min="0"
               />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="positivePercentageTarget">Positive % Target</Label>
+              <Input
+                id="positivePercentageTarget"
+                type="number"
+                value={formData.positivePercentageTarget || ""}
+                onChange={(e) => handleChange("positivePercentageTarget" as keyof ClientScope, e.target.value)}
+                onWheel={(e) => e.currentTarget.blur()}
+                min="0"
+                max="100"
+              />
+              <p className="text-xs text-muted-foreground">Share of leads the client rates as positive</p>
             </div>
           </div>
 

@@ -1,8 +1,11 @@
 // ============================================================
 // google-ads-oauth Edge Function
 // ============================================================
-// Handles the per-client Google Ads OAuth handshake and stores the resulting
-// refresh token on clients.google_ads_refresh_token.
+// Handles the one-time Google OAuth handshakes:
+//   ?start=1    Google Ads (MCC)          -> google_ads_settings
+//   ?start=gbp  Google Business Profile   -> google_business_settings
+// Both use the same OAuth client and this one redirect URI; the OAuth
+// `state` says which product the callback is for.
 //
 // Two GET modes (this endpoint is opened via full-page navigation, not fetch):
 //
@@ -27,6 +30,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const GOOGLE_ADS_SCOPE = "https://www.googleapis.com/auth/adwords";
+const GOOGLE_BUSINESS_SCOPE = "https://www.googleapis.com/auth/business.manage";
 
 function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location } });
@@ -37,14 +41,18 @@ function selfRedirectUri(): string {
   return `${Deno.env.get("SUPABASE_URL")}/functions/v1/google-ads-oauth`;
 }
 
-// Fixed state value — this is a single MCC connect, not per-client.
+// Fixed state values — each is a single agency-level connect, not per-client.
 const OAUTH_STATE = "mcc";
+const GBP_STATE = "gbp";
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   const start = url.searchParams.get("start"); // "?start=1" begins the handshake
   const code = url.searchParams.get("code");
   const oauthError = url.searchParams.get("error");
+  const isGbp = start === "gbp" || url.searchParams.get("state") === GBP_STATE;
+  // Where to send the user back, and under which query flag
+  const back = (status: string) => `${appBase}/clients?${isGbp ? "googleBusiness" : "googleAds"}=${status}`;
 
   const appBase = Deno.env.get("APP_BASE_URL") ?? "/";
   const googleClientId = Deno.env.get("GOOGLE_ADS_CLIENT_ID");
@@ -56,7 +64,7 @@ Deno.serve(async (req) => {
 
   // --- Mode A: user cancelled / Google returned an error ---
   if (oauthError) {
-    return redirect(`${appBase}/clients?googleAds=error`);
+    return redirect(back("error"));
   }
 
   // --- Mode B: start the handshake (authorize the MCC once) ---
@@ -65,10 +73,10 @@ Deno.serve(async (req) => {
     consent.searchParams.set("client_id", googleClientId);
     consent.searchParams.set("redirect_uri", selfRedirectUri());
     consent.searchParams.set("response_type", "code");
-    consent.searchParams.set("scope", GOOGLE_ADS_SCOPE);
+    consent.searchParams.set("scope", isGbp ? GOOGLE_BUSINESS_SCOPE : GOOGLE_ADS_SCOPE);
     consent.searchParams.set("access_type", "offline");
     consent.searchParams.set("prompt", "consent");
-    consent.searchParams.set("state", OAUTH_STATE);
+    consent.searchParams.set("state", isGbp ? GBP_STATE : OAUTH_STATE);
     return redirect(consent.toString());
   }
 
@@ -89,7 +97,7 @@ Deno.serve(async (req) => {
 
       if (!tokenRes.ok) {
         console.error("Token exchange failed:", await tokenRes.text());
-        return redirect(`${appBase}/clients?googleAds=error`);
+        return redirect(back("error"));
       }
 
       const token = await tokenRes.json();
@@ -98,7 +106,7 @@ Deno.serve(async (req) => {
         // Happens if the user previously consented and Google withheld a new
         // refresh token. prompt=consent above should prevent this.
         console.error("No refresh_token in response:", token);
-        return redirect(`${appBase}/clients?googleAds=no_refresh_token`);
+        return redirect(back("no_refresh_token"));
       }
 
       const supabase = createClient(
@@ -106,19 +114,19 @@ Deno.serve(async (req) => {
         Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
       );
       const { error } = await supabase
-        .from("google_ads_settings")
+        .from(isGbp ? "google_business_settings" : "google_ads_settings")
         .update({ refresh_token: refreshToken, connected_at: new Date().toISOString() })
         .eq("id", 1);
 
       if (error) {
         console.error("Failed to store refresh token:", error.message);
-        return redirect(`${appBase}/clients?googleAds=error`);
+        return redirect(back("error"));
       }
 
-      return redirect(`${appBase}/clients?googleAds=connected`);
+      return redirect(back("connected"));
     } catch (e) {
       console.error("OAuth callback error:", (e as Error).message);
-      return redirect(`${appBase}/clients?googleAds=error`);
+      return redirect(back("error"));
     }
   }
 

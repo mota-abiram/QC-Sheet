@@ -1,9 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Badge } from "@/components/ui/badge";
-import { EyeOff, Eye } from "lucide-react";
+import { EyeOff } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { PodUser, PodClient } from "@/hooks/usePods";
@@ -87,94 +84,86 @@ export const MemberClientVisibility = ({
   // Filter out the pod manager from the list (they always see everything)
   const members = podUsers.filter((pu) => pu.user_id !== managerUserId);
 
+  const header = (
+    <div className="mb-4">
+      <h3 className="flex items-center gap-2 text-lg font-semibold">
+        <EyeOff className="h-4 w-4 text-muted-foreground" />
+        Member-client visibility
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        Every member sees every POD client by default. Untick a box to hide that client from that member. The manager always sees everything.
+      </p>
+    </div>
+  );
+
   if (members.length === 0 || podClients.length === 0) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <EyeOff className="h-4 w-4" />
-            Member-Client Visibility
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">
-            Add members and clients to this POD to manage visibility.
-          </p>
-        </CardContent>
-      </Card>
+      <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Member-client visibility">
+        {header}
+        <p className="rounded-2xl border border-dashed py-6 text-center text-sm text-muted-foreground">
+          Add members and clients to this POD to manage visibility.
+        </p>
+      </section>
     );
   }
 
+  const hiddenTotal = exclusions.length;
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <EyeOff className="h-4 w-4" />
-          Member-Client Visibility
-        </CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Uncheck to hide a client from a specific member. All clients are visible by default.
-        </p>
-      </CardHeader>
-      <CardContent>
-        <ScrollArea className="max-h-[400px]">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b">
-                  <th className="text-left p-2 font-medium">Member</th>
-                  {podClients.map((pc) => (
-                    <th key={pc.client_id} className="text-center p-2 font-medium min-w-[100px]">
-                      <span className="text-xs">{pc.client?.display_name || "Unknown"}</span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((pu) => {
-                  const exclusionCount = exclusions.filter(
-                    (ex) => ex.user_id === pu.user_id
-                  ).length;
-                  return (
-                    <tr key={pu.user_id} className="border-b hover:bg-muted/50">
-                      <td className="p-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">
-                            {pu.user?.full_name || pu.user?.email || "Unknown"}
-                          </span>
-                          {exclusionCount > 0 && (
-                            <Badge variant="secondary" className="text-xs">
-                              <EyeOff className="h-3 w-3 mr-1" />
-                              {exclusionCount} hidden
-                            </Badge>
-                          )}
+    <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Member-client visibility">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        {header}
+        <span className="rounded-full bg-foreground/5 px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+          {hiddenTotal === 0 ? "Nothing hidden" : `${hiddenTotal} hidden`}
+        </span>
+      </div>
+      <div className="max-h-[440px] overflow-auto rounded-2xl border bg-card/60">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_hsl(var(--border))]">
+            <tr>
+              <th scope="col" className="sticky left-0 z-20 bg-card px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Member
+              </th>
+              {podClients.map((pc) => (
+                <th key={pc.client_id} scope="col" className="min-w-[96px] px-2 py-2.5 text-center text-xs font-medium">
+                  {pc.client?.display_name || "Unknown"}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((pu) => {
+              const hidden = exclusions.filter((ex) => ex.user_id === pu.user_id).length;
+              const name = pu.user?.full_name || pu.user?.email || "Unknown";
+              return (
+                <tr key={pu.user_id} className="border-t border-border/60 hover:bg-foreground/[0.025]">
+                  <th scope="row" className="sticky left-0 bg-card px-3 py-2.5 text-left font-medium whitespace-nowrap">
+                    {name}
+                    <span className="ml-2 text-xs font-normal text-muted-foreground tabular-nums">
+                      {hidden > 0 ? `${podClients.length - hidden}/${podClients.length} visible` : "sees all"}
+                    </span>
+                  </th>
+                  {podClients.map((pc) => {
+                    const excluded = isExcluded(pu.user_id, pc.client_id);
+                    return (
+                      <td key={pc.client_id} className={excluded ? "bg-foreground/[0.04] px-2 py-2.5" : "px-2 py-2.5"}>
+                        <div className="flex justify-center">
+                          <Checkbox
+                            checked={!excluded}
+                            onCheckedChange={() => toggleVisibility(pu.user_id, pc.client_id)}
+                            disabled={loading}
+                            aria-label={`${excluded ? "Show" : "Hide"} ${pc.client?.display_name} for ${name}`}
+                          />
                         </div>
                       </td>
-                      {podClients.map((pc) => {
-                        const excluded = isExcluded(pu.user_id, pc.client_id);
-                        return (
-                          <td key={pc.client_id} className="text-center p-2">
-                            <div className="flex justify-center">
-                              <Checkbox
-                                checked={!excluded}
-                                onCheckedChange={() =>
-                                  toggleVisibility(pu.user_id, pc.client_id)
-                                }
-                                disabled={loading}
-                                aria-label={`${excluded ? "Show" : "Hide"} ${pc.client?.display_name} for ${pu.user?.full_name}`}
-                              />
-                            </div>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </ScrollArea>
-      </CardContent>
-    </Card>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 };

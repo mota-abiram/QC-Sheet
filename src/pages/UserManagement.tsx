@@ -340,6 +340,8 @@ const UserManagement = () => {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      {/* Only admins may grant admin; manage-users rejects it from POD managers. */}
+                      {isAdmin() && <SelectItem value="admin">Admin</SelectItem>}
                       <SelectItem value="team_lead">Team Lead</SelectItem>
                       <SelectItem value="performance_team">Performance Team</SelectItem>
                       <SelectItem value="account_manager">Account Manager</SelectItem>
@@ -473,6 +475,7 @@ const UserManagement = () => {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    {isAdmin() && <SelectItem value="admin">Admin</SelectItem>}
                     <SelectItem value="team_lead">Team Lead</SelectItem>
                      <SelectItem value="performance_team">Performance Team</SelectItem>
                      <SelectItem value="account_manager">Account Manager</SelectItem>

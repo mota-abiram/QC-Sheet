@@ -39,6 +39,21 @@ const ClientManagement = () => {
     }
   }, [searchParams, clients, getClient, setSearchParams]);
 
+  // Surface the result of the Business Profile OAuth handshake (?googleBusiness=<status>).
+  useEffect(() => {
+    const status = searchParams.get("googleBusiness");
+    if (!status) return;
+    if (status === "connected") {
+      toast.success("Google Business Profile connected");
+    } else if (status === "no_refresh_token") {
+      toast.error("Google did not return a refresh token. Remove app access at myaccount.google.com and try again.");
+    } else {
+      toast.error("Failed to connect Google Business Profile");
+    }
+    searchParams.delete("googleBusiness");
+    setSearchParams(searchParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   // Surface the result of the Google Ads OAuth handshake (?googleAds=<status>).
   useEffect(() => {
     const status = searchParams.get("googleAds");
@@ -84,6 +99,11 @@ const ClientManagement = () => {
   // edge function stores the MCC refresh token and redirects to ?googleAds=...
   const connectGoogleAds = () => {
     window.location.href = `${SUPABASE_URL}/functions/v1/google-ads-oauth?start=1`;
+  };
+
+  // One-time Business Profile authorization, through the same OAuth function
+  const connectGoogleBusiness = () => {
+    window.location.href = `${SUPABASE_URL}/functions/v1/google-ads-oauth?start=gbp`;
   };
 
   const handleEditClient = (client: Client) => {
@@ -171,6 +191,11 @@ const ClientManagement = () => {
             {isAdmin() && (
               <Button variant="outline" size="sm" onClick={connectGoogleAds} className="h-10 px-4 rounded-full font-semibold">
                 Connect Google Ads
+              </Button>
+            )}
+            {isAdmin() && (
+              <Button variant="outline" onClick={connectGoogleBusiness}>
+                Connect Business Profile
               </Button>
             )}
             {canCreateClient && (

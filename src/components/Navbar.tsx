@@ -3,7 +3,6 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { BrandLockup } from "./BrandMark";
 import { Button } from "./ui/button";
-import { ThemeToggle } from "./ThemeToggle";
 import {
   LayoutDashboard,
   Building2,
@@ -137,7 +136,6 @@ export const Navbar = ({ onAddClient, extraActions }: NavbarProps) => {
           )}
 
           {/* Night Mode Toggle */}
-          <ThemeToggle />
 
           {/* User Role Tag */}
           {user && (

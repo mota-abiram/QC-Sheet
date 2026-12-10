@@ -93,6 +93,20 @@ export const calculateMetrics = (
   };
 };
 
+/**
+ * Calendar days elapsed in the selected month, not counting today (today's
+ * spend/leads are usually still incomplete). 0 for a future month, the whole
+ * month for a past one. `month` is 1-based.
+ */
+export const getDaysTillYesterday = (month: number, year: number, today: Date = new Date()): number => {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  if (new Date(year, month - 1, 1) > today) return 0;
+  if (year === today.getFullYear() && month === today.getMonth() + 1) {
+    return Math.max(0, today.getDate() - 1);
+  }
+  return daysInMonth;
+};
+
 export const formatCurrency = (amount: number | null | undefined): string => {
   const val = typeof amount === "number" && !isNaN(amount) ? amount : 0;
   return new Intl.NumberFormat("en-IN", {

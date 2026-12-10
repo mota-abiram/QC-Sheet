@@ -73,6 +73,10 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
   const [metaAccounts, setMetaAccounts] = useState<Array<{ adAccountId: string; name: string; tokenIndex: number }>>([]);
   const [metaAccountsLoading, setMetaAccountsLoading] = useState(false);
   const [metaAccountsError, setMetaAccountsError] = useState<string | null>(null);
+  // Tokens (Business Portfolios) whose accounts couldn't be listed
+  const [metaFailures, setMetaFailures] = useState<Array<{ tokenIndex: number; message: string }>>([]);
+  // Type an ad account ID that isn't in the list
+  const [metaManual, setMetaManual] = useState(false);
 
   const loadMetaAccounts = async () => {
     setMetaAccountsLoading(true);
@@ -82,6 +86,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       if (error) throw error;
       if (!data?.success) throw new Error(data?.error || "Failed to load accounts");
       setMetaAccounts(data.accounts || []);
+      setMetaFailures(data.failures || []);
     } catch (e: any) {
       setMetaAccountsError(e?.message || "Failed to load Meta Ads accounts");
     } finally {
@@ -89,10 +94,31 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
     }
   };
 
+  // Google Business Profile location picker state.
+  const [gbpLocations, setGbpLocations] = useState<Array<{ accountId: string; accountName: string; locationId: string; title: string; address: string | null }>>([]);
+  const [gbpLoading, setGbpLoading] = useState(false);
+  const [gbpError, setGbpError] = useState<string | null>(null);
+
+  const loadGbpLocations = async () => {
+    setGbpLoading(true);
+    setGbpError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("list-gbp-locations");
+      if (error) throw error;
+      if (!data?.success) throw new Error(data?.error || "Failed to load locations");
+      setGbpLocations(data.locations || []);
+    } catch (e) {
+      setGbpError((e as Error)?.message || "Failed to load Business Profile locations");
+    } finally {
+      setGbpLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (open) {
       loadAdsAccounts();
       loadMetaAccounts();
+      loadGbpLocations();
     }
   }, [open]);
 
@@ -113,8 +139,13 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsCustomerId: "",
       googleAdsLoginCustomerId: "",
       metaAdAccountId: "",
+      spendflowName: "",
+      location: "",
+      configuration: "",
       metaTokenIndex: undefined,
       gaPropertyId: "",
+      gbpAccountId: "",
+      gbpLocationId: "",
       googleSheetsApiKey: "",
       clientType: "both",
       sheetMappings: { ...DEFAULT_MAPPINGS },
@@ -246,7 +277,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         // Load existing logo
         const { data: clientData } = await supabase
           .from("clients")
-          .select("logo_url")
+          .select("logo_url, sheet_column_mappings")
           .eq("id", client.id)
           .single();
         setLogoUrl(clientData?.logo_url || null);
@@ -258,11 +289,17 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           googleAdsCustomerId: client.googleAdsCustomerId || "",
           googleAdsLoginCustomerId: client.googleAdsLoginCustomerId || "",
           metaAdAccountId: client.metaAdAccountId || "",
+          spendflowName: client.spendflowName || "",
+          location: client.location || "",
+          configuration: client.configuration || "",
           metaTokenIndex: client.metaTokenIndex,
           gaPropertyId: client.gaPropertyId || "",
+          gbpAccountId: client.gbpAccountId || "",
+          gbpLocationId: client.gbpLocationId || "",
           googleSheetsApiKey: "",
           clientType: (client as any).clientType || "both",
-          sheetMappings: { ...DEFAULT_MAPPINGS },
+          // Start from the saved mappings, so saving the form doesn't reset them to the defaults
+          sheetMappings: { ...DEFAULT_MAPPINGS, ...((clientData?.sheet_column_mappings as Record<string, string> | null) ?? {}) },
         });
         setEditMappings(false);
       }
@@ -287,8 +324,13 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         googleAdsCustomerId: "",
         googleAdsLoginCustomerId: "",
         metaAdAccountId: "",
+        spendflowName: "",
+        location: "",
+        configuration: "",
         metaTokenIndex: undefined,
         gaPropertyId: "",
+        gbpAccountId: "",
+        gbpLocationId: "",
         googleSheetsApiKey: "",
         clientType: "both",
         sheetMappings: { ...DEFAULT_MAPPINGS },
@@ -333,10 +375,16 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsCustomerId: data.googleAdsCustomerId?.replace(/-/g, "").trim() || undefined,
       googleAdsLoginCustomerId: data.googleAdsLoginCustomerId?.replace(/\D/g, "").trim() || undefined,
       metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
+      spendflowName: data.spendflowName?.trim() || undefined,
+      location: data.location?.trim() || undefined,
+      configuration: data.configuration?.trim() || undefined,
       metaTokenIndex: data.metaTokenIndex === undefined || data.metaTokenIndex === ""
         ? undefined
         : Number(data.metaTokenIndex),
       gaPropertyId: data.gaPropertyId?.trim() || undefined,
+      // Accept "accounts/123" / "locations/456" pasted in, keep the numbers
+      gbpAccountId: data.gbpAccountId?.replace(/\D/g, "").trim() || undefined,
+      gbpLocationId: data.gbpLocationId?.replace(/\D/g, "").trim() || undefined,
       googleSheetsApiKey: data.googleSheetsApiKey,
       sheetColumnMappings: data.sheetMappings,
       enabledActivities: {},
@@ -632,7 +680,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
 
                 <div className="space-y-2 col-span-2">
                   <Label htmlFor="metaAdAccountId">Meta Ads Account (Optional)</Label>
-                  {metaAccountsError ? (
+                  {metaAccountsError || metaManual ? (
                     <>
                       <Input
                         id="metaAdAccountId"
@@ -641,9 +689,15 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                         inputMode="numeric"
                       />
                       <p className="text-xs text-muted-foreground">
-                        Couldn't load accounts ({metaAccountsError}). Enter the ad account ID manually, or
-                        set the Meta system-user token first.
+                        {metaAccountsError
+                          ? <>Couldn't load accounts ({metaAccountsError}). Enter the ad account ID manually, or set the Meta system-user token first.</>
+                          : <>Enter the ad account ID (Ads Manager → account dropdown, digits after act_). Data loads only once the system user has been given access to this account.</>}
                       </p>
+                      {metaManual && !metaAccountsError && (
+                        <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setMetaManual(false)}>
+                          Back to the account list
+                        </button>
+                      )}
                     </>
                   ) : (
                     <>
@@ -684,10 +738,97 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                       </Select>
                       <p className="text-xs text-muted-foreground">
                         Pick this client's Meta ad account. Pulls daily spend &amp; leads directly into the
-                        dashboard.
+                        dashboard. Not listed?{" "}
+                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setMetaManual(true)}>
+                          Enter the ID instead
+                        </button>
+                      </p>
+                      {metaFailures.length > 0 && (
+                        <p className="text-xs text-destructive">
+                          {metaFailures.length === 1 ? "One Meta token" : `${metaFailures.length} Meta tokens`} couldn't list
+                          {" "}{metaFailures.length === 1 ? "its" : "their"} accounts, so some ad accounts may be missing (token
+                          {" "}{metaFailures.map((f) => `#${f.tokenIndex + 1}`).join(", ")}: {metaFailures[0].message.slice(0, 160)}).
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="gbpLocationId">Google Business Profile (Optional)</Label>
+                  {gbpError ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input id="gbpAccountId" {...register("gbpAccountId")} placeholder="Account ID, e.g. 1234567890" inputMode="numeric" />
+                        <Input id="gbpLocationId" {...register("gbpLocationId")} placeholder="Location ID, e.g. 9876543210" inputMode="numeric" />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Couldn't load locations ({gbpError}). Enter the IDs manually, or connect Business Profile
+                        from the Clients page first.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Select
+                        value={
+                          watch("gbpLocationId")
+                            ? `${watch("gbpAccountId") || ""}|${watch("gbpLocationId")}`
+                            : "__none__"
+                        }
+                        onValueChange={(v) => {
+                          if (v === "__none__") {
+                            setValue("gbpAccountId", "");
+                            setValue("gbpLocationId", "");
+                            return;
+                          }
+                          const [accountId, locationId] = v.split("|");
+                          // See the note on the Google Ads select above.
+                          if (!locationId) return;
+                          setValue("gbpAccountId", accountId);
+                          setValue("gbpLocationId", locationId);
+                        }}
+                      >
+                        <SelectTrigger>
+                          {/* See the note on the Google Ads select above. */}
+                          <SelectValue placeholder={gbpLoading ? "Loading locations…" : "Select a location"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">
+                            <span className="text-muted-foreground">None</span>
+                          </SelectItem>
+                          {gbpLocations.map((l) => (
+                            <SelectItem key={l.locationId} value={`${l.accountId}|${l.locationId}`}>
+                              {l.title}
+                              {l.address ? ` · ${l.address}` : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Pick this client's Business Profile listing. Adds profile views, calls, directions, search
+                        terms and reviews to the PDF report.
                       </p>
                     </>
                   )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="location">Location (Optional)</Label>
+                  <Input id="location" {...register("location")} placeholder="e.g. Kompally, Hyderabad" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="configuration">Configuration (Optional)</Label>
+                  <Input id="configuration" {...register("configuration")} placeholder="e.g. 1, 2 & 3 BHK" />
+                </div>
+                <p className="col-span-2 -mt-2 text-xs text-muted-foreground">Location and configuration appear on the monthly Excel report.</p>
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="spendflowName">SpendFlow client name (Optional)</Label>
+                  <Input id="spendflowName" {...register("spendflowName")} placeholder="e.g. Nifty" />
+                  <p className="text-xs text-muted-foreground">
+                    Only needed when this client has a different name in SpendFlow. Links its ad funds
+                    without changing where its data comes from.
+                  </p>
                 </div>
 
                 <div className="space-y-2 col-span-2">
@@ -761,6 +902,12 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                             <span className="font-medium">{watch("sheetMappings.googleSpendColumn") || "E"}</span>
                             <span className="text-muted-foreground">Google Leads:</span>
                             <span className="font-medium">{watch("sheetMappings.googleLeadsColumn") || "F"}</span>
+                            <span className="text-muted-foreground">Positive Leads:</span>
+                            <span className="font-medium">{watch("sheetMappings.positiveLeadsColumn") || "—"}</span>
+                            <span className="text-muted-foreground">Google quality tab:</span>
+                            <span className="font-medium">{watch("sheetMappings.googleQualityGid") ? `${watch("sheetMappings.googleQualityGid")} · col ${watch("sheetMappings.googleQualityColumn") || "?"}` : "—"}</span>
+                            <span className="text-muted-foreground">Meta quality tab:</span>
+                            <span className="font-medium">{watch("sheetMappings.metaQualityGid") ? `${watch("sheetMappings.metaQualityGid")} · col ${watch("sheetMappings.metaQualityColumn") || "?"}` : "—"}</span>
                           </div>
                         </div>
                       ) : (
@@ -831,6 +978,40 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                                 placeholder="e.g., F"
                                 maxLength={2}
                               />
+                            </div>
+                            <div className="space-y-2 sm:col-span-2 border-t pt-3">
+                              <p className="text-sm font-medium">Lead quality tabs (optional)</p>
+                              <p className="text-xs text-muted-foreground">
+                                If the sheet has one tab of leads per channel with a Quality column, enter the tab's number (the gid at the end of its address) and the Quality column letter. Dates are read from column A.
+                              </p>
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="googleQualityGid">Google leads tab (gid)</Label>
+                              <Input id="googleQualityGid" {...register("sheetMappings.googleQualityGid")} placeholder="e.g., 692232117" />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="googleQualityColumn">Google Quality column</Label>
+                              <Input id="googleQualityColumn" {...register("sheetMappings.googleQualityColumn")} placeholder="e.g., F" maxLength={2} />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="metaQualityGid">Meta leads tab (gid)</Label>
+                              <Input id="metaQualityGid" {...register("sheetMappings.metaQualityGid")} placeholder="e.g., 146434981" />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="metaQualityColumn">Meta Quality column</Label>
+                              <Input id="metaQualityColumn" {...register("sheetMappings.metaQualityColumn")} placeholder="e.g., J" maxLength={2} />
+                            </div>
+                            <div className="space-y-2 sm:col-span-2 border-t pt-3">
+                              <Label htmlFor="positiveLeadsColumn">Positive Leads Column (optional)</Label>
+                              <Input
+                                id="positiveLeadsColumn"
+                                {...register("sheetMappings.positiveLeadsColumn")}
+                                placeholder="e.g., Q"
+                                maxLength={2}
+                              />
+                              <p className="text-xs text-muted-foreground">
+                                Daily positive leads (all channels) from the quality check. Feeds the Positive % and the report's Quality tab.
+                              </p>
                             </div>
                           </div>
                         </>

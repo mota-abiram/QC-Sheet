@@ -12,6 +12,7 @@
 //
 // Request body (all optional):
 //   { "clientId": "<uuid>", "startDate": "2026-06-01", "endDate": "2026-06-30" }
+//   or { "lookbackDays": 3 } to sync the last N days through today (IST).
 //
 // Auth: scheduled calls send Authorization: Bearer <SYNC_SECRET>; browser
 // calls send the logged-in user's session JWT — both verified in
@@ -30,6 +31,13 @@ interface Client {
   name: string;
   meta_ad_account_id: string;
   meta_token_index: number | null;
+}
+
+// Calendar date in India (the ad accounts report in IST), `offsetDays` from today.
+function istDateISO(offsetDays = 0): string {
+  const d = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
 }
 
 function yesterdayISO(): string {
@@ -56,10 +64,15 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
 
-  const opts: { clientId?: string; startDate?: string; endDate?: string } =
+  const opts: { clientId?: string; startDate?: string; endDate?: string; lookbackDays?: number } =
     req.method === "POST" ? await req.json().catch(() => ({})) : {};
-  const startDate = opts.startDate ?? yesterdayISO();
-  const endDate = opts.endDate ?? yesterdayISO();
+
+  // lookbackDays (used by the scheduled job): re-sync the last N days through
+  // today, so today's figures and late-attributed conversions keep updating.
+  // Explicit startDate/endDate still win; with neither, sync yesterday only.
+  const lookback = Number.isFinite(opts.lookbackDays) ? Math.min(31, Math.max(0, Math.floor(opts.lookbackDays!))) : null;
+  const startDate = opts.startDate ?? (lookback !== null ? istDateISO(-lookback) : yesterdayISO());
+  const endDate = opts.endDate ?? (lookback !== null ? istDateISO(0) : yesterdayISO());
 
   // --- system-user access token(s), one per Business Portfolio ---
   const { data: settings } = await supabase

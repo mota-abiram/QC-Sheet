@@ -29,6 +29,8 @@ export interface ClientScope {
   costPerSiteVisitTarget: number;
   manualSiteVisits?: number;
   hotstarSpend?: number;
+  positivePercentage?: number;
+  positivePercentageTarget?: number;
 }
 
 export interface DailyPerformance {
@@ -40,6 +42,11 @@ export interface DailyPerformance {
   metaLeads: number;
   metaCPL: number;
   averageCPL: number;
+  /** Positive leads recorded in the client's sheet for the day (all channels); null when not recorded. */
+  positiveLeads?: number | null;
+  /** Leads rated Positive in the client's lead sheet, per channel; null when none rated yet. */
+  googlePositiveLeads?: number | null;
+  metaPositiveLeads?: number | null;
 }
 
 export interface MarketingActivity {
@@ -74,8 +81,16 @@ export interface Client {
   googleAdsCustomerId?: string;
   googleAdsLoginCustomerId?: string;
   metaAdAccountId?: string;
+  /** Client name in SpendFlow (the funds tracker), when it differs from ours. */
+  spendflowName?: string;
+  /** Shown on the monthly report header. */
+  location?: string;
+  configuration?: string;
   metaTokenIndex?: number;
   gaPropertyId?: string;
+  /** Google Business Profile account and location IDs (numeric parts). */
+  gbpAccountId?: string;
+  gbpLocationId?: string;
   clientType?: ClientType;
   enabledActivities: EnabledActivities;
   defaultContentTargets?: ContentTargets;

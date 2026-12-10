@@ -1,38 +1,15 @@
 import { useState } from "react";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { format } from "date-fns";
 import { Download, RefreshCw, BarChart3, Plus, Pencil } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import {
   useGa4Metrics,
+  getRange,
   rowsToCsv,
   type Ga4RangePreset,
   type Ga4DailyRow,
@@ -47,14 +24,17 @@ interface SeoAnalyticsTabProps {
 }
 
 const RANGE_OPTIONS: { value: Ga4RangePreset; label: string }[] = [
-  { value: "last7Days", label: "Last 7 Days" },
-  { value: "last30Days", label: "Last 30 Days" },
-  { value: "last90Days", label: "Last 90 Days" },
-  { value: "thisMonth", label: "This Month" },
-  { value: "lastMonth", label: "Last Month" },
+  { value: "last7Days", label: "7 days" },
+  { value: "last30Days", label: "30 days" },
+  { value: "last90Days", label: "90 days" },
+  { value: "thisMonth", label: "This month" },
+  { value: "lastMonth", label: "Last month" },
 ];
 
-const fmtNumber = (n: number) => new Intl.NumberFormat("en-US").format(Math.round(n || 0));
+const TOTAL = "#b7790b"; // all sessions
+const ORGANIC = "#0e8a6a"; // organic search sessions
+
+const fmtNumber = (n: number) => new Intl.NumberFormat("en-IN").format(Math.round(n || 0));
 const fmtPct = (n: number) => `${(n || 0).toFixed(1)}%`;
 const fmtDuration = (s: number) => {
   if (!s) return "0s";
@@ -62,7 +42,12 @@ const fmtDuration = (s: number) => {
   const rem = Math.floor(s % 60);
   return m ? `${m}m ${rem}s` : `${rem}s`;
 };
-const fmtDate = (d: string) => format(new Date(d), "MMM dd, yyyy");
+// "YYYY-MM-DD" built by hand: new Date(string) would read it as UTC.
+const toDate = (d: string) => {
+  const [y, m, day] = d.split("-").map(Number);
+  return new Date(y, m - 1, day);
+};
+const fmtDate = (d: string) => format(toDate(d), "dd MMM yyyy");
 
 export const SeoAnalyticsTab = ({
   clientId,
@@ -88,16 +73,16 @@ export const SeoAnalyticsTab = ({
   // No GA4 property configured for this client.
   if (!gaPropertyId) {
     return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center text-center py-16 gap-3">
-          <BarChart3 className="h-10 w-10 text-muted-foreground" />
-          <h3 className="text-lg font-semibold">No GA4 property connected</h3>
-          <p className="text-muted-foreground max-w-md">
-            Add a numeric GA4 Property ID in this client's settings (Edit Client) to start
-            syncing Google Analytics 4 data here.
-          </p>
-        </CardContent>
-      </Card>
+      <section className="glass flex flex-col items-center gap-3 rounded-3xl px-6 py-16 text-center">
+        <span className="rounded-2xl bg-primary/10 p-3">
+          <BarChart3 className="h-7 w-7 text-primary" />
+        </span>
+        <h2 className="text-lg font-semibold">No GA4 property connected</h2>
+        <p className="max-w-md text-sm text-muted-foreground">
+          Add the numeric GA4 Property ID in this client&apos;s settings (Edit Client) to start syncing Google
+          Analytics 4 data here.
+        </p>
+      </section>
     );
   }
 
@@ -148,181 +133,298 @@ export const SeoAnalyticsTab = ({
     }
   };
 
+  const range = getRange(preset);
+  const rangeLabel = `${fmtDate(range.from)} – ${fmtDate(range.to)}`;
+  const totalPageviews = summary?.totalPageviews ?? 0;
+  const totalNewUsers = summary?.totalNewUsers ?? 0;
+  const avgDuration = summary?.avgSessionDuration ?? 0;
+  const perDay = (n: number) => (rows.length ? n / rows.length : 0);
+  // Until GA4 returns the distinct count, users are the sum of daily users
+  const usersNote = summary && !summary.usersAreDistinct ? " · sum of daily users" : "";
+
   return (
     <div className="space-y-6">
-      {/* Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold">SEO / GA4 Analytics</h2>
-          <p className="text-sm text-muted-foreground">Property ID: {gaPropertyId}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Select value={preset} onValueChange={(v) => setPreset(v as Ga4RangePreset)}>
-            <SelectTrigger className="w-[160px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
+      {/* Header + controls */}
+      <section className="glass rounded-3xl p-5 sm:p-6" aria-label="SEO and GA4 analytics">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">SEO / GA4 analytics</h2>
+            <p className="text-sm text-muted-foreground">
+              {rangeLabel} · GA4 property {gaPropertyId}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap rounded-full bg-foreground/5 p-1" role="group" aria-label="Date range">
               {RANGE_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => setPreset(o.value)}
+                  aria-pressed={preset === o.value}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                    preset === o.value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
                   {o.label}
-                </SelectItem>
+                </button>
               ))}
-            </SelectContent>
-          </Select>
-          <Button variant="outline" onClick={handleExport} disabled={rows.length === 0}>
-            <Download className="h-4 w-4 mr-2" />
-            CSV
-          </Button>
-          {canManage && (
-            <>
-              <Button variant="outline" onClick={handleBackfill} disabled={backfilling}>
-                <RefreshCw className={`h-4 w-4 mr-2 ${backfilling ? "animate-spin" : ""}`} />
-                {backfilling ? "Syncing..." : "Backfill"}
-              </Button>
-              <Button onClick={openAdd}>
-                <Plus className="h-4 w-4 mr-2" />
-                Add Data
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {error && (
-        <Card>
-          <CardContent className="py-4 text-sm text-destructive">{error}</CardContent>
-        </Card>
-      )}
-
-      {loading ? (
-        <div className="py-16 flex justify-center">
-          <LoadingSpinner text="Loading analytics..." size="lg" />
-        </div>
-      ) : (
-        <>
-          {/* KPI cards */}
-          {summary && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <KpiCard title="Total Sessions" value={fmtNumber(summary.totalSessions)} />
-              <KpiCard title="Total Users" value={fmtNumber(summary.totalUsers)} />
-              <KpiCard
-                title="Organic Sessions"
-                value={fmtNumber(summary.totalOrganicSessions)}
-                subtitle={`${fmtPct(summary.organicPercentage)} of total`}
-              />
-              <KpiCard title="Avg. Bounce Rate" value={fmtPct(summary.avgBounceRate)} />
             </div>
-          )}
+            <Button variant="outline" size="sm" onClick={handleExport} disabled={rows.length === 0} className="gap-1.5">
+              <Download className="h-4 w-4" />
+              CSV
+            </Button>
+            {canManage && (
+              <>
+                <Button variant="outline" size="sm" onClick={handleBackfill} disabled={backfilling} className="gap-1.5">
+                  <RefreshCw className={cn("h-4 w-4", backfilling && "animate-spin")} />
+                  {backfilling ? "Syncing…" : "Backfill 30 days"}
+                </Button>
+                <Button size="sm" onClick={openAdd} className="gap-1.5">
+                  <Plus className="h-4 w-4" />
+                  Add data
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
 
-          {/* Trend chart */}
-          {rows.length > 0 ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>Sessions Trend</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="h-[360px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={rows} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                      <XAxis
-                        dataKey="date"
-                        tickFormatter={(d) => format(new Date(d), "MMM dd")}
-                        className="text-xs"
-                      />
-                      <YAxis className="text-xs" allowDecimals={false} />
-                      <Tooltip labelFormatter={(d) => fmtDate(String(d))} />
-                      <Legend />
-                      <Line
-                        type="monotone"
-                        dataKey="sessions"
-                        name="Total Sessions"
-                        stroke="hsl(var(--primary))"
-                        strokeWidth={2}
-                        dot={false}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="organic_sessions"
-                        name="Organic Sessions"
-                        stroke="#10b981"
-                        strokeWidth={2}
-                        dot={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
+        {error && (
+          <p className="mt-4 rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+
+        {loading ? (
+          <div className="flex justify-center py-16">
+            <LoadingSpinner text="Loading analytics..." size="lg" />
+          </div>
+        ) : (
+          summary && (
+            <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+              <Kpi
+                label="Sessions"
+                value={fmtNumber(summary.totalSessions)}
+                hint={`${fmtNumber(perDay(summary.totalSessions))} / day`}
+                spark={rows.map((r) => r.sessions)}
+                color={TOTAL}
+              />
+              <Kpi
+                label="Organic sessions"
+                value={fmtNumber(summary.totalOrganicSessions)}
+                hint={`${fmtPct(summary.organicPercentage)} of sessions`}
+                spark={rows.map((r) => r.organic_sessions)}
+                color={ORGANIC}
+                share={summary.organicPercentage}
+              />
+              <Kpi
+                label="Users"
+                value={fmtNumber(summary.totalUsers)}
+                hint={`${fmtNumber(totalNewUsers)} new${usersNote}`}
+                spark={rows.map((r) => r.users)}
+                color={TOTAL}
+              />
+              <Kpi
+                label="Pageviews"
+                value={fmtNumber(totalPageviews)}
+                hint={summary.totalSessions ? `${(totalPageviews / summary.totalSessions).toFixed(1)} pages / session` : undefined}
+                spark={rows.map((r) => r.pageviews)}
+                color={TOTAL}
+              />
+              <Kpi label="Engagement" value={fmtDuration(avgDuration)} hint={`Avg. session · ${fmtPct(summary.avgBounceRate)} bounce`} />
+            </div>
+          )
+        )}
+      </section>
+
+      {!loading &&
+        (rows.length === 0 ? (
+          <section className="glass flex flex-col items-center gap-3 rounded-3xl px-6 py-16 text-center">
+            <span className="rounded-2xl bg-foreground/5 p-3">
+              <BarChart3 className="h-7 w-7 text-muted-foreground" />
+            </span>
+            <h3 className="text-lg font-semibold">No data for this range</h3>
+            <p className="max-w-md text-sm text-muted-foreground">
+              GA4 syncs daily at 05:00 UTC.{canManage && " Use Backfill to pull the last 30 days now, or Add data to enter it by hand."}
+            </p>
+          </section>
+        ) : (
+          <>
+            {/* Trend */}
+            <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Sessions trend">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-semibold">Sessions trend</h3>
+                  <p className="text-sm text-muted-foreground">Daily sessions, with the organic search share inside them</p>
                 </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <Card>
-              <CardContent className="flex flex-col items-center justify-center text-center py-16 gap-3">
-                <BarChart3 className="h-10 w-10 text-muted-foreground" />
-                <h3 className="text-lg font-semibold">No data for this range</h3>
-                <p className="text-muted-foreground max-w-md">
-                  The daily sync runs at 05:00 UTC. {canManage && "Use Backfill to pull the last 30 days now."}
-                </p>
-              </CardContent>
-            </Card>
-          )}
+                <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: TOTAL }} />
+                    All sessions
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: ORGANIC }} />
+                    Organic
+                  </span>
+                </div>
+              </div>
+              <div className="h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                    <defs>
+                      <linearGradient id="seoTotal" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={TOTAL} stopOpacity={0.22} />
+                        <stop offset="100%" stopColor={TOTAL} stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="seoOrganic" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={ORGANIC} stopOpacity={0.3} />
+                        <stop offset="100%" stopColor={ORGANIC} stopOpacity={0.04} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.6} />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(d) => format(toDate(String(d)), "dd MMM")}
+                      tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                      tickLine={false}
+                      axisLine={{ stroke: "hsl(var(--border))" }}
+                      minTickGap={24}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                      tickLine={false}
+                      axisLine={false}
+                      allowDecimals={false}
+                      width={44}
+                      tickFormatter={(v: number) => fmtNumber(v)}
+                    />
+                    <Tooltip
+                      cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }}
+                      content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null;
+                        const r = payload[0].payload as Ga4DailyRow;
+                        const share = r.sessions ? (r.organic_sessions / r.sessions) * 100 : 0;
+                        return (
+                          <div className="min-w-[170px] rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+                            <p className="mb-1 font-semibold">{format(toDate(r.date), "EEE, dd MMM yyyy")}</p>
+                            <p className="flex justify-between gap-3">
+                              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: TOTAL }} />
+                                Sessions
+                              </span>
+                              <span className="font-medium tabular-nums">{fmtNumber(r.sessions)}</span>
+                            </p>
+                            <p className="flex justify-between gap-3">
+                              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ORGANIC }} />
+                                Organic
+                              </span>
+                              <span className="font-medium tabular-nums">
+                                {fmtNumber(r.organic_sessions)} <span className="text-muted-foreground">({share.toFixed(0)}%)</span>
+                              </span>
+                            </p>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Area type="monotone" dataKey="sessions" stroke={TOTAL} strokeWidth={2} fill="url(#seoTotal)" isAnimationActive={false} activeDot={{ r: 4, stroke: "hsl(var(--card))", strokeWidth: 2 }} />
+                    <Area type="monotone" dataKey="organic_sessions" stroke={ORGANIC} strokeWidth={2} fill="url(#seoOrganic)" isAnimationActive={false} activeDot={{ r: 4, stroke: "hsl(var(--card))", strokeWidth: 2 }} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
 
-          {/* Daily breakdown */}
-          {rows.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Daily Breakdown</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Date</TableHead>
-                        <TableHead className="text-right">Sessions</TableHead>
-                        <TableHead className="text-right">Users</TableHead>
-                        <TableHead className="text-right">New Users</TableHead>
-                        <TableHead className="text-right">Pageviews</TableHead>
-                        <TableHead className="text-right">Avg. Duration</TableHead>
-                        <TableHead className="text-right">Bounce Rate</TableHead>
-                        <TableHead className="text-right">Organic</TableHead>
-                        {canManage && <TableHead className="w-10" />}
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {[...rows].reverse().map((r) => (
-                        <TableRow key={r.date}>
-                          <TableCell>{fmtDate(r.date)}</TableCell>
-                          <TableCell className="text-right">{fmtNumber(r.sessions)}</TableCell>
-                          <TableCell className="text-right">{fmtNumber(r.users)}</TableCell>
-                          <TableCell className="text-right">{fmtNumber(r.new_users)}</TableCell>
-                          <TableCell className="text-right">{fmtNumber(r.pageviews)}</TableCell>
-                          <TableCell className="text-right">
-                            {fmtDuration(r.avg_session_duration)}
-                          </TableCell>
-                          <TableCell className="text-right">{fmtPct(r.bounce_rate)}</TableCell>
-                          <TableCell className="text-right">{fmtNumber(r.organic_sessions)}</TableCell>
+            {/* Daily breakdown */}
+            <section className="glass rounded-3xl p-5 sm:p-6" aria-label="Daily breakdown">
+              <div className="mb-4">
+                <h3 className="text-lg font-semibold">Daily breakdown</h3>
+                <p className="text-sm text-muted-foreground">
+                  {rows.length} day{rows.length === 1 ? "" : "s"} · newest first
+                </p>
+              </div>
+              <div className="max-h-[520px] overflow-auto rounded-2xl border bg-card/60">
+                <table className="w-full min-w-[820px] text-sm">
+                  <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_hsl(var(--border))]">
+                    <tr>
+                      {["Date", "Sessions", "Organic", "Users", "New users", "Pageviews", "Avg. duration", "Bounce rate"].map((h, i) => (
+                        <th
+                          key={h}
+                          scope="col"
+                          className={cn(
+                            "px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
+                            i === 0 ? "text-left" : "text-right",
+                          )}
+                        >
+                          {h}
+                        </th>
+                      ))}
+                      {canManage && (
+                        <th scope="col" className="w-10">
+                          <span className="sr-only">Edit</span>
+                        </th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...rows].reverse().map((r) => {
+                      const d = toDate(r.date);
+                      const share = r.sessions ? (r.organic_sessions / r.sessions) * 100 : 0;
+                      return (
+                        <tr key={r.date} className="group border-t border-border/60 transition-colors hover:bg-foreground/[0.025]">
+                          <th scope="row" className="px-3 py-2.5 text-left font-normal whitespace-nowrap">
+                            <span className="font-medium tabular-nums">{format(d, "dd MMM")}</span>
+                            <span className="ml-2 text-xs text-muted-foreground">{format(d, "EEE")}</span>
+                          </th>
+                          <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmtNumber(r.sessions)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">
+                            {fmtNumber(r.organic_sessions)}
+                            <span className="ml-1.5 text-xs text-muted-foreground">{share.toFixed(0)}%</span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{fmtNumber(r.users)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{fmtNumber(r.new_users)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{fmtNumber(r.pageviews)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{fmtDuration(r.avg_session_duration)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{fmtPct(r.bounce_rate)}</td>
                           {canManage && (
-                            <TableCell className="text-right">
+                            <td className="px-2 py-1.5 text-right">
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7"
+                                className="h-7 w-7 opacity-50 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                                 onClick={() => openEdit(r)}
+                                aria-label={`Edit ${fmtDate(r.date)}`}
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
-                            </TableCell>
+                            </td>
                           )}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-        </>
-      )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  {summary && (
+                    <tfoot className="sticky bottom-0 bg-card shadow-[0_-1px_0_hsl(var(--border))]">
+                      <tr className="font-semibold">
+                        <th scope="row" className="px-3 py-3 text-left">Total</th>
+                        <td className="px-3 py-3 text-right tabular-nums">{fmtNumber(summary.totalSessions)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          {fmtNumber(summary.totalOrganicSessions)}
+                          <span className="ml-1.5 text-xs font-normal text-muted-foreground">{summary.organicPercentage.toFixed(0)}%</span>
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{fmtNumber(summary.totalUsers)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{fmtNumber(totalNewUsers)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{fmtNumber(totalPageviews)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{fmtDuration(avgDuration)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{fmtPct(summary.avgBounceRate)}</td>
+                        {canManage && <td />}
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </section>
+          </>
+        ))}
 
       {canManage && (
         <SeoDataEntryDialog
@@ -337,22 +439,44 @@ export const SeoAnalyticsTab = ({
   );
 };
 
-function KpiCard({
-  title,
+/** KPI tile with an optional sparkline (one series, so no legend). */
+function Kpi({
+  label,
   value,
-  subtitle,
+  hint,
+  spark,
+  color,
+  share,
 }: {
-  title: string;
+  label: string;
   value: string;
-  subtitle?: string;
+  hint?: string;
+  spark?: number[];
+  color?: string;
+  share?: number;
 }) {
+  const pts = (spark ?? []).map((v) => v || 0);
+  const max = Math.max(1, ...pts);
+  const path =
+    pts.length > 1
+      ? pts.map((v, i) => `${i === 0 ? "M" : "L"}${((i / (pts.length - 1)) * 100).toFixed(2)},${(22 - (v / max) * 20).toFixed(2)}`).join(" ")
+      : "";
   return (
-    <Card>
-      <CardContent className="pt-6">
-        <p className="text-sm text-muted-foreground">{title}</p>
-        <p className="text-3xl font-bold mt-1">{value}</p>
-        {subtitle && <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>}
-      </CardContent>
-    </Card>
+    <div className="rounded-2xl border bg-card/70 p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mt-1 font-display text-2xl font-bold tabular-nums">{value}</p>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {share !== undefined ? (
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, share)}%`, backgroundColor: color }} />
+        </div>
+      ) : (
+        path && (
+          <svg viewBox="0 0 100 24" preserveAspectRatio="none" className="mt-2 h-6 w-full" aria-hidden="true">
+            <path d={path} fill="none" stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+          </svg>
+        )
+      )}
+    </div>
   );
 }

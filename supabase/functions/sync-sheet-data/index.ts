@@ -14,6 +14,8 @@ interface SheetColumnMappings {
   googleLeadsColumn?: string;
   metaSpendColumn?: string;
   metaLeadsColumn?: string;
+  /** Optional: positive (good-quality) leads per day, all channels together. */
+  positiveLeadsColumn?: string;
 }
 
 const MONTH_NAMES: Record<string, number> = {
@@ -186,6 +188,9 @@ function buildDailyRow(
   sheetValues: { googleSpend: number; googleLeads: number; metaSpend: number; metaLeads: number },
   writeGoogle: boolean,
   writeMeta: boolean,
+  // undefined = the sheet has no positive column mapped (leave the stored value alone);
+  // null = mapped but this day's cell is empty (store 'not recorded', not 0)
+  positiveLeads?: number | null,
 ) {
   const googleSpend = writeGoogle ? sheetValues.googleSpend : existing?.google_spend ?? 0;
   const googleLeads = writeGoogle ? sheetValues.googleLeads : existing?.google_leads ?? 0;
@@ -198,7 +203,9 @@ function buildDailyRow(
   const totalSpend = googleSpend + metaSpend;
   const averageCPL = totalLeads > 0 ? totalSpend / totalLeads : 0;
 
-  const row: Record<string, number> = { average_cpl: averageCPL };
+  const row: Record<string, number | null> = { average_cpl: averageCPL };
+  // Only written when the sheet records it, so other clients are untouched
+  if (positiveLeads !== undefined) row.positive_leads = positiveLeads;
   if (writeGoogle) {
     row.google_spend = googleSpend;
     row.google_leads = googleLeads;
@@ -239,8 +246,61 @@ Deno.serve(async (req) => {
       clientId,
       writeGoogle = true,
       writeMeta = true,
-    }: { clientId: string; writeGoogle?: boolean; writeMeta?: boolean } = await req.json();
+    }: { clientId?: string; writeGoogle?: boolean; writeMeta?: boolean } = await req.json().catch(() => ({}));
     clientIdForLog = clientId;
+
+    // Scheduled fan-out: with no clientId, the cron (SYNC_SECRET only) syncs
+    // every client that has a sheet, writing just the side(s) with no ad
+    // account connected (the same rule the dashboard uses). Each client runs
+    // as its own invocation so one bad sheet can't fail the rest.
+    if (!clientId) {
+      const syncSecret = Deno.env.get('SYNC_SECRET');
+      if (!syncSecret || req.headers.get('Authorization') !== `Bearer ${syncSecret}`) {
+        throw new Error('Client ID is required');
+      }
+      const { data: sheetClients, error: listError } = await supabaseClient
+        .from('clients')
+        .select('id, google_ads_customer_id, meta_ad_account_id')
+        .not('google_sheets_url', 'is', null);
+      if (listError) throw listError;
+
+      const selfUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/sync-sheet-data`;
+      const jobs = (sheetClients ?? [])
+        .map((c) => ({ clientId: c.id, writeGoogle: !c.google_ads_customer_id, writeMeta: !c.meta_ad_account_id }))
+        .filter((b) => b.writeGoogle || b.writeMeta);
+
+      // Each client is its own invocation; run them 5 at a time in the
+      // background so the cron request returns at once instead of hitting the
+      // 150s gateway timeout. Per-client outcomes land in sync_logs.
+      const runAll = async () => {
+        for (let i = 0; i < jobs.length; i += 5) {
+          await Promise.allSettled(
+            jobs.slice(i, i + 5).map(async (body) => {
+              try {
+                const res = await fetch(selfUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncSecret}` },
+                  body: JSON.stringify(body),
+                });
+                await res.body?.cancel();
+                if (!res.ok) console.error('Sheet fan-out: client', body.clientId, 'returned', res.status);
+              } catch (err) {
+                console.error('Sheet fan-out failed for client', body.clientId, err);
+              }
+            }),
+          );
+        }
+      };
+      // deno-lint-ignore no-explicit-any
+      const runtime = (globalThis as any).EdgeRuntime;
+      if (runtime?.waitUntil) runtime.waitUntil(runAll());
+      else await runAll();
+
+      return new Response(
+        JSON.stringify({ success: true, dispatched: jobs.length }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // Skip entirely if the caller doesn't want either side written (defensive; the
     // Dashboard only invokes this when at least one side needs the sheet).
@@ -337,6 +397,7 @@ Deno.serve(async (req) => {
     const googleLeadsColIndex = mappings.googleLeadsColumn ? colToIndex(mappings.googleLeadsColumn) : -1;
     const metaSpendColIndex = mappings.metaSpendColumn ? colToIndex(mappings.metaSpendColumn) : -1;
     const metaLeadsColIndex = mappings.metaLeadsColumn ? colToIndex(mappings.metaLeadsColumn) : -1;
+    const positiveColIndex = mappings.positiveLeadsColumn ? colToIndex(mappings.positiveLeadsColumn.toUpperCase()) : -1;
 
     let syncedCount = 0;
     let skippedCount = 0;
@@ -475,13 +536,17 @@ Deno.serve(async (req) => {
           const month = date.getMonth() + 1;
           const year = date.getFullYear();
 
+          // Look up by (client_id, date) only — that's daily_performance's
+          // UNIQUE constraint. Including month/year here made a row whose
+          // month column disagreed with its own date invisible to this query:
+          // the lookup missed, the insert below then hit the unique constraint
+          // and failed, so such a row could never be corrected. month/year are
+          // re-derived from the date on write instead.
           const { data: existing } = await supabaseClient
             .from('daily_performance')
             .select('id, google_spend, google_leads, meta_spend, meta_leads')
             .eq('client_id', clientId)
             .eq('date', parsedDate)
-            .eq('month', month)
-            .eq('year', year)
             .maybeSingle();
 
           const dailyRow = buildDailyRow(
@@ -489,12 +554,13 @@ Deno.serve(async (req) => {
             { googleSpend, googleLeads, metaSpend, metaLeads },
             writeGoogle,
             writeMeta,
+            positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
           );
 
           if (existing) {
             const { error: writeError } = await supabaseClient
               .from('daily_performance')
-              .update(dailyRow)
+              .update({ month, year, ...dailyRow })
               .eq('id', existing.id);
             if (writeError) {
               console.error(`Update failed for line ${lineNum} (${parsedDate}):`, writeError.message);
@@ -504,9 +570,9 @@ Deno.serve(async (req) => {
           } else {
             const { error: writeError } = await supabaseClient
               .from('daily_performance')
-              .insert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow });
+              .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
             if (writeError) {
-              console.error(`Insert failed for line ${lineNum} (${parsedDate}):`, writeError.message);
+              console.error(`Write failed for line ${lineNum} (${parsedDate}):`, writeError.message);
               writeErrors++;
               return;
             }
@@ -565,8 +631,6 @@ Deno.serve(async (req) => {
           .select('id, google_spend, google_leads, meta_spend, meta_leads')
           .eq('client_id', clientId)
           .eq('date', parsedDate)
-          .eq('month', month)
-          .eq('year', year)
           .maybeSingle();
 
         const dailyRow = buildDailyRow(
@@ -574,12 +638,13 @@ Deno.serve(async (req) => {
           { googleSpend, googleLeads, metaSpend, metaLeads },
           writeGoogle,
           writeMeta,
+          positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
         );
 
         if (existing) {
           const { error: writeError } = await supabaseClient
             .from('daily_performance')
-            .update(dailyRow)
+            .update({ month, year, ...dailyRow })
             .eq('id', existing.id);
           if (writeError) {
             console.error(`Update failed for row ${i + 3} (${parsedDate}):`, writeError.message);
@@ -589,9 +654,9 @@ Deno.serve(async (req) => {
         } else {
           const { error: writeError } = await supabaseClient
             .from('daily_performance')
-            .insert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow });
+            .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
           if (writeError) {
-            console.error(`Insert failed for row ${i + 3} (${parsedDate}):`, writeError.message);
+            console.error(`Write failed for row ${i + 3} (${parsedDate}):`, writeError.message);
             writeErrors++;
             continue;
           }

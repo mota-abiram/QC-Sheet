@@ -95,8 +95,13 @@ export const useClientData = () => {
         googleAdsCustomerId: (client as any).google_ads_customer_id || undefined,
         googleAdsLoginCustomerId: (client as any).google_ads_login_customer_id || undefined,
         metaAdAccountId: (client as any).meta_ad_account_id || undefined,
+        spendflowName: (client as any).spendflow_name || undefined,
+        location: client.location || undefined,
+        configuration: client.configuration || undefined,
         metaTokenIndex: (client as any).meta_token_index ?? undefined,
         gaPropertyId: (client as any).ga_property_id || undefined,
+        gbpAccountId: client.gbp_account_id || undefined,
+        gbpLocationId: client.gbp_location_id || undefined,
         whatsappGroupId: (client as any).whatsapp_group_id || undefined,
         clientType: ((client as any).client_type as any) || 'both',
         enabledActivities: (client.enabled_activities as any) || {
@@ -125,6 +130,42 @@ export const useClientData = () => {
     const currentYear = now.getFullYear();
     const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
 
+    // Make sure every client has this month's budget before reading scopes:
+    // budgets carry forward from the previous month unless someone has already
+    // changed them. This is idempotent and a no-op once the nightly job (or an
+    // earlier visit) has already filled the month in.
+    const { error: carryError } = await supabase.rpc('carry_forward_client_scopes', {
+      p_month: currentMonth,
+      p_year: currentYear,
+    });
+
+    if (carryError) {
+      console.error('Error carrying budgets forward:', carryError);
+    }
+
+    // One row per client per day passes the API's 1000-row cap late in a month, so read in pages
+    const fetchMonthPerformance = async () => {
+      const pageSize = 1000;
+      const rows: any[] = [];
+      for (let from = 0; ; from += pageSize) {
+        const { data, error: pageError } = await supabase
+          .from('daily_performance')
+          .select('*')
+          .eq('month', currentMonth)
+          .eq('year', currentYear)
+          .order('date', { ascending: false })
+          .order('id')
+          .range(from, from + pageSize - 1);
+        if (pageError) {
+          console.error('Error fetching daily performance:', pageError);
+          break;
+        }
+        rows.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+      }
+      return { data: rows };
+    };
+
     // Fast parallel batch query for all required tables
     const [
       { data: clientsData, error },
@@ -141,7 +182,7 @@ export const useClientData = () => {
       supabase.from('pods').select('id, name'),
       supabase.from('client_assignments').select('client_id, user_id'),
       supabase.from('client_scopes').select('*').eq('month', currentMonth).eq('year', currentYear),
-      supabase.from('daily_performance').select('*').eq('month', currentMonth).eq('year', currentYear).order('date', { ascending: false }),
+      fetchMonthPerformance(),
       supabase.from('marketing_activity_entries').select('client_id, count').eq('month', currentMonth).eq('year', currentYear),
       supabase.from('client_activity_types').select('client_id, target_count'),
     ]);
@@ -342,8 +383,14 @@ export const useClientData = () => {
         google_ads_customer_id: client.googleAdsCustomerId || null,
         google_ads_login_customer_id: client.googleAdsLoginCustomerId || null,
         meta_ad_account_id: client.metaAdAccountId || null,
+        spendflow_name: client.spendflowName?.trim() || null,
+        location: client.location?.trim() || null,
+        configuration: client.configuration?.trim() || null,
         meta_token_index: client.metaTokenIndex ?? null,
         ga_property_id: client.gaPropertyId || null,
+        // Only sent when set: sending null would fail every save where the GBP columns are missing
+        ...(client.gbpAccountId ? { gbp_account_id: client.gbpAccountId } : {}),
+        ...(client.gbpLocationId ? { gbp_location_id: client.gbpLocationId } : {}),
         google_sheets_api_key: client.googleSheetsApiKey || null,
         sheet_column_mappings: client.sheetColumnMappings || {},
         enabled_activities: client.enabledActivities as any,
@@ -458,8 +505,14 @@ export const useClientData = () => {
       google_ads_customer_id: client.googleAdsCustomerId || null,
       google_ads_login_customer_id: client.googleAdsLoginCustomerId || null,
       meta_ad_account_id: client.metaAdAccountId || null,
+      spendflow_name: client.spendflowName?.trim() || null,
+      location: client.location?.trim() || null,
+      configuration: client.configuration?.trim() || null,
       meta_token_index: client.metaTokenIndex ?? null,
       ga_property_id: client.gaPropertyId || null,
+      // Only sent when set: sending null would fail every save where the GBP columns are missing
+      ...(client.gbpAccountId ? { gbp_account_id: client.gbpAccountId } : {}),
+      ...(client.gbpLocationId ? { gbp_location_id: client.gbpLocationId } : {}),
       enabled_activities: client.enabledActivities as any,
       logo_url: client.logoUrl || null,
       client_type: client.clientType || 'both',

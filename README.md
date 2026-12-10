@@ -1,73 +1,225 @@
-# Welcome to your Lovable project
+# trackr
 
-## Project info
+An internal client-performance dashboard for a digital marketing agency. It pulls
+each client's ad spend, leads and analytics into one place, tracks them against the
+budget and lead targets agreed in the client's scope, and gives the team the daily
+workflow around that — data entry, task assignment, POD meetings, and client reports.
 
-**URL**: https://lovable.dev/projects/39439a2b-ce88-44af-b5cb-394082d37d91
+Built with Vite + React + TypeScript, shadcn/ui + Tailwind, TanStack Query, and
+Supabase (Postgres + Auth + Edge Functions) as the backend.
 
-## How can I edit this code?
+---
 
-There are several ways of editing your application.
+## What problem it solves
 
-**Use Lovable**
+Before trackr, per-client performance lived in spreadsheets: one sheet per client,
+manually updated, with no shared view of who is overspending, who is short on leads,
+or which client has run out of ad funds. trackr replaces that with:
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/39439a2b-ce88-44af-b5cb-394082d37d91) and start prompting.
+- **One source of truth per client** — scope (monthly budget, split across Google/Meta,
+  target leads, target CPL) stored once and used everywhere.
+- **Automatic data ingestion** — spend and leads come straight from the Google Ads API
+  and Meta Marketing API, with the old Google Sheets sync as a per-platform fallback.
+- **Pacing at a glance** — how much of the month's budget is spent vs. how much of the
+  month has elapsed, projected month-end spend and leads, CPL vs. target.
+- **Team workflow** — PODs (small cross-functional teams), daily task matrices,
+  weekly meeting notes, and emailed task assignments.
 
-Changes made via Lovable will be committed automatically to this repo.
+---
 
-**Use your preferred IDE**
+## Core concepts
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+| Concept | Meaning |
+|---|---|
+| **Client** | An agency client. Has a display name, a client type (`performance`, `social_media`, or `both`), assigned team members, and optional links to a Google Ads account, a Meta ad account, a GA4 property, and a Google Sheet. |
+| **Scope** | The monthly commercial agreement: total scope value, daily budget, Google/Meta budget split, target leads and CPL per platform, content deliverable targets, client rating. Editable from the dashboard. |
+| **Daily performance** | One row per client per day: Google spend/leads, Meta spend/leads, derived CPLs. Synced automatically or entered by hand. |
+| **Marketing activities** | Non-ad deliverables (FB/Instagram posts, LinkedIn blogs, WhatsApp blasts, email campaigns, website work, YouTube, AdRoll, plus custom activity types) counted against monthly targets. |
+| **POD** | A team unit that owns a set of clients, with a manager, members, a daily task board and weekly meeting notes. |
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+---
 
-Follow these steps:
+## Roles and access
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+Auth is Supabase Auth (email + password); there is no self-signup — an admin creates
+users. Roles come from the `user_roles` table:
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+- **admin** — full access: all clients, user management, activity types, PODs, integrations.
+- **pod_manager** — admin-equivalent CRUD, but scoped to the clients in the PODs they manage. Can create clients and assign themselves.
+- **team_lead** — elevated read/edit across their clients.
+- **account_manager** / **performance_team** — see and update the clients they're assigned to.
 
-# Step 3: Install the necessary dependencies.
-npm i
+Row Level Security in Postgres enforces this server-side (`has_client_access`), so a
+user only ever receives rows for the clients they're entitled to. Per-member client
+visibility can be narrowed further inside a POD.
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
+---
+
+## Screens and how they're used
+
+Routes are hash-based (`/#/...`), and everything except `/login` requires a session.
+
+### Client list — `/`
+The landing page. A card or list view of every client the user can see, each showing
+budget status, lead status and rating. Supports filtering by budget status, lead status,
+rating and POD; sorting; and pinning frequently checked clients (stored in localStorage).
+
+*Used by:* everyone, as the morning triage view — "which of my clients are off-pace today?"
+
+### Client dashboard — `/dashboard/:clientId`
+The main screen. A month selector at the top, then three tabs:
+
+- **Performance** — metric cards (amount spent, amount left, % spent vs. % of month
+  elapsed, over/under spend, total and average CPL, leads achieved vs. target, projected
+  month-end spend and leads), a platform breakdown for Google vs. Meta, trend charts, and
+  a day-by-day performance table.
+- **Marketing** — deliverables done vs. targeted for each enabled activity, with charts.
+- **SEO / GA4** — Google Analytics 4 metrics for the client's property, synced daily,
+  with an admin backfill button.
+
+The header also carries:
+- **Edit Scope** — change budgets, targets and rating inline.
+- **Funds alert** — a red *Alert* button per platform when the client's ad account has
+  fewer than 5 days of funding runway left, fed by a read-only feed from the separate
+  budget-tracker app. Clicking it opens the budget tracker.
+- **Download report** — a PDF (jsPDF) monthly report for the client.
+- **WhatsApp share** — formats the month's headline numbers as a message and opens
+  WhatsApp Web (or the app on mobile) so an account manager can send an update.
+- **Sync status bar** — when each platform last synced and whether it failed.
+
+*Used by:* account managers for client check-ins and reporting; performance marketers
+for pacing decisions; leadership for a fast health read.
+
+### Daily data entry — `/daily-data/:clientId`
+Manual entry of a day's Google/Meta spend and leads, plus marketing activity counts,
+with a list of recent entries. This is the fallback for clients whose ad accounts aren't
+connected to the APIs yet, and the place to record manual figures (e.g. Hotstar spend,
+which has no public API, and manual site visits).
+
+### Client management — `/client-management`
+Create and edit clients: display name, client type, team assignments, enabled activities,
+default content targets, and the integration IDs — Google Ads account, Meta ad account,
+GA4 Property ID, Google Sheet URL and column mappings. Ad accounts are picked from
+dropdowns populated from the agency's Google MCC and Meta Business Portfolios.
+
+### Activity management — `/activity-management`
+Three views: activities grouped **by activity type**, grouped **by client**, and (admins
+only) **manage** — defining the catalogue of activity types available to assign.
+
+### POD management — `/pod-management`
+- **PODs** — create PODs, set a manager, add members, assign clients, and narrow which
+  clients each member sees.
+- **Daily** — a client × team-member task matrix. Type a task into a cell to assign it;
+  mentions are supported. Assignments can be emailed out, individually or as one
+  consolidated daily report per person.
+- **Meetings** — weekly meeting notes per POD.
+
+### User management — `/user-management`
+Admin (and pod manager, within their pod) screen to create users, set their role, and
+manage existing accounts. Runs through the `manage-users` Edge Function using the
+service-role key, so no admin credentials touch the browser.
+
+---
+
+## Data flow
+
+```
+Google Ads API ─┐
+Meta Ads API   ─┤→ Edge Functions (cron) → daily_performance ─┐
+Google Sheets  ─┘                                             ├→ React app (TanStack Query)
+GA4 Data API ────→ daily-sync (cron)     → daily_metrics    ──┘
+Manual entry ────────────────────────────→ daily_performance
 ```
 
-**Edit a file directly in GitHub**
+Ingestion is **per platform and per client**. If a client's Google Ads account is
+connected, Google numbers come from the API; if Meta isn't connected yet, Meta numbers
+keep coming from that client's spreadsheet. Nothing breaks when only half is wired up.
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+### Edge Functions (`supabase/functions/`)
 
-**Use GitHub Codespaces**
+| Function | Purpose |
+|---|---|
+| `sync-google-ads` | Pulls spend + conversions per client from the Google Ads API. |
+| `sync-meta-ads` | Same for the Meta Marketing API. |
+| `sync-sheet-data` | Legacy/fallback ingestion from each client's Google Sheet, with configurable column and date-format mappings. |
+| `daily-sync` | GA4 → `daily_metrics`, run nightly by pg_cron. |
+| `ga4-backfill` | Admin-triggered 30-day GA4 backfill for one client. |
+| `google-ads-oauth`, `list-google-ads-accounts`, `list-meta-ads-accounts` | OAuth handshake and account pickers for the client form. |
+| `fetch-meta-creatives` | Pulls creative assets for a Meta account. |
+| `check-ad-currencies` | Flags accounts whose currency doesn't match expectations. |
+| `generate-monthly-report` | Assembles the monthly report payload for PDF download. |
+| `send-task-email` | Sends single task assignments or a consolidated daily task report. |
+| `manage-users` | Privileged user create/update/delete. |
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+All writes happen inside Edge Functions using the service-role key (bypassing RLS);
+the browser client has read/limited-write access only, governed by RLS policies.
 
-## What technologies are used for this project?
+Scheduling is done with `pg_cron` inside Postgres (see the `*_schedule_sync.sql`
+migrations), calling the functions with a shared `SYNC_SECRET` bearer token.
 
-This project is built with:
+---
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+## Project layout
 
-## How can I deploy this project?
+```
+src/
+  pages/               route-level screens (Index, Dashboard, DailyDataEntry, …)
+  components/
+    dashboard/         metric cards, charts, tables, scope dialog, SEO tab, report button
+    client-management/ client create/edit form
+    pod-management/    task matrix, meeting sections, assignee pickers
+    activity-management/
+    ui/                shadcn/ui primitives
+  hooks/               data hooks (useClientData, useMonthlyData, useAuth, useSyncStatus, …)
+  utils/calculations.ts  all pacing/projection math and formatters
+  types/dashboard.ts   Client, ClientScope, DailyPerformance, CalculatedMetrics
+  integrations/supabase/  generated client + types
+supabase/
+  migrations/          schema, RLS policies, cron schedules
+  functions/           Deno Edge Functions
+```
 
-Simply open [Lovable](https://lovable.dev/projects/39439a2b-ce88-44af-b5cb-394082d37d91) and click on Share -> Publish.
+Key derived metrics (`src/utils/calculations.ts`): amount spent/left, % spent vs. %
+of month elapsed, over/under spend, total and average CPL, leads vs. target, and
+straight-line projections for month-end spend and leads.
 
-## Can I connect a custom domain to my Lovable project?
+---
 
-Yes, you can!
+## Running locally
 
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
+Requires Node.js (or Bun) and a Supabase project.
 
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+```sh
+npm install
+npm run dev        # Vite dev server with HMR
+npm run build      # production build to dist/
+npm run lint
+```
+
+Environment (`.env`):
+
+```
+VITE_SUPABASE_URL=...
+VITE_SUPABASE_PROJECT_ID=...
+VITE_SUPABASE_PUBLISHABLE_KEY=...
+VITE_FUNDS_RUNWAY_URL=...        # optional; defaults to the hosted runway endpoint
+```
+
+Backend secrets (`GA4_SERVICE_ACCOUNT`, `SYNC_SECRET`, Google Ads and Meta credentials,
+the email provider key) are set with `supabase secrets set` and never reach the browser.
+
+Applying schema changes and deploying functions:
+
+```sh
+supabase link --project-ref <project-ref>
+supabase db push
+supabase functions deploy <function-name>
+supabase gen types typescript --linked > src/integrations/supabase/types.ts
+```
+
+---
+
+## Further reading
+
+- [GA4_SEO_MERGE.md](GA4_SEO_MERGE.md) — how the GA4/SEO tab works, and how to connect a client's GA4 property.
+- [META_GOOGLE_ADS_INTEGRATION.md](META_GOOGLE_ADS_INTEGRATION.md) — user-facing guide to connecting Google Ads and Meta accounts, and what happens when they aren't connected.

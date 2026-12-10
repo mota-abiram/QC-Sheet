@@ -29,6 +29,8 @@ export interface WeeklyMeeting {
   holdRateActual: number | null;
   ctrActual: number | null;
   qualityPercentActual: number | null;
+  positiveLeadsMeta: number | null;
+  positiveLeadsGoogle: number | null;
   costPerSiteVisitActualLegacy: number | null;
   weeklySeoRankingsActual: number | null;
   engagementActual: number | null;
@@ -86,6 +88,16 @@ export const getWeeksInMonth = (month: number, year: number): WeekInfo[] => {
   return weeks;
 };
 
+// A week's share of a monthly target, split by the days the week actually
+// covers. Allocated cumulatively so the weeks always add up to the monthly
+// target exactly: a 2-a-month activity gets 0,1,0,1,0 rather than 0 every
+// week, and a short final week gets a short-week target.
+export const weekShareOfTarget = (monthlyTarget: number, week: WeekInfo, month: number, year: number): number => {
+  const daysInMonth = getDaysInMonth(new Date(year, month - 1));
+  const upTo = (day: number) => Math.round((monthlyTarget * day) / daysInMonth);
+  return upTo(week.endDate.getDate()) - upTo(week.startDate.getDate() - 1);
+};
+
 export const calculateWeeklyTarget = (monthlyTarget: number, month: number, year: number): number => {
   const daysInMonth = getDaysInMonth(new Date(year, month - 1));
   const dailyTarget = monthlyTarget / daysInMonth;
@@ -117,6 +129,8 @@ const mapDbToMeeting = (data: any): WeeklyMeeting => ({
   holdRateActual: data.hold_rate_actual,
   ctrActual: data.ctr_actual,
   qualityPercentActual: data.quality_percent_actual,
+  positiveLeadsMeta: data.positive_leads_meta ?? null,
+  positiveLeadsGoogle: data.positive_leads_google ?? null,
   costPerSiteVisitActualLegacy: data.cost_per_site_visit_actual,
   weeklySeoRankingsActual: data.weekly_seo_rankings_actual,
   engagementActual: data.engagement_actual,
@@ -186,6 +200,8 @@ export const useWeeklyMeetings = (clientId: string | undefined, month: number, y
           hold_rate_actual: updates.holdRateActual ?? null,
           ctr_actual: updates.ctrActual ?? null,
           quality_percent_actual: updates.qualityPercentActual ?? null,
+          positive_leads_meta: updates.positiveLeadsMeta ?? null,
+          positive_leads_google: updates.positiveLeadsGoogle ?? null,
           weekly_seo_rankings_actual: updates.weeklySeoRankingsActual ?? null,
           engagement_actual: updates.engagementActual ?? null,
           traffic_movement_actual: updates.trafficMovementActual ?? null,
