@@ -19,7 +19,7 @@
 //   GOOGLE_ADS_LOGIN_CUSTOMER_ID   (one MCC id, or comma-separated for several)
 // ============================================================
 
-const GOOGLE_ADS_API_VERSION = "v26"; // v21 sunset 2026-08-05; v26 is supported until ~Nov 2027
+const GOOGLE_ADS_API_VERSION = Deno.env.get("GOOGLE_ADS_API_VERSION") || "v26"; // v21 sunset 2026-08-05; v26 is supported until ~Nov 2027
 
 export interface DailyAdsMetric {
   date: string; // YYYY-MM-DD
@@ -160,7 +160,10 @@ export async function fetchDailyMetrics(
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Google Ads query failed (${res.status}): ${body}`);
+    const cleanMsg = body.includes("<!DOCTYPE") || body.includes("<html")
+      ? `Google Ads API returned HTTP ${res.status}: ${res.statusText || "Endpoint Error"}`
+      : body;
+    throw new Error(`Google Ads query failed (${res.status}): ${cleanMsg}`);
   }
 
   // searchStream returns a JSON array of { results: [...] } chunks.

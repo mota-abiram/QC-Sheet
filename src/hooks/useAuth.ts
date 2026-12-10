@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -85,11 +85,11 @@ export const useAuth = () => {
     return { error };
   };
 
-  const isAdmin = () => userRoles.includes('admin');
-  const isTeamLead = () => userRoles.includes('team_lead');
-  const isPerformanceTeam = () => userRoles.includes('performance_team');
-  const isAccountManager = () => userRoles.includes('account_manager');
-  const isPodManager = () => managedPodIds.length > 0;
+  const isAdmin = useCallback(() => userRoles.includes('admin'), [userRoles]);
+  const isTeamLead = useCallback(() => userRoles.includes('team_lead'), [userRoles]);
+  const isPerformanceTeam = useCallback(() => userRoles.includes('performance_team'), [userRoles]);
+  const isAccountManager = useCallback(() => userRoles.includes('account_manager'), [userRoles]);
+  const isPodManager = useCallback(() => managedPodIds.length > 0, [managedPodIds]);
 
   return {
     user,

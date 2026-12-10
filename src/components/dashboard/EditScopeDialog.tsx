@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Settings } from "lucide-react";
+import { Target } from "lucide-react";
 import { ClientScope, EnabledActivities, ContentTargets } from "@/types/dashboard";
 import { useToast } from "@/hooks/use-toast";
 
@@ -124,8 +124,8 @@ export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities,
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" disabled={!canEdit}>
-          <Settings className="h-4 w-4 mr-2" />
+        <Button variant="outline" size="sm" disabled={!canEdit} className="h-9 px-4 rounded-full font-semibold">
+          <Target className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
           Edit Monthly Budget
         </Button>
       </DialogTrigger>

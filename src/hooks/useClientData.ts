@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Client, ClientScope, DailyPerformance, MarketingActivity } from '@/types/dashboard';
 
@@ -24,6 +24,13 @@ export interface ClientStatus {
   podName: string | null;
 }
 
+// In-memory cache for client statuses to prevent layout flash and redundant queries
+let cachedClientStatuses: ClientStatus[] | null = null;
+export const getCachedClientStatuses = () => cachedClientStatuses;
+export const setCachedClientStatuses = (statuses: ClientStatus[]) => {
+  cachedClientStatuses = statuses;
+};
+
 export const useClientData = () => {
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,76 +48,83 @@ export const useClientData = () => {
       return;
     }
 
-    const clientsWithData = await Promise.all(
-      (clientsData || []).map(async (client) => {
-        // Fetch assignments for this client
-        const { data: assignments } = await supabase
-          .from('client_assignments')
-          .select('user_id')
-          .eq('client_id', client.id);
+    const { data: allAssignments } = await supabase
+      .from('client_assignments')
+      .select('client_id, user_id');
 
-        const assignedUserIds = assignments?.map(a => a.user_id) || [];
+    const clientAssignmentsMap = new Map<string, string[]>();
+    const allUserIdsSet = new Set<string>();
+    (allAssignments || []).forEach(a => {
+      const list = clientAssignmentsMap.get(a.client_id) || [];
+      list.push(a.user_id);
+      clientAssignmentsMap.set(a.client_id, list);
+      allUserIdsSet.add(a.user_id);
+    });
 
-        // Fetch user roles to determine who is account manager vs performance marketer
-        let accountManagerId: string | undefined;
-        let performanceMarketerId: string | undefined;
+    let userRoleMap = new Map<string, string>();
+    const allUserIds = Array.from(allUserIdsSet);
+    if (allUserIds.length > 0) {
+      const { data: userRoles } = await supabase
+        .from('user_roles')
+        .select('user_id, role')
+        .in('user_id', allUserIds);
 
-        if (assignedUserIds.length > 0) {
-          const { data: userRoles } = await supabase
-            .from('user_roles')
-            .select('user_id, role')
-            .in('user_id', assignedUserIds);
+      userRoles?.forEach(ur => {
+        userRoleMap.set(ur.user_id, ur.role);
+      });
+    }
 
-          userRoles?.forEach(ur => {
-            if (ur.role === 'account_manager') {
-              accountManagerId = ur.user_id;
-            } else if (ur.role === 'performance_team') {
-              performanceMarketerId = ur.user_id;
-            }
-          });
-        }
+    const clientsWithData: Client[] = (clientsData || []).map((client) => {
+      const assignedUserIds = clientAssignmentsMap.get(client.id) || [];
+      let accountManagerId: string | undefined;
+      let performanceMarketerId: string | undefined;
 
-        return {
-          id: client.id,
-          name: client.name,
-          displayName: client.display_name,
-          accountManagerId,
-          performanceMarketerId,
-          googleSheetsUrl: client.google_sheets_url || undefined,
-          googleAdsCustomerId: (client as any).google_ads_customer_id || undefined,
-          googleAdsLoginCustomerId: (client as any).google_ads_login_customer_id || undefined,
-          metaAdAccountId: (client as any).meta_ad_account_id || undefined,
-          spendflowName: (client as any).spendflow_name || undefined,
-          location: client.location || undefined,
-          configuration: client.configuration || undefined,
-          metaTokenIndex: (client as any).meta_token_index ?? undefined,
-          gaPropertyId: (client as any).ga_property_id || undefined,
-          gbpAccountId: client.gbp_account_id || undefined,
-          gbpLocationId: client.gbp_location_id || undefined,
-          whatsappGroupId: (client as any).whatsapp_group_id || undefined,
-          clientType: ((client as any).client_type as any) || 'both',
-          enabledActivities: (client.enabled_activities as any) || {
-            fbInsta: true,
-            linkedinBlogs: true,
-            whatsappBlast: true,
-            emailMarketing: true,
-            website: true,
-            youtube: true,
-            adroll: true,
-          },
-          defaultContentTargets: (client.default_content_targets as any) || {},
-          scope: {} as ClientScope,
-          dailyPerformance: [] as DailyPerformance[],
-          marketingActivities: {} as Record<string, MarketingActivity>,
-        };
-      })
-    );
+      assignedUserIds.forEach(uid => {
+        const role = userRoleMap.get(uid);
+        if (role === 'account_manager') accountManagerId = uid;
+        else if (role === 'performance_team') performanceMarketerId = uid;
+      });
+
+      return {
+        id: client.id,
+        name: client.name,
+        displayName: client.display_name,
+        accountManagerId,
+        performanceMarketerId,
+        googleSheetsUrl: client.google_sheets_url || undefined,
+        googleAdsCustomerId: (client as any).google_ads_customer_id || undefined,
+        googleAdsLoginCustomerId: (client as any).google_ads_login_customer_id || undefined,
+        metaAdAccountId: (client as any).meta_ad_account_id || undefined,
+        spendflowName: (client as any).spendflow_name || undefined,
+        location: client.location || undefined,
+        configuration: client.configuration || undefined,
+        metaTokenIndex: (client as any).meta_token_index ?? undefined,
+        gaPropertyId: (client as any).ga_property_id || undefined,
+        gbpAccountId: client.gbp_account_id || undefined,
+        gbpLocationId: client.gbp_location_id || undefined,
+        whatsappGroupId: (client as any).whatsapp_group_id || undefined,
+        clientType: ((client as any).client_type as any) || 'both',
+        enabledActivities: (client.enabled_activities as any) || {
+          fbInsta: true,
+          linkedinBlogs: true,
+          whatsappBlast: true,
+          emailMarketing: true,
+          website: true,
+          youtube: true,
+          adroll: true,
+        },
+        defaultContentTargets: (client.default_content_targets as any) || {},
+        scope: {} as ClientScope,
+        dailyPerformance: [] as DailyPerformance[],
+        marketingActivities: {} as Record<string, MarketingActivity>,
+      };
+    });
 
     setClients(clientsWithData);
     setLoading(false);
   };
 
-  const fetchClientStatuses = async (): Promise<ClientStatus[]> => {
+  const fetchClientStatuses = useCallback(async (): Promise<ClientStatus[]> => {
     const now = new Date();
     const currentMonth = now.getMonth() + 1;
     const currentYear = now.getFullYear();
@@ -129,190 +143,219 @@ export const useClientData = () => {
       console.error('Error carrying budgets forward:', carryError);
     }
 
-    const { data: clientsData, error } = await supabase
-      .from('clients')
-      .select('*')
-      .order('created_at', { ascending: true });
+    // One row per client per day passes the API's 1000-row cap late in a month, so read in pages
+    const fetchMonthPerformance = async () => {
+      const pageSize = 1000;
+      const rows: any[] = [];
+      for (let from = 0; ; from += pageSize) {
+        const { data, error: pageError } = await supabase
+          .from('daily_performance')
+          .select('*')
+          .eq('month', currentMonth)
+          .eq('year', currentYear)
+          .order('date', { ascending: false })
+          .order('id')
+          .range(from, from + pageSize - 1);
+        if (pageError) {
+          console.error('Error fetching daily performance:', pageError);
+          break;
+        }
+        rows.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+      }
+      return { data: rows };
+    };
+
+    // Fast parallel batch query for all required tables
+    const [
+      { data: clientsData, error },
+      { data: podClientsData },
+      { data: podsData },
+      { data: allAssignments },
+      { data: allScopes },
+      { data: allPerformance },
+      { data: allActivityEntries },
+      { data: allActivityTypes },
+    ] = await Promise.all([
+      supabase.from('clients').select('*').order('created_at', { ascending: true }),
+      supabase.from('pod_clients').select('client_id, pod_id'),
+      supabase.from('pods').select('id, name'),
+      supabase.from('client_assignments').select('client_id, user_id'),
+      supabase.from('client_scopes').select('*').eq('month', currentMonth).eq('year', currentYear),
+      fetchMonthPerformance(),
+      supabase.from('marketing_activity_entries').select('client_id, count').eq('month', currentMonth).eq('year', currentYear),
+      supabase.from('client_activity_types').select('client_id, target_count'),
+    ]);
 
     if (error || !clientsData) {
       console.error('Error fetching clients:', error);
       return [];
     }
 
-    // Fetch all pod_clients for POD info
-    const { data: podClientsData } = await supabase
-      .from('pod_clients')
-      .select('client_id, pod_id');
-
-    // Fetch all pods for names
-    const { data: podsData } = await supabase
-      .from('pods')
-      .select('id, name');
-
     const podMap = new Map(podsData?.map(p => [p.id, p.name]) || []);
     const clientPodMap = new Map(podClientsData?.map(pc => [pc.client_id, pc.pod_id]) || []);
 
-    const statuses = await Promise.all(
-      clientsData.map(async (client) => {
-        // Get POD info for this client
-        const podId = clientPodMap.get(client.id) || null;
-        const podName = podId ? podMap.get(podId) || null : null;
+    // Group scopes by client_id
+    const scopeMap = new Map((allScopes || []).map(s => [s.client_id, s]));
 
-        // Fetch assignments for this client
-        const { data: assignments } = await supabase
-          .from('client_assignments')
-          .select('user_id')
-          .eq('client_id', client.id);
+    // Group daily performance by client_id
+    const performanceMap = new Map<string, any[]>();
+    (allPerformance || []).forEach(p => {
+      const list = performanceMap.get(p.client_id) || [];
+      list.push(p);
+      performanceMap.set(p.client_id, list);
+    });
 
-        const assignedUserIds = assignments?.map(a => a.user_id) || [];
+    // Group marketing entries by client_id
+    const activityEntriesMap = new Map<string, any[]>();
+    (allActivityEntries || []).forEach(e => {
+      const list = activityEntriesMap.get(e.client_id) || [];
+      list.push(e);
+      activityEntriesMap.set(e.client_id, list);
+    });
 
-        // Fetch user roles and profiles to get names
-        let accountManagerNames: string[] = [];
-        let performanceTeamNames: string[] = [];
+    // Group client activity types by client_id
+    const activityTypesMap = new Map<string, any[]>();
+    (allActivityTypes || []).forEach(t => {
+      const list = activityTypesMap.get(t.client_id) || [];
+      list.push(t);
+      activityTypesMap.set(t.client_id, list);
+    });
 
-        if (assignedUserIds.length > 0) {
-          const { data: userRoles } = await supabase
-            .from('user_roles')
-            .select('user_id, role')
-            .in('user_id', assignedUserIds);
+    // Group assignments by client_id and fetch profile/roles in one single batch
+    const clientAssignmentsMap = new Map<string, string[]>();
+    const allUserIdsSet = new Set<string>();
+    (allAssignments || []).forEach(a => {
+      const list = clientAssignmentsMap.get(a.client_id) || [];
+      list.push(a.user_id);
+      clientAssignmentsMap.set(a.client_id, list);
+      allUserIdsSet.add(a.user_id);
+    });
 
-          const accountManagerIds = userRoles?.filter(ur => ur.role === 'account_manager').map(ur => ur.user_id) || [];
-          const performanceTeamIds = userRoles?.filter(ur => ur.role === 'performance_team').map(ur => ur.user_id) || [];
+    const allUserIds = Array.from(allUserIdsSet);
+    const userRoleMap = new Map<string, string[]>();
+    const profileMap = new Map<string, string>();
 
-          // Fetch profile names for account managers
-          if (accountManagerIds.length > 0) {
-            const { data: profiles } = await supabase
-              .from('profiles')
-              .select('full_name')
-              .in('id', accountManagerIds);
-            accountManagerNames = profiles?.map(p => p.full_name).filter(Boolean) || [];
-          }
+    if (allUserIds.length > 0) {
+      const [userRolesRes, profilesRes] = await Promise.all([
+        supabase.from('user_roles').select('user_id, role').in('user_id', allUserIds),
+        supabase.from('profiles').select('id, full_name').in('id', allUserIds),
+      ]);
 
-          // Fetch profile names for performance team
-          if (performanceTeamIds.length > 0) {
-            const { data: profiles } = await supabase
-              .from('profiles')
-              .select('full_name')
-              .in('id', performanceTeamIds);
-            performanceTeamNames = profiles?.map(p => p.full_name).filter(Boolean) || [];
-          }
+      (userRolesRes.data || []).forEach(ur => {
+        const roles = userRoleMap.get(ur.user_id) || [];
+        roles.push(ur.role);
+        userRoleMap.set(ur.user_id, roles);
+      });
+
+      (profilesRes.data || []).forEach(p => {
+        if (p.full_name) profileMap.set(p.id, p.full_name);
+      });
+    }
+
+    const statuses: ClientStatus[] = clientsData.map(client => {
+      const podId = clientPodMap.get(client.id) || null;
+      const podName = podId ? podMap.get(podId) || null : null;
+
+      const assignedUserIds = clientAssignmentsMap.get(client.id) || [];
+      const accountManagerNames: string[] = [];
+      const performanceTeamNames: string[] = [];
+
+      assignedUserIds.forEach(uid => {
+        const roles = userRoleMap.get(uid) || [];
+        const name = profileMap.get(uid);
+        if (name) {
+          if (roles.includes('account_manager')) accountManagerNames.push(name);
+          if (roles.includes('performance_team')) performanceTeamNames.push(name);
         }
+      });
 
-        // Fetch scope data for current month
-        const { data: scopeData } = await supabase
-          .from('client_scopes')
-          .select('*')
-          .eq('client_id', client.id)
-          .eq('month', currentMonth)
-          .eq('year', currentYear)
-          .single();
+      const scopeData = scopeMap.get(client.id);
+      const performanceData = performanceMap.get(client.id) || [];
+      const activityEntries = activityEntriesMap.get(client.id) || [];
+      const clientActivityTypes = activityTypesMap.get(client.id) || [];
 
-        // Fetch daily performance for current month
-        const { data: performanceData } = await supabase
-          .from('daily_performance')
-          .select('*')
-          .eq('client_id', client.id)
-          .eq('month', currentMonth)
-          .eq('year', currentYear)
-          .order('date', { ascending: false });
+      const rating = scopeData?.client_rating || 0;
+      const totalScope = scopeData?.total_scope || 0;
+      const dailyBudget = scopeData?.daily_budget || 0;
+      const targetLeads = (scopeData?.google_leads || 0) + (scopeData?.meta_leads || 0);
 
-        // Fetch dynamic marketing activity entries for current month
-        const { data: activityEntries } = await supabase
-          .from('marketing_activity_entries')
-          .select('count')
-          .eq('client_id', client.id)
-          .eq('month', currentMonth)
-          .eq('year', currentYear);
+      // Only consider days with actual data (any spend or leads > 0)
+      const daysWithData = performanceData.filter(
+        day => (day.google_spend || 0) > 0 || (day.meta_spend || 0) > 0 ||
+          (day.google_leads || 0) > 0 || (day.meta_leads || 0) > 0
+      );
 
-        // Fetch client activity types with targets
-        const { data: clientActivityTypes } = await supabase
-          .from('client_activity_types')
-          .select('target_count')
-          .eq('client_id', client.id);
+      const daysElapsed = daysWithData.length || 1;
+      const totalSpend = daysWithData.reduce(
+        (sum, day) => sum + (day.google_spend || 0) + (day.meta_spend || 0),
+        0
+      );
+      const totalLeads = daysWithData.reduce(
+        (sum, day) => sum + (day.google_leads || 0) + (day.meta_leads || 0),
+        0
+      );
 
-        const rating = scopeData?.client_rating || 0;
-        const totalScope = scopeData?.total_scope || 0;
-        const dailyBudget = scopeData?.daily_budget || 0;
-        const targetLeads = (scopeData?.google_leads || 0) + (scopeData?.meta_leads || 0);
+      // Budget Status Calculation
+      const avgDailySpend = totalSpend / daysElapsed;
+      const projectedSpend = avgDailySpend * daysInMonth;
+      let budgetStatus: 'Scale Up' | 'Scale Down' | 'Stable' = 'Stable';
+      if (projectedSpend > totalScope) {
+        budgetStatus = 'Scale Down';
+      } else if (projectedSpend < totalScope) {
+        budgetStatus = 'Scale Up';
+      }
 
-        // Only consider days with actual data (any spend or leads > 0)
-        const daysWithData = (performanceData || []).filter(
-          day => (day.google_spend || 0) > 0 || (day.meta_spend || 0) > 0 ||
-            (day.google_leads || 0) > 0 || (day.meta_leads || 0) > 0
-        );
+      // Lead Status Calculation
+      const avgDailyLeads = totalLeads / daysElapsed;
+      const projectedLeads = avgDailyLeads * daysInMonth;
+      let leadStatus: 'Scale Up' | 'Scale Down' | 'Stable' = 'Stable';
+      if (projectedLeads > targetLeads) {
+        leadStatus = 'Scale Down';
+      } else if (projectedLeads < targetLeads) {
+        leadStatus = 'Scale Up';
+      }
 
-        // Calculate totals from days with actual data only
-        const daysElapsed = daysWithData.length || 1;
-        const totalSpend = daysWithData.reduce(
-          (sum, day) => sum + (day.google_spend || 0) + (day.meta_spend || 0),
-          0
-        );
-        const totalLeads = daysWithData.reduce(
-          (sum, day) => sum + (day.google_leads || 0) + (day.meta_leads || 0),
-          0
-        );
+      // Marketing Performance Calculation using dynamic activities
+      const totalTargetContent = clientActivityTypes.reduce(
+        (sum, cat) => sum + (cat.target_count || 0), 0
+      );
+      const totalProducedContent = activityEntries.reduce(
+        (sum, entry) => sum + (entry.count || 0), 0
+      );
+      const marketingPerformance = totalTargetContent > 0 ? (totalProducedContent / totalTargetContent) * 100 : 0;
 
-        // Budget Status Calculation
-        const avgDailySpend = totalSpend / daysElapsed;
-        const projectedSpend = avgDailySpend * daysInMonth;
-        let budgetStatus: 'Scale Up' | 'Scale Down' | 'Stable' = 'Stable';
-        if (projectedSpend > totalScope) {
-          budgetStatus = 'Scale Down';
-        } else if (projectedSpend < totalScope) {
-          budgetStatus = 'Scale Up';
-        }
+      // Over/Under Spent = Amount Spent - (Daily Budget × Days Elapsed)
+      const expectedSpend = dailyBudget * daysElapsed;
+      const budgetDifference = totalSpend - expectedSpend;
+      const leadDifference = totalLeads - targetLeads;
 
-        // Lead Status Calculation
-        const avgDailyLeads = totalLeads / daysElapsed;
-        const projectedLeads = avgDailyLeads * daysInMonth;
-        let leadStatus: 'Scale Up' | 'Scale Down' | 'Stable' = 'Stable';
-        if (projectedLeads > targetLeads) {
-          leadStatus = 'Scale Down';
-        } else if (projectedLeads < targetLeads) {
-          leadStatus = 'Scale Up';
-        }
+      return {
+        id: client.id,
+        name: client.name,
+        displayName: client.display_name,
+        rating,
+        budgetStatus,
+        leadStatus,
+        budgetDifference,
+        leadDifference,
+        totalScope,
+        projectedSpend,
+        targetLeads,
+        projectedLeads,
+        marketingPerformance,
+        marketingProduced: totalProducedContent,
+        marketingTarget: totalTargetContent,
+        accountManagerNames,
+        performanceTeamNames,
+        podId,
+        podName,
+      };
+    });
 
-        // Marketing Performance Calculation using dynamic activities
-        const totalTargetContent = (clientActivityTypes || []).reduce(
-          (sum, cat) => sum + (cat.target_count || 0), 0
-        );
-        const totalProducedContent = (activityEntries || []).reduce(
-          (sum, entry) => sum + (entry.count || 0), 0
-        );
-        const marketingPerformance = totalTargetContent > 0 ? (totalProducedContent / totalTargetContent) * 100 : 0;
-
-        // Over/Under Spent = Amount Spent - (Daily Budget × Days Elapsed)
-        // Positive = OVER budget, Negative = UNDER budget
-        const expectedSpend = dailyBudget * daysElapsed;
-        const budgetDifference = totalSpend - expectedSpend;
-        const leadDifference = totalLeads - targetLeads;
-
-        return {
-          id: client.id,
-          name: client.name,
-          displayName: client.display_name,
-          rating,
-          budgetStatus,
-          leadStatus,
-          budgetDifference,
-          leadDifference,
-          totalScope,
-          projectedSpend,
-          targetLeads,
-          projectedLeads,
-          marketingPerformance,
-          marketingProduced: totalProducedContent,
-          marketingTarget: totalTargetContent,
-          accountManagerNames,
-          performanceTeamNames,
-          podId,
-          podName,
-        };
-      })
-    );
-
+    cachedClientStatuses = statuses;
     return statuses;
-  };
+  }, []);
 
   useEffect(() => {
     fetchClients();
@@ -345,8 +388,7 @@ export const useClientData = () => {
         configuration: client.configuration?.trim() || null,
         meta_token_index: client.metaTokenIndex ?? null,
         ga_property_id: client.gaPropertyId || null,
-        // Only sent when set: the columns come from the Google Business Profile migration,
-        // and sending them as null would fail every save where it isn't applied yet
+        // Only sent when set: sending null would fail every save where the GBP columns are missing
         ...(client.gbpAccountId ? { gbp_account_id: client.gbpAccountId } : {}),
         ...(client.gbpLocationId ? { gbp_location_id: client.gbpLocationId } : {}),
         google_sheets_api_key: client.googleSheetsApiKey || null,
@@ -468,7 +510,7 @@ export const useClientData = () => {
       configuration: client.configuration?.trim() || null,
       meta_token_index: client.metaTokenIndex ?? null,
       ga_property_id: client.gaPropertyId || null,
-      // Only sent when set (see createClient): avoids failing every save before the GBP migration is applied
+      // Only sent when set: sending null would fail every save where the GBP columns are missing
       ...(client.gbpAccountId ? { gbp_account_id: client.gbpAccountId } : {}),
       ...(client.gbpLocationId ? { gbp_location_id: client.gbpLocationId } : {}),
       enabled_activities: client.enabledActivities as any,
@@ -542,9 +584,9 @@ export const useClientData = () => {
     await fetchClients();
   };
 
-  const getClient = (clientId: string) => {
+  const getClient = useCallback((clientId: string) => {
     return clients.find(c => c.id === clientId);
-  };
+  }, [clients]);
 
   return {
     clients,

@@ -107,16 +107,18 @@ export const getDaysTillYesterday = (month: number, year: number, today: Date = 
   return daysInMonth;
 };
 
-export const formatCurrency = (amount: number): string => {
+export const formatCurrency = (amount: number | null | undefined): string => {
+  const val = typeof amount === "number" && !isNaN(amount) ? amount : 0;
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 0,
-  }).format(amount);
+  }).format(val);
 };
 
-export const formatPercent = (percent: number): string => {
-  return `${percent.toFixed(0)}%`;
+export const formatPercent = (percent: number | null | undefined): string => {
+  const val = typeof percent === "number" && !isNaN(percent) ? percent : 0;
+  return `${val.toFixed(0)}%`;
 };
 
 export const getPerformanceColor = (value: number, isNegativeBad: boolean = true): string => {

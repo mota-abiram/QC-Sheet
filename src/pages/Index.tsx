@@ -1,13 +1,12 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useClientData, ClientStatus } from "@/hooks/useClientData";
+import { ClientCardSkeletonGrid } from "@/components/ui/skeleton";
+import { useClientData, ClientStatus, getCachedClientStatuses } from "@/hooks/useClientData";
 import {
-  Settings,
   Plus,
   Star,
   Filter,
-  LogOut,
   UserCog,
   LayoutGrid,
   List,
@@ -18,13 +17,16 @@ import {
   Users,
   Building2,
   SearchX,
+  TrendingUp,
+  TrendingDown,
+  CheckCircle2,
+  ExternalLink,
 } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
-import { toast } from "sonner";
-import { Logo } from "@/components/Logo";
+import { Navbar } from "@/components/Navbar";
 import { supabase } from "@/integrations/supabase/client";
 import {
   Popover,
@@ -42,12 +44,15 @@ import {
   DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Badge } from "@/components/ui/badge";
 
 const Index = () => {
   const navigate = useNavigate();
-  const { signOut, isAdmin, isPodManager, user, userRoles } = useAuth();
+  const { isAdmin, isPodManager, userRoles } = useAuth();
   const { clients, fetchClientStatuses } = useClientData();
-  const [clientStatuses, setClientStatuses] = useState<ClientStatus[]>([]);
+  const cached = getCachedClientStatuses();
+  const [clientStatuses, setClientStatuses] = useState<ClientStatus[]>(() => cached || []);
+  const [isLoading, setIsLoading] = useState<boolean>(() => !cached || cached.length === 0);
   const [pods, setPods] = useState<{ id: string; name: string }[]>([]);
   const canCreateClient = isAdmin() || isPodManager() || userRoles.includes("pod_manager");
 
@@ -63,87 +68,80 @@ const Index = () => {
     return saved ? JSON.parse(saved) : [];
   });
 
-  // Save pinned clients to localStorage
   useEffect(() => {
     localStorage.setItem("pinnedClients", JSON.stringify(pinnedClients));
   }, [pinnedClients]);
 
   const togglePin = (clientId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setPinnedClients((prev) => (prev.includes(clientId) ? prev.filter((id) => id !== clientId) : [...prev, clientId]));
+    setPinnedClients((prev) =>
+      prev.includes(clientId) ? prev.filter((id) => id !== clientId) : [...prev, clientId]
+    );
   };
 
   useEffect(() => {
+    let isMounted = true;
     const loadData = async () => {
-      // Fetch pods
-      const { data: podsData } = await supabase.from("pods").select("id, name").order("name");
-      setPods(podsData || []);
+      try {
+        const { data: podsData } = await supabase.from("pods").select("id, name").order("name");
+        if (isMounted) setPods(podsData || []);
 
-      // Fetch client statuses
-      const statuses = await fetchClientStatuses();
-      const sortedStatuses = statuses.sort((a, b) => a.displayName.localeCompare(b.displayName));
-      setClientStatuses(sortedStatuses);
+        const statuses = await fetchClientStatuses();
+        if (isMounted) {
+          const sortedStatuses = statuses.sort((a, b) =>
+            (a?.displayName || a?.name || "").localeCompare(b?.displayName || b?.name || "")
+          );
+          setClientStatuses(sortedStatuses);
+          setIsLoading(false);
+        }
+      } catch (err) {
+        console.error("Failed to load client intelligence:", err);
+        if (isMounted) setIsLoading(false);
+      }
     };
     loadData();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
-  // Filter clients based on selected filters
-  const filteredClients = clientStatuses
-    .filter((status) => {
-      // Budget status filter
-      if (filterBudget.length > 0 && !filterBudget.includes(status.budgetStatus)) {
-        return false;
-      }
-      // Lead status filter
-      if (filterLead.length > 0 && !filterLead.includes(status.leadStatus)) {
-        return false;
-      }
-      // Rating filter
-      if (filterRating.length > 0 && !filterRating.includes(status.rating)) {
-        return false;
-      }
-      // POD filter
-      if (filterPod.length > 0) {
-        if (filterPod.includes("none") && status.podId === null) {
-          // Keep clients with no POD when "No POD" filter is selected
-        } else if (status.podId && filterPod.includes(status.podId)) {
-          // Keep clients matching selected PODs
-        } else if (!filterPod.includes("none") || status.podId !== null) {
-          return false;
+  const filteredClients = useMemo(() => {
+    return clientStatuses
+      .filter((status) => {
+        if (filterBudget.length > 0 && !filterBudget.includes(status.budgetStatus)) return false;
+        if (filterLead.length > 0 && !filterLead.includes(status.leadStatus)) return false;
+        if (filterRating.length > 0 && !filterRating.includes(status.rating)) return false;
+        if (filterPod.length > 0) {
+          if (filterPod.includes("none") && !status.podName) return true;
+          if (!status.podId || !filterPod.includes(status.podId)) return false;
         }
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      // Pinned clients always first
-      const aPinned = pinnedClients.includes(a.id);
-      const bPinned = pinnedClients.includes(b.id);
-      if (aPinned && !bPinned) return -1;
-      if (!aPinned && bPinned) return 1;
+        return true;
+      })
+      .sort((a, b) => {
+        // Pinned clients always float to top
+        const aPinned = pinnedClients.includes(a.id);
+        const bPinned = pinnedClients.includes(b.id);
+        if (aPinned && !bPinned) return -1;
+        if (!aPinned && bPinned) return 1;
 
-      // Then apply selected sort
-      switch (sortBy) {
-        case "budget":
-          return b.totalScope - a.totalScope;
-        case "rating":
-          return b.rating - a.rating;
-        case "scaleUp":
-          const scaleUpOrder = { "Scale Up": 0, Stable: 1, "Scale Down": 2 };
-          return (
-            (scaleUpOrder[a.budgetStatus as keyof typeof scaleUpOrder] ?? 1) -
-            (scaleUpOrder[b.budgetStatus as keyof typeof scaleUpOrder] ?? 1)
-          );
-        case "scaleDown":
-          const scaleDownOrder = { "Scale Down": 0, Stable: 1, "Scale Up": 2 };
-          return (
-            (scaleDownOrder[a.budgetStatus as keyof typeof scaleDownOrder] ?? 1) -
-            (scaleDownOrder[b.budgetStatus as keyof typeof scaleDownOrder] ?? 1)
-          );
-        case "name":
-        default:
-          return a.displayName.localeCompare(b.displayName);
-      }
-    });
+        if (sortBy === "name") {
+          return (a?.displayName || a?.name || "").localeCompare(b?.displayName || b?.name || "");
+        }
+        if (sortBy === "budget") return b.totalScope - a.totalScope;
+        if (sortBy === "rating") return b.rating - a.rating;
+        if (sortBy === "scaleUp") {
+          const aScale = a.budgetStatus === "Scale Up" || a.leadStatus === "Scale Up" ? 1 : 0;
+          const bScale = b.budgetStatus === "Scale Up" || b.leadStatus === "Scale Up" ? 1 : 0;
+          return bScale - aScale;
+        }
+        if (sortBy === "scaleDown") {
+          const aScale = a.budgetStatus === "Scale Down" || a.leadStatus === "Scale Down" ? 1 : 0;
+          const bScale = b.budgetStatus === "Scale Down" || b.leadStatus === "Scale Down" ? 1 : 0;
+          return bScale - aScale;
+        }
+        return 0;
+      });
+  }, [clientStatuses, filterBudget, filterLead, filterRating, filterPod, sortBy, pinnedClients]);
 
   const toggleBudgetFilter = (value: string) => {
     setFilterBudget((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
@@ -171,575 +169,549 @@ const Index = () => {
   const hasActiveFilters =
     filterBudget.length > 0 || filterLead.length > 0 || filterRating.length > 0 || filterPod.length > 0;
 
-  const handleLogout = async () => {
-    const { error } = await signOut();
-    if (error) {
-      toast.error("Failed to sign out");
-    } else {
-      toast.success("Signed out successfully");
-      navigate("/login");
-    }
-  };
+  const totalClientsCount = clientStatuses.length;
+  const scaleUpCount = clientStatuses.filter(
+    (c) => c.budgetStatus === "Scale Up" || c.leadStatus === "Scale Up"
+  ).length;
+  const stableCount = clientStatuses.filter(
+    (c) => c.budgetStatus === "Stable" && c.leadStatus === "Stable"
+  ).length;
 
   return (
-    <div className="min-h-screen app-bg">
-      <div className="container mx-auto py-12 px-6">
-        <div className="flex justify-end gap-2 mb-6">
-          {isAdmin() && (
-            <Button onClick={() => navigate("/user-management")} variant="outline" size="sm">
-              <UserCog className="h-4 w-4 mr-2" />
-              Manage Users
-            </Button>
-          )}
-          {isPodManager() && !isAdmin() && (
-            <>
-              <Button onClick={() => navigate("/pod-management")} variant="outline" size="sm">
-                <Users className="h-4 w-4 mr-2" />
-                My POD
-              </Button>
-              <Button onClick={() => navigate("/activity-management")} variant="outline" size="sm">
-                <Megaphone className="h-4 w-4 mr-2" />
-                Manage Activities
-              </Button>
-            </>
-          )}
-          {canCreateClient && !isAdmin() && (
-            <Button onClick={() => navigate("/client-management")} variant="outline" size="sm">
-              <Plus className="h-4 w-4 mr-2" />
-              Add New Client
-            </Button>
-          )}
-          <Button onClick={handleLogout} variant="outline" size="sm">
-            <LogOut className="h-4 w-4 mr-2" />
-            Logout
-          </Button>
-        </div>
+    <div className="min-h-screen app-bg flex flex-col">
+      <Navbar onAddClient={() => navigate("/client-management")} />
 
-        <div className="text-center mb-8">
-          <Logo size="lg" />
-          <h1 className="text-5xl font-extrabold mb-4 mt-6 text-gradient">Quality Check</h1>
-        </div>
-
-        {isAdmin() && (
-          <div className="flex justify-center gap-3 mb-12 flex-wrap">
-            <Button onClick={() => navigate("/client-management")} size="lg">
-              <Settings className="h-4 w-4 mr-2" />
-              Manage Clients
-            </Button>
-            <Button onClick={() => navigate("/activity-management")} size="lg" variant="secondary">
-              <Megaphone className="h-4 w-4 mr-2" />
-              Manage Activities
-            </Button>
-            <Button onClick={() => navigate("/pod-management")} size="lg" variant="secondary">
-              <Users className="h-4 w-4 mr-2" />
-              Manage PODs
-            </Button>
-            <Button onClick={() => navigate("/client-management")} variant="outline" size="lg">
-              <Plus className="h-4 w-4 mr-2" />
-              Add New Client
-            </Button>
-          </div>
-        )}
-
-
-        <div className="max-w-6xl mx-auto">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-2xl font-bold">Client Dashboards</h2>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+        {/* Editorial Hero Header */}
+        <div className="bg-white rounded-card border border-hairline p-6 sm:p-8 shadow-level1 mb-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <div className="flex items-center border rounded-lg overflow-hidden">
-                <Button
-                  variant={viewMode === "grid" ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => setViewMode("grid")}
-                  className="rounded-none"
-                >
-                  <LayoutGrid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === "list" ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => setViewMode("list")}
-                  className="rounded-none"
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
-              {/* Sort Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <ArrowUpDown className="h-4 w-4 mr-2" />
-                    Sort
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48 bg-background border">
-                  <DropdownMenuLabel>Sort By</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuRadioGroup value={sortBy} onValueChange={setSortBy}>
-                    <DropdownMenuRadioItem value="name">Name (A-Z)</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="budget">Budget (High-Low)</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="rating">Rating (High-Low)</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="scaleUp">Scale Up First</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="scaleDown">Scale Down First</DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <span className="w-2 h-2 rounded-full bg-gold" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-neutralx-secondary">
+                Quality Check Intelligence
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-ink">
+              Client Performance Dashboards
+            </h1>
+            <p className="text-sm text-neutralx-secondary max-w-2xl">
+              Track live attribution, daily ad spends, leads pacing, and content deliverables across all managed clients.
+            </p>
 
-              {/* Filter Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <Filter className="h-4 w-4 mr-2" />
-                    Filter
-                    {hasActiveFilters && (
-                      <span className="ml-2 px-1.5 py-0.5 text-xs bg-primary text-primary-foreground rounded-full">
-                        {filterBudget.length + filterLead.length + filterRating.length + filterPod.length}
-                      </span>
-                    )}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-72 bg-background border">
-                  <ScrollArea className="h-[400px]">
-                    <div className="p-2">
-                      <DropdownMenuLabel className="text-base">Budget Status</DropdownMenuLabel>
+            {/* Micro Stats Pills */}
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <span className="badge-info">
+                {isLoading ? "..." : totalClientsCount} Total Clients
+              </span>
+              <span className="badge-success">
+                {isLoading ? "..." : scaleUpCount} Scale Up
+              </span>
+              <span className="badge-gold">
+                {isLoading ? "..." : stableCount} Stable
+              </span>
+            </div>
+          </div>
+
+          {/* Quick Action Buttons */}
+          {isAdmin() && (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/client-management")}
+                className="font-semibold"
+              >
+                <Building2 className="h-4 w-4 mr-1.5 text-neutralx-secondary" />
+                Clients
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/pod-management")}
+                className="font-semibold"
+              >
+                <Users className="h-4 w-4 mr-1.5 text-neutralx-secondary" />
+                PODs
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/activity-management")}
+                className="font-semibold"
+              >
+                <Megaphone className="h-4 w-4 mr-1.5 text-neutralx-secondary" />
+                Activities
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => navigate("/client-management")}
+                className="bg-gold text-ink hover:bg-gold-bright font-semibold shadow-level1"
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                New Client
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Toolbar & Filters */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold font-display text-ink">All Portfolios</h2>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-hover text-neutralx-secondary tnum">
+              {isLoading ? "..." : filteredClients.length}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap self-stretch sm:self-auto justify-end">
+            {/* View Mode Toggle */}
+            <div className="flex items-center bg-white dark:bg-[#17161D] border border-hairline dark:border-[#2D2B35] rounded-full p-0.5 shadow-level1">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                className={cn(
+                  "p-1.5 rounded-full transition-colors",
+                  viewMode === "grid"
+                    ? "bg-ink text-white dark:bg-gold dark:text-[#111013]"
+                    : "text-neutralx-secondary hover:text-ink dark:hover:text-[#F5F4F0]"
+                )}
+                title="Grid View"
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={cn(
+                  "p-1.5 rounded-full transition-colors",
+                  viewMode === "list"
+                    ? "bg-ink text-white dark:bg-gold dark:text-[#111013]"
+                    : "text-neutralx-secondary hover:text-ink dark:hover:text-[#F5F4F0]"
+                )}
+                title="List View"
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Sort Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" className="h-9 px-3.5 rounded-full font-semibold">
+                  <ArrowUpDown className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
+                  <span>Sort</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52 rounded-panel border-hairline shadow-level2">
+                <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
+                  Sort Clients By
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuRadioGroup value={sortBy} onValueChange={setSortBy}>
+                  <DropdownMenuRadioItem value="name">Name (A-Z)</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="budget">Budget (High to Low)</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="rating">Rating (High to Low)</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="scaleUp">Scale Up First</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="scaleDown">Scale Down First</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Filter Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn(
+                    "h-9 px-3.5 rounded-full font-semibold",
+                    hasActiveFilters && "border-gold bg-gold/10 text-ink"
+                  )}
+                >
+                  <Filter className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
+                  <span>Filter</span>
+                  {hasActiveFilters && (
+                    <span className="ml-1.5 w-4 h-4 rounded-full bg-gold text-ink text-[10px] font-extrabold flex items-center justify-center">
+                      {filterBudget.length + filterLead.length + filterRating.length + filterPod.length}
+                    </span>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-72 rounded-panel border-hairline shadow-level2">
+                <ScrollArea className="h-[360px]">
+                  <div className="p-2 space-y-3">
+                    <div>
+                      <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
+                        Budget Status
+                      </DropdownMenuLabel>
                       <div className="space-y-1 mt-1">
-                        <DropdownMenuCheckboxItem
-                          checked={filterBudget.includes("Scale Up")}
-                          onCheckedChange={() => toggleBudgetFilter("Scale Up")}
-                          className="cursor-pointer"
-                        >
-                          Scale Up
-                        </DropdownMenuCheckboxItem>
-                        <DropdownMenuCheckboxItem
-                          checked={filterBudget.includes("Scale Down")}
-                          onCheckedChange={() => toggleBudgetFilter("Scale Down")}
-                          className="cursor-pointer"
-                        >
-                          Scale Down
-                        </DropdownMenuCheckboxItem>
-                        <DropdownMenuCheckboxItem
-                          checked={filterBudget.includes("Stable")}
-                          onCheckedChange={() => toggleBudgetFilter("Stable")}
-                          className="cursor-pointer"
-                        >
-                          Stable
-                        </DropdownMenuCheckboxItem>
+                        {["Scale Up", "Scale Down", "Stable"].map((b) => (
+                          <DropdownMenuCheckboxItem
+                            key={b}
+                            checked={filterBudget.includes(b)}
+                            onCheckedChange={() => toggleBudgetFilter(b)}
+                          >
+                            {b}
+                          </DropdownMenuCheckboxItem>
+                        ))}
                       </div>
                     </div>
 
                     <DropdownMenuSeparator />
 
-                    <div className="p-2">
-                      <DropdownMenuLabel className="text-base">Lead Status</DropdownMenuLabel>
+                    <div>
+                      <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
+                        Lead Status
+                      </DropdownMenuLabel>
                       <div className="space-y-1 mt-1">
-                        <DropdownMenuCheckboxItem
-                          checked={filterLead.includes("Scale Up")}
-                          onCheckedChange={() => toggleLeadFilter("Scale Up")}
-                          className="cursor-pointer"
-                        >
-                          Scale Up
-                        </DropdownMenuCheckboxItem>
-                        <DropdownMenuCheckboxItem
-                          checked={filterLead.includes("Scale Down")}
-                          onCheckedChange={() => toggleLeadFilter("Scale Down")}
-                          className="cursor-pointer"
-                        >
-                          Scale Down
-                        </DropdownMenuCheckboxItem>
-                        <DropdownMenuCheckboxItem
-                          checked={filterLead.includes("Stable")}
-                          onCheckedChange={() => toggleLeadFilter("Stable")}
-                          className="cursor-pointer"
-                        >
-                          Stable
-                        </DropdownMenuCheckboxItem>
+                        {["Scale Up", "Scale Down", "Stable"].map((l) => (
+                          <DropdownMenuCheckboxItem
+                            key={l}
+                            checked={filterLead.includes(l)}
+                            onCheckedChange={() => toggleLeadFilter(l)}
+                          >
+                            {l}
+                          </DropdownMenuCheckboxItem>
+                        ))}
                       </div>
                     </div>
 
                     <DropdownMenuSeparator />
 
-                    <div className="p-2">
-                      <DropdownMenuLabel className="text-base">Rating</DropdownMenuLabel>
+                    <div>
+                      <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
+                        Rating
+                      </DropdownMenuLabel>
                       <div className="grid grid-cols-2 gap-1 mt-1">
                         {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((rating) => (
                           <DropdownMenuCheckboxItem
                             key={rating}
                             checked={filterRating.includes(rating)}
                             onCheckedChange={() => toggleRatingFilter(rating)}
-                            className="cursor-pointer"
                           >
-                            {rating} {rating !== 1 ? "Stars" : "Star"}
+                            {rating} {rating === 1 ? "Star" : "Stars"}
                           </DropdownMenuCheckboxItem>
                         ))}
                       </div>
                     </div>
 
-                    <DropdownMenuSeparator />
-
-                    <div className="p-2">
-                      <DropdownMenuLabel className="text-base">POD</DropdownMenuLabel>
-                      <div className="space-y-1 mt-1">
-                        <DropdownMenuCheckboxItem
-                          checked={filterPod.includes("none")}
-                          onCheckedChange={() => togglePodFilter("none")}
-                          className="cursor-pointer"
-                        >
-                          No POD
-                        </DropdownMenuCheckboxItem>
-                        {pods.map((pod) => (
-                          <DropdownMenuCheckboxItem
-                            key={pod.id}
-                            checked={filterPod.includes(pod.id)}
-                            onCheckedChange={() => togglePodFilter(pod.id)}
-                            className="cursor-pointer"
-                          >
-                            {pod.name}
-                          </DropdownMenuCheckboxItem>
-                        ))}
-                      </div>
-                    </div>
+                    {pods.length > 0 && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <div>
+                          <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
+                            POD
+                          </DropdownMenuLabel>
+                          <div className="space-y-1 mt-1">
+                            <DropdownMenuCheckboxItem
+                              checked={filterPod.includes("none")}
+                              onCheckedChange={() => togglePodFilter("none")}
+                            >
+                              No POD Assigned
+                            </DropdownMenuCheckboxItem>
+                            {pods.map((pod) => (
+                              <DropdownMenuCheckboxItem
+                                key={pod.id}
+                                checked={filterPod.includes(pod.id)}
+                                onCheckedChange={() => togglePodFilter(pod.id)}
+                              >
+                                {pod.name}
+                              </DropdownMenuCheckboxItem>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     {hasActiveFilters && (
                       <>
                         <DropdownMenuSeparator />
-                        <div className="p-2">
-                          <Button variant="ghost" size="sm" className="w-full" onClick={clearFilters}>
+                        <div className="pt-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="w-full text-xs font-semibold text-danger hover:bg-danger-tint"
+                            onClick={clearFilters}
+                          >
                             Clear All Filters
                           </Button>
                         </div>
                       </>
                     )}
-                  </ScrollArea>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                  </div>
+                </ScrollArea>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-          {clients.length === 0 ? (
-            <Card>
-              <EmptyState
-                icon={Building2}
-                title="No clients yet"
-                description="Add your first client to start tracking performance."
-                action={
-                  <Button onClick={() => navigate("/client-management")}>
+        </div>
+
+        {/* Content Listing */}
+        {isLoading ? (
+          <ClientCardSkeletonGrid count={8} />
+        ) : clientStatuses.length === 0 ? (
+          <Card className="rounded-card border-hairline shadow-level1 p-12">
+            <EmptyState
+              icon={Building2}
+              title="No clients found"
+              description="Add your first client to start monitoring performance and attribution."
+              action={
+                canCreateClient && (
+                  <Button
+                    onClick={() => navigate("/client-management")}
+                    className="bg-gold text-ink hover:bg-gold-bright font-semibold"
+                  >
                     <Plus className="h-4 w-4 mr-2" />
                     Add First Client
                   </Button>
-                }
-              />
-            </Card>
-          ) : filteredClients.length === 0 ? (
-            <Card>
-              <EmptyState
-                icon={SearchX}
-                title="No clients match the selected filters"
-                action={
-                  <Button variant="outline" onClick={clearFilters}>
-                    Clear Filters
-                  </Button>
-                }
-              />
-            </Card>
-          ) : (
-            <div
-              className={cn(
-                "gap-4",
-                viewMode === "grid" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4" : "flex flex-col",
-              )}
-            >
-              {filteredClients.map((status) => {
-                const formatCurrency = (value: number) => {
-                  return new Intl.NumberFormat("en-IN", {
-                    style: "currency",
-                    currency: "INR",
-                    maximumFractionDigits: 0,
-                  }).format(Math.abs(value));
-                };
+                )
+              }
+            />
+          </Card>
+        ) : filteredClients.length === 0 ? (
+          <Card className="rounded-card border-hairline shadow-level1 p-12">
+            <EmptyState
+              icon={SearchX}
+              title="No clients match the active filters"
+              description="Try adjusting your status or rating filters to see more results."
+              action={
+                <Button variant="outline" onClick={clearFilters}>
+                  Clear Filters
+                </Button>
+              }
+            />
+          </Card>
+        ) : viewMode === "grid" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+            {filteredClients.map((status) => {
+              const formatCurrency = (value: number) => {
+                return new Intl.NumberFormat("en-IN", {
+                  style: "currency",
+                  currency: "INR",
+                  maximumFractionDigits: 0,
+                }).format(Math.abs(value));
+              };
 
-                const getBudgetDisplay = () => {
-                  const diff = status.budgetDifference;
-                  if (Math.abs(diff) < 100) return { text: "₹0", color: "text-success" };
-                  // Positive = over budget (bad), Negative = under budget (good)
-                  if (diff > 0) return { text: `+${formatCurrency(diff)}`, color: "text-destructive" };
-                  return { text: `-${formatCurrency(diff)}`, color: "text-success" };
-                };
+              const getBudgetDisplay = () => {
+                const diff = status.budgetDifference;
+                if (Math.abs(diff) < 100) return { text: "₹0", color: "text-neutralx-secondary", badge: "badge-info" };
+                if (diff > 0) return { text: `+${formatCurrency(diff)}`, color: "text-danger", badge: "badge-danger" };
+                return { text: `-${formatCurrency(diff)}`, color: "text-success", badge: "badge-success" };
+              };
 
-                const getLeadDisplay = () => {
-                  const diff = status.leadDifference;
-                  if (Math.abs(diff) < 1) return { text: "0", color: "text-success" };
-                  // Positive = over target (good), Negative = under target (bad)
-                  if (diff > 0) return { text: `+${Math.round(diff)}`, color: "text-success" };
-                  return { text: `${Math.round(diff)}`, color: "text-destructive" };
-                };
+              const getLeadDisplay = () => {
+                const diff = status.leadDifference;
+                if (Math.abs(diff) < 1) return { text: "0", color: "text-neutralx-secondary", badge: "badge-info" };
+                if (diff > 0) return { text: `+${Math.round(diff)}`, color: "text-success", badge: "badge-success" };
+                return { text: `${Math.round(diff)}`, color: "text-danger", badge: "badge-danger" };
+              };
 
-                const budgetDisplay = getBudgetDisplay();
-                const leadDisplay = getLeadDisplay();
+              const budgetDisplay = getBudgetDisplay();
+              const leadDisplay = getLeadDisplay();
+              const isPinned = pinnedClients.includes(status.id);
 
-                const ClientCard = () => {
-                  const [popoverOpen, setPopoverOpen] = useState(false);
-                  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-                  const touchMoved = useRef(false);
+              return (
+                <div
+                  key={status.id}
+                  onClick={() => navigate(`/dashboard/${status.id}`)}
+                  className="group relative bg-white rounded-card border border-hairline p-5 shadow-level1 transition-all duration-200 hover:shadow-level2 hover:-translate-y-1 cursor-pointer flex flex-col justify-between"
+                >
+                  {/* Top Bar inside Card */}
+                  <div>
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="min-w-0">
+                        <h3 className="font-display font-bold text-base text-ink truncate group-hover:text-gold-deep transition-colors">
+                          {status.displayName}
+                        </h3>
+                        {status.podName && (
+                          <span className="inline-block text-[11px] font-semibold text-neutralx-secondary mt-0.5">
+                            {status.podName}
+                          </span>
+                        )}
+                      </div>
 
-                  const handleTouchStart = useCallback(() => {
-                    touchMoved.current = false;
-                    longPressTimer.current = setTimeout(() => {
-                      if (!touchMoved.current) {
-                        setPopoverOpen(true);
-                      }
-                    }, 500);
-                  }, []);
-
-                  const handleTouchMove = useCallback(() => {
-                    touchMoved.current = true;
-                    if (longPressTimer.current) {
-                      clearTimeout(longPressTimer.current);
-                      longPressTimer.current = null;
-                    }
-                  }, []);
-
-                  const handleTouchEnd = useCallback(() => {
-                    if (longPressTimer.current) {
-                      clearTimeout(longPressTimer.current);
-                      longPressTimer.current = null;
-                    }
-                  }, []);
-
-                  return (
-                    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-                      <PopoverTrigger asChild>
-                        <Card
-                          className={cn(
-                            "relative transition-all duration-300 cursor-pointer rounded-xl bg-card border-border hover:scale-[1.02] hover:shadow-2xl hover:z-50 hover:bg-highlight/20",
-                            viewMode === "list" && "flex flex-row items-center",
-                          )}
-                          onClick={() => {
-                            if (!popoverOpen) navigate(`/dashboard/${status.id}`);
-                          }}
-                          onMouseEnter={() => {
-                            if (!('ontouchstart' in window)) setPopoverOpen(true);
-                          }}
-                          onMouseLeave={() => {
-                            if (!('ontouchstart' in window)) setPopoverOpen(false);
-                          }}
-                          onTouchStart={handleTouchStart}
-                          onTouchMove={handleTouchMove}
-                          onTouchEnd={handleTouchEnd}
-                        >
-                          {viewMode === "grid" ? (
-                            <>
-                              <CardHeader className="pb-3">
-                                <div className="flex items-start justify-between">
-                                  <CardTitle className="text-lg font-bold text-card-foreground">
-                                    {status.displayName}
-                                  </CardTitle>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-6 w-6 -mt-1 -mr-2"
-                                    onClick={(e) => togglePin(status.id, e)}
-                                  >
-                                    {pinnedClients.includes(status.id) ? (
-                                      <PinOff className="h-4 w-4 text-brand-blue" />
-                                    ) : (
-                                      <Pin className="h-4 w-4 text-muted-foreground hover:text-brand-blue" />
-                                    )}
-                                  </Button>
-                                </div>
-                                <CardDescription className="space-y-1">
-                                  {status.podName && (
-                                    <div className="text-sm">
-                                      <span className="font-medium text-brand-blue">POD:</span>{" "}
-                                      <span className="text-muted-foreground">{status.podName}</span>
-                                    </div>
-                                  )}
-                                  {status.accountManagerNames.length > 0 && (
-                                    <div className="text-sm">
-                                      <span className="font-medium text-brand-blue">AM:</span>{" "}
-                                      <span className="text-muted-foreground">
-                                        {status.accountManagerNames.join(", ")}
-                                      </span>
-                                    </div>
-                                  )}
-                                  {status.performanceTeamNames.length > 0 && (
-                                    <div className="text-sm">
-                                      <span className="font-medium text-brand-blue">PM:</span>{" "}
-                                      <span className="text-muted-foreground">
-                                        {status.performanceTeamNames.join(", ")}
-                                      </span>
-                                    </div>
-                                  )}
-                                </CardDescription>
-
-                                <div className="flex items-center gap-1 pt-2">
-                                  {[...Array(10)].map((_, index) => (
-                                    <Star
-                                      key={index}
-                                      className={cn(
-                                        "h-3.5 w-3.5",
-                                        index < status.rating
-                                          ? "fill-brand-yellow text-brand-yellow"
-                                          : "fill-muted text-muted",
-                                      )}
-                                    />
-                                  ))}
-                                </div>
-                              </CardHeader>
-                              <CardContent className="pt-0">
-                                <div className="space-y-3">
-                                  <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
-                                    <span className="text-sm font-medium text-muted-foreground">Budget</span>
-                                    <span className={cn("text-sm font-bold", budgetDisplay.color)}>
-                                      {budgetDisplay.text}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
-                                    <span className="text-sm font-medium text-muted-foreground">Leads</span>
-                                    <span className={cn("text-sm font-bold", leadDisplay.color)}>
-                                      {leadDisplay.text}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center justify-between p-2 rounded-lg bg-muted">
-                                    <span className="text-sm font-medium text-muted-foreground">Content</span>
-                                    <span className="text-sm font-bold text-primary">
-                                      {status.marketingProduced}/{status.marketingTarget} (
-                                      {status.marketingPerformance.toFixed(0)}%)
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <Button variant="default" size="sm" className="w-full mt-4 font-semibold">
-                                  View Dashboard
-                                </Button>
-                              </CardContent>
-                            </>
-                          ) : (
-                            <div className="flex items-center w-full p-4 gap-6">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-6 w-6 flex-shrink-0"
-                                onClick={(e) => togglePin(status.id, e)}
-                              >
-                                {pinnedClients.includes(status.id) ? (
-                                  <PinOff className="h-4 w-4 text-brand-blue" />
-                                ) : (
-                                  <Pin className="h-4 w-4 text-muted-foreground hover:text-brand-blue" />
-                                )}
-                              </Button>
-                              <div className="flex-1 min-w-0">
-                                <h3 className="text-lg font-bold text-card-foreground truncate">
-                                  {status.displayName}
-                                </h3>
-                                <div className="flex items-center gap-1 mt-1">
-                                  {[...Array(10)].map((_, index) => (
-                                    <Star
-                                      key={index}
-                                      className={cn(
-                                        "h-3 w-3",
-                                        index < status.rating
-                                          ? "fill-brand-yellow text-brand-yellow"
-                                          : "fill-muted text-muted",
-                                      )}
-                                    />
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-6">
-                                {status.podName && (
-                                  <div className="text-center">
-                                    <span className="text-xs text-muted-foreground block">POD</span>
-                                    <span className="text-sm font-bold text-brand-blue">{status.podName}</span>
-                                  </div>
-                                )}
-
-                                <div className="text-center">
-                                  <span className="text-xs text-muted-foreground block">Budget</span>
-                                  <span className={cn("text-sm font-bold", budgetDisplay.color)}>
-                                    {budgetDisplay.text}
-                                  </span>
-                                </div>
-
-                                <div className="text-center">
-                                  <span className="text-xs text-muted-foreground block">Leads</span>
-                                  <span className={cn("text-sm font-bold", leadDisplay.color)}>{leadDisplay.text}</span>
-                                </div>
-
-                                <div className="text-center">
-                                  <span className="text-xs text-muted-foreground block">Content</span>
-                                  <span className="text-sm font-bold text-primary">
-                                    {status.marketingProduced}/{status.marketingTarget}
-                                  </span>
-                                </div>
-
-                                <Button variant="default" size="sm" className="font-semibold">
-                                  View
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </Card>
-                      </PopoverTrigger>
-                      <PopoverContent
-                        side="top"
-                        className="bg-popover border-border text-popover-foreground p-4 max-w-xs z-[60]"
-                        onOpenAutoFocus={(e) => e.preventDefault()}
+                      <button
+                        type="button"
+                        onClick={(e) => togglePin(status.id, e)}
+                        className={cn(
+                          "w-7 h-7 rounded-full flex items-center justify-center transition-colors shrink-0",
+                          isPinned
+                            ? "bg-gold text-ink"
+                            : "text-neutralx-secondary hover:bg-hover hover:text-ink"
+                        )}
+                        title={isPinned ? "Unpin client" : "Pin client"}
                       >
-                        <div className="space-y-2">
-                          <p className="font-bold text-brand-blue">{status.displayName}</p>
-                          <div className="border-t border-border pt-2">
-                            <p className="text-sm">
-                              <span className="text-muted-foreground">Budget Status:</span>{" "}
-                              <strong
-                                className={
-                                  status.budgetStatus === "Scale Up"
-                                    ? "text-brand-orange"
-                                    : status.budgetStatus === "Scale Down"
-                                      ? "text-brand-yellow"
-                                      : "text-primary"
-                                }
-                              >
-                                {status.budgetStatus}
-                              </strong>
-                            </p>
-                            <p className="text-sm text-muted-foreground">
-                              Projected: {formatCurrency(status.projectedSpend)} / Target:{" "}
-                              {formatCurrency(status.totalScope)}
-                            </p>
-                          </div>
-                          <div className="border-t border-border pt-2">
-                            <p className="text-sm">
-                              <span className="text-muted-foreground">Lead Status:</span>{" "}
-                              <strong
-                                className={
-                                  status.leadStatus === "Scale Up"
-                                    ? "text-brand-orange"
-                                    : status.leadStatus === "Scale Down"
-                                      ? "text-brand-yellow"
-                                      : "text-primary"
-                                }
-                              >
-                                {status.leadStatus}
-                              </strong>
-                            </p>
-                            <p className="text-sm text-muted-foreground">
-                              Projected: {Math.round(status.projectedLeads)} / Target: {Math.round(status.targetLeads)}
-                            </p>
-                          </div>
-                        </div>
-                      </PopoverContent>
-                    </Popover>
-                  );
-                };
+                        {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
 
-                return <ClientCard key={status.id} />;
-              })}
+                    {/* Rating Stars */}
+                    <div className="flex items-center gap-1 mb-4">
+                      {[...Array(10)].map((_, index) => (
+                        <Star
+                          key={index}
+                          className={cn(
+                            "h-3 w-3",
+                            index < status.rating
+                              ? "fill-gold text-gold"
+                              : "text-neutralx-secondary/20"
+                          )}
+                        />
+                      ))}
+                      <span className="text-[11px] font-bold text-neutralx-secondary ml-1 tnum">
+                        {status.rating}/10
+                      </span>
+                    </div>
+
+                    {/* Metric Blocks */}
+                    <div className="space-y-2 mb-4">
+                      <div className="flex items-center justify-between p-2.5 rounded-field bg-hover/70 border border-hairline/60">
+                        <span className="text-xs font-medium text-neutralx-secondary">Budget</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn("text-xs font-bold tnum", budgetDisplay.color)}>
+                            {budgetDisplay.text}
+                          </span>
+                          <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-bold", budgetDisplay.badge)}>
+                            {status.budgetStatus}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-field bg-hover/70 border border-hairline/60">
+                        <span className="text-xs font-medium text-neutralx-secondary">Leads</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn("text-xs font-bold tnum", leadDisplay.color)}>
+                            {leadDisplay.text}
+                          </span>
+                          <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-bold", leadDisplay.badge)}>
+                            {status.leadStatus}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-field bg-hover/70 border border-hairline/60">
+                        <span className="text-xs font-medium text-neutralx-secondary">Content</span>
+                        <span className="text-xs font-bold text-ink tnum">
+                          {status.marketingProduced}/{status.marketingTarget} ({status.marketingPerformance.toFixed(0)}%)
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card Footer CTA */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full h-9 rounded-full font-semibold group-hover:bg-gold group-hover:text-ink group-hover:border-gold transition-colors text-xs"
+                  >
+                    <span>View Dashboard</span>
+                    <ExternalLink className="h-3 w-3 ml-1.5 opacity-60" />
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          /* List View */
+          <div className="bg-white rounded-card border border-hairline shadow-level1 overflow-hidden">
+            <div className="overflow-x-auto scroll-x">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-hairline bg-white">
+                    <th className="th-brand w-10"></th>
+                    <th className="th-brand">Client Name</th>
+                    <th className="th-brand">POD</th>
+                    <th className="th-brand">Rating</th>
+                    <th className="th-brand text-right">Budget Delta</th>
+                    <th className="th-brand text-right">Lead Delta</th>
+                    <th className="th-brand text-center">Content</th>
+                    <th className="th-brand text-right w-28">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredClients.map((status) => {
+                    const formatCurrency = (value: number) => {
+                      return new Intl.NumberFormat("en-IN", {
+                        style: "currency",
+                        currency: "INR",
+                        maximumFractionDigits: 0,
+                      }).format(Math.abs(value));
+                    };
+
+                    const diff = status.budgetDifference;
+                    const isPinned = pinnedClients.includes(status.id);
+
+                    return (
+                      <tr
+                        key={status.id}
+                        onClick={() => navigate(`/dashboard/${status.id}`)}
+                        className="row-brand cursor-pointer"
+                      >
+                        <td className="td-brand text-center" onClick={(e) => togglePin(status.id, e)}>
+                          <button
+                            type="button"
+                            className={cn(
+                              "w-6 h-6 rounded-full flex items-center justify-center transition-colors",
+                              isPinned ? "text-gold" : "text-neutralx-secondary/40 hover:text-ink"
+                            )}
+                          >
+                            {isPinned ? <Pin className="h-3.5 w-3.5 fill-gold" /> : <Pin className="h-3.5 w-3.5" />}
+                          </button>
+                        </td>
+                        <td className="td-brand font-bold text-ink">
+                          {status.displayName}
+                        </td>
+                        <td className="td-brand text-xs font-medium text-neutralx-secondary">
+                          {status.podName || "—"}
+                        </td>
+                        <td className="td-brand">
+                          <div className="flex items-center gap-1">
+                            <Star className="h-3.5 w-3.5 fill-gold text-gold" />
+                            <span className="font-bold text-xs tnum">{status.rating}/10</span>
+                          </div>
+                        </td>
+                        <td className="td-brand text-right">
+                          <span
+                            className={cn(
+                              "font-bold text-xs",
+                              diff > 0 ? "text-danger" : diff < 0 ? "text-success" : "text-neutralx-secondary"
+                            )}
+                          >
+                            {diff > 0 ? `+${formatCurrency(diff)}` : diff < 0 ? `-${formatCurrency(diff)}` : "₹0"}
+                          </span>
+                        </td>
+                        <td className="td-brand text-right">
+                          <span
+                            className={cn(
+                              "font-bold text-xs",
+                              status.leadDifference > 0 ? "text-success" : status.leadDifference < 0 ? "text-danger" : "text-neutralx-secondary"
+                            )}
+                          >
+                            {status.leadDifference > 0
+                              ? `+${Math.round(status.leadDifference)}`
+                              : `${Math.round(status.leadDifference)}`}
+                          </span>
+                        </td>
+                        <td className="td-brand text-center text-xs font-semibold text-neutralx-secondary">
+                          {status.marketingProduced}/{status.marketingTarget}
+                        </td>
+                        <td className="td-brand text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 px-3 rounded-full text-xs font-semibold hover:bg-gold hover:text-ink"
+                          >
+                            Open
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </main>
     </div>
   );
 };

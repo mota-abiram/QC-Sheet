@@ -12,6 +12,13 @@
 
 @layer base {
   :root {
+    /* Tokens used by the home, login and navigation screens */
+    --rail: 264px;
+    --rail-collapsed: 76px;
+    --canvas: #F5F4EF;
+    --hairline: #E7E6E1;
+    --hover: #F0EFEA;
+
     /* Brand Colors */
     --brand-green: 145 74% 42%;
     --brand-blue: 199 89% 48%;
@@ -260,4 +267,104 @@
 
 .shadow-glow {
   box-shadow: var(--shadow-glow);
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .card-brand {
+    @apply bg-white dark:bg-[#17161D] rounded-card border border-hairline shadow-level1;
+  }
+  .card-pad {
+    @apply p-6;
+  }
+  .btn-mojo {
+    @apply inline-flex items-center justify-center gap-2 rounded-full text-sm font-semibold
+           transition-all active:scale-[.98] disabled:opacity-40 disabled:pointer-events-none
+           focus-visible:outline-none focus-visible:shadow-focus select-none;
+  }
+  .btn-primary {
+    @apply btn-mojo bg-gold text-[#111013] px-5 py-2.5 hover:bg-gold-bright shadow-level1 font-bold;
+  }
+  .btn-ghost {
+    @apply btn-mojo bg-white dark:bg-[#17161D] text-ink dark:text-[#F5F4F0] px-5 py-2.5 border border-hairline hover:bg-hover shadow-level1;
+  }
+  .btn-dark {
+    @apply btn-mojo bg-ink text-white px-5 py-2.5 hover:bg-ink-soft shadow-level1 dark:bg-[#26242F] dark:border dark:border-[#3A3845] dark:text-[#F5F4F0] dark:hover:bg-[#32303D];
+  }
+  .btn-icon {
+    @apply btn-mojo w-10 h-10 bg-white dark:bg-[#17161D] border border-hairline text-ink dark:text-[#F5F4F0] hover:bg-hover shadow-level1;
+  }
+  .field {
+    @apply h-11 w-full rounded-field bg-white dark:bg-[#131217] border border-hairline px-4 text-sm text-ink dark:text-[#F5F4F0]
+           placeholder:text-neutralx-secondary dark:placeholder:text-[#797782] transition-shadow
+           focus:outline-none focus:border-ink dark:focus:border-gold focus:shadow-focus;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-badge border transition-colors whitespace-nowrap select-none;
+  }
+  .chip-off {
+    @apply chip bg-white dark:bg-[#17161D] border-hairline text-neutralx-secondary dark:text-[#9E9CA7] hover:bg-hover hover:text-ink dark:hover:text-[#F5F4F0];
+  }
+  .chip-on {
+    @apply chip bg-gold border-gold text-[#111013] font-bold shadow-sm;
+  }
+  .th-brand {
+    @apply text-table-header uppercase text-neutralx-secondary text-left px-5 h-10 whitespace-nowrap bg-white dark:bg-[#1A1922] dark:text-[#9E9CA7] font-semibold;
+  }
+  .td-brand {
+    @apply text-table-body text-ink dark:text-[#F5F4F0] px-5 py-3.5 align-middle tnum;
+  }
+  .row-brand {
+    @apply border-b border-hairline last:border-0 transition-colors hover:bg-hover h-[52px];
+  }
+  .badge-brand {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-badge border font-medium select-none;
+  }
+  .badge-success {
+    @apply badge-brand bg-success-tint text-success border-success/20 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30;
+  }
+  .badge-danger {
+    @apply badge-brand bg-danger-tint text-danger border-danger/20 dark:bg-rose-500/15 dark:text-rose-400 dark:border-rose-500/30;
+  }
+  .badge-warning {
+    @apply badge-brand bg-warning-tint text-warning border-warning/20 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30;
+  }
+  .badge-info {
+    @apply badge-brand bg-info-tint text-ink border-hairline dark:bg-[#222028] dark:text-[#F5F4F0] dark:border-[#33313D];
+  }
+  .badge-gold {
+    @apply badge-brand bg-gold-tint text-gold-deep border-gold/30 dark:bg-gold/15 dark:text-[#FEEA59] dark:border-gold/35;
+  }
+  .label-micro {
+    @apply text-badge uppercase tracking-[0.06em] text-neutralx-secondary dark:text-[#9E9CA7] font-semibold;
+  }
+  .mono {
+    @apply font-mono text-codex text-neutralx-secondary dark:text-[#9E9CA7];
+  }
+  .scroll-x {
+    scrollbar-width: thin;
+  }
+  .scroll-x::-webkit-scrollbar {
+    height: 6px;
+  }
+  .scroll-x::-webkit-scrollbar-thumb {
+    background: #DEDCD5;
+    border-radius: 99px;
+  }
+  .dark .scroll-x::-webkit-scrollbar-thumb {
+    background: #363442;
+  }
+}
+
+/* Loading animations */
+@keyframes mojoBreathe {
+  0% { transform: scale(0.92); opacity: 0.7; }
+  50% { transform: scale(1.05); opacity: 1; filter: drop-shadow(0 8px 24px rgba(240, 188, 0, 0.35)); }
+  100% { transform: scale(0.92); opacity: 0.7; }
+}
+.animate-mojo-breathe {
+  animation: mojoBreathe 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }

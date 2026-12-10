@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 404" width="620" height="404" fill="none">
+  <style>
+    @keyframes bmdFade {
+      0%   { opacity: 0; }
+      6%   { opacity: 1; }
+      84%  { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    @keyframes bmdDot {
+      0%, 6% { transform: scale(0); }
+      26%    { transform: scale(1.1); }
+      34%    { transform: scale(1); }
+      100%   { transform: scale(1); }
+    }
+    @keyframes bmdStroke1 {
+      0%, 14% { stroke-dashoffset: 1; }
+      46%     { stroke-dashoffset: 0; }
+      100%    { stroke-dashoffset: 0; }
+    }
+    @keyframes bmdStroke2 {
+      0%, 34% { stroke-dashoffset: 1; }
+      66%     { stroke-dashoffset: 0; }
+      100%    { stroke-dashoffset: 0; }
+    }
+    .bmd-fade { animation: bmdFade 2.6s ease-in-out infinite; }
+    .bmd-dot { transform-origin: 97px 300px; animation: bmdDot 2.6s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    .bmd-stroke { stroke-dasharray: 1; stroke-dashoffset: 1; }
+    .bmd-stroke-1 { animation: bmdStroke1 2.6s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    .bmd-stroke-2 { animation: bmdStroke2 2.6s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+  </style>
+  <g class="bmd-fade">
+    <g stroke="#FEEA59" stroke-linecap="round" stroke-width="186" fill="none">
+      <path class="bmd-stroke bmd-stroke-1" d="M190 100 L330 300" pathLength="1" />
+      <path class="bmd-stroke-2 bmd-stroke" d="M425 100 L520 300" pathLength="1" />
+    </g>
+    <ellipse class="bmd-dot" cx="97" cy="300" rx="97" ry="92" fill="#FEEA59" />
+  </g>
+</svg>

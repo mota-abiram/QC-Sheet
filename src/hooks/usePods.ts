@@ -105,7 +105,7 @@ export const usePods = () => {
     }
   };
 
-  const fetchPodUsers = async (podId: string): Promise<PodUser[]> => {
+  const fetchPodUsers = useCallback(async (podId: string): Promise<PodUser[]> => {
     try {
       const { data, error } = await supabase
         .from("pod_users")
@@ -133,7 +133,7 @@ export const usePods = () => {
       toast.error("Failed to fetch POD users: " + error.message);
       return [];
     }
-  };
+  }, []);
 
   const addUserToPod = async (podId: string, userId: string) => {
     try {
@@ -163,7 +163,7 @@ export const usePods = () => {
     }
   };
 
-  const fetchPodClients = async (podId: string): Promise<PodClient[]> => {
+  const fetchPodClients = useCallback(async (podId: string): Promise<PodClient[]> => {
     try {
       const { data, error } = await supabase
         .from("pod_clients")
@@ -191,7 +191,7 @@ export const usePods = () => {
       toast.error("Failed to fetch POD clients: " + error.message);
       return [];
     }
-  };
+  }, []);
 
   const addClientToPod = async (podId: string, clientId: string) => {
     try {

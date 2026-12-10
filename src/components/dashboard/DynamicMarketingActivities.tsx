@@ -62,7 +62,7 @@ export const DynamicMarketingActivities = ({
   const monthName = new Date(selectedYear, selectedMonth - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
   const manualTotal = (activityTypeId: string) =>
-    Object.values(entries).reduce((sum, byActivity) => sum + (byActivity[activityTypeId] || 0), 0);
+    Object.values(entries || {}).reduce((sum, byActivity) => sum + (byActivity?.[activityTypeId] || 0), 0);
 
   const rows = clientActivityTypes.map((cat) => {
     // "Social Media Creatives" is counted from the connected Meta ad account when there is one.

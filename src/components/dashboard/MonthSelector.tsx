@@ -1,5 +1,6 @@
+import React from "react";
 import { Button } from "@/components/ui/button";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Calendar } from "lucide-react";
 
 interface MonthSelectorProps {
   month: number;
@@ -30,25 +31,30 @@ export const MonthSelector = ({ month, year, onMonthChange }: MonthSelectorProps
   };
 
   return (
-    <div className="flex items-center gap-2 sm:gap-4 bg-card p-3 sm:p-4 rounded-lg border">
+    <div className="inline-flex items-center gap-2 sm:gap-3 bg-white px-3 py-1.5 rounded-full border border-hairline shadow-level1 select-none">
       <Button 
-        variant="outline" 
+        variant="ghost" 
         size="icon" 
         onClick={handlePrevious}
-        className="shrink-0"
+        className="w-7 h-7 rounded-full text-neutralx-secondary hover:text-ink hover:bg-hover shrink-0"
+        title="Previous Month"
       >
         <ChevronLeft className="h-4 w-4" />
       </Button>
-      <div className="min-w-[180px] text-center">
-        <h2 className="text-lg sm:text-2xl font-bold whitespace-nowrap">
+
+      <div className="flex items-center gap-2 px-1 text-center min-w-[150px] justify-center">
+        <Calendar className="h-4 w-4 text-gold shrink-0" />
+        <span className="text-sm sm:text-base font-bold font-display text-ink whitespace-nowrap tnum">
           {MONTHS[month - 1]} {year}
-        </h2>
+        </span>
       </div>
+
       <Button 
-        variant="outline" 
+        variant="ghost" 
         size="icon" 
         onClick={handleNext}
-        className="shrink-0"
+        className="w-7 h-7 rounded-full text-neutralx-secondary hover:text-ink hover:bg-hover shrink-0"
+        title="Next Month"
       >
         <ChevronRight className="h-4 w-4" />
       </Button>

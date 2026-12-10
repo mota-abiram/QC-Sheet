@@ -44,6 +44,7 @@ interface DailyMeetingSectionProps {
   onClientChange?: (clientId: string) => void;
   onPodChange?: (podId: string) => void;
   sharedPodId?: string;
+  sharedClientId?: string;
 }
 
 interface MarketingActivitySummary {
@@ -78,7 +79,7 @@ type CategoryKey = 'account_manager' | 'performance_marketer' | 'other';
 // (same as sync_logs/daily_metrics elsewhere in this codebase).
 const db = supabase as any;
 
-export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients, isReadOnly, preselectedClientId, onClientChange, onPodChange, sharedPodId }: DailyMeetingSectionProps) => {
+export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients, isReadOnly, preselectedClientId, onClientChange, onPodChange, sharedPodId, sharedClientId }: DailyMeetingSectionProps) => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [selectedPodId, setSelectedPodId] = useState<string>(sharedPodId || '');
@@ -179,24 +180,36 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     }
   }, [sharedPodId]);
 
-  // Notify parent of changes
   useEffect(() => {
-    onClientChange?.(selectedClientId);
-  }, [selectedClientId]);
+    if (sharedClientId !== undefined && sharedClientId !== selectedClientId) {
+      setSelectedClientId(sharedClientId);
+    }
+  }, [sharedClientId]);
+
+  // Notify parent of changes only when actually changed
+  useEffect(() => {
+    if (selectedClientId && selectedClientId !== sharedClientId) {
+      onClientChange?.(selectedClientId);
+    }
+  }, [selectedClientId, sharedClientId, onClientChange]);
 
   useEffect(() => {
-    onPodChange?.(selectedPodId);
-  }, [selectedPodId]);
+    if (selectedPodId && selectedPodId !== sharedPodId) {
+      onPodChange?.(selectedPodId);
+    }
+  }, [selectedPodId, sharedPodId, onPodChange]);
 
   // Handle POD selection - filter clients based on selected POD
   useEffect(() => {
+    let cancelled = false;
     const filterClientsByPod = async () => {
       if (!selectedPodId) {
-        setFilteredClients(clients);
+        if (!cancelled) setFilteredClients(clients);
         return;
       }
 
       const podClientsList = await fetchPodClients(selectedPodId);
+      if (cancelled) return;
       const podClientIds = podClientsList.map(pc => pc.client_id);
       setFilteredClients(clients.filter(c => podClientIds.includes(c.id)));
       
@@ -207,7 +220,10 @@ export const DailyMeetingSection = ({ clients, pods, podClients, fetchPodClients
     };
 
     filterClientsByPod();
-  }, [selectedPodId, clients, fetchPodClients, selectedClientId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPodId, clients, fetchPodClients]);
 
   // Fetch scope summary (total spent / total leads) for selected client
   useEffect(() => {
