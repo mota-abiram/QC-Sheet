@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Client, ClientScope, DailyPerformance, MarketingActivity } from '@/types/dashboard';
+import { getPace } from '@/utils/calculations';
 
 export interface ClientStatus {
   id: string;
@@ -296,25 +297,18 @@ export const useClientData = () => {
         0
       );
 
-      // Budget Status Calculation
-      const avgDailySpend = totalSpend / daysElapsed;
-      const projectedSpend = avgDailySpend * daysInMonth;
-      let budgetStatus: 'Scale Up' | 'Scale Down' | 'Stable' = 'Stable';
-      if (projectedSpend > totalScope) {
-        budgetStatus = 'Scale Down';
-      } else if (projectedSpend < totalScope) {
-        budgetStatus = 'Scale Up';
-      }
+      // Same targets and over/under as the client dashboard
+      const pace = getPace({ spend: totalSpend, leads: totalLeads, dailyBudget, leadTarget: targetLeads, month: currentMonth, year: currentYear });
+      const budgetDifference = pace.spendOverUnder;
+      const leadDifference = pace.leadOverUnder;
 
-      // Lead Status Calculation
-      const avgDailyLeads = totalLeads / daysElapsed;
-      const projectedLeads = avgDailyLeads * daysInMonth;
-      let leadStatus: 'Scale Up' | 'Scale Down' | 'Stable' = 'Stable';
-      if (projectedLeads > targetLeads) {
-        leadStatus = 'Scale Down';
-      } else if (projectedLeads < targetLeads) {
-        leadStatus = 'Scale Up';
-      }
+      // The badge follows the figure beside it: behind target scales up, ahead scales down
+      const scale = (diff: number, tolerance: number): 'Scale Up' | 'Scale Down' | 'Stable' =>
+        Math.abs(diff) < tolerance ? 'Stable' : diff > 0 ? 'Scale Down' : 'Scale Up';
+      const budgetStatus = scale(budgetDifference, 100);
+      const leadStatus = scale(leadDifference, 1);
+      const projectedSpend = (totalSpend / daysElapsed) * daysInMonth;
+      const projectedLeads = (totalLeads / daysElapsed) * daysInMonth;
 
       // Marketing Performance Calculation using dynamic activities
       const totalTargetContent = clientActivityTypes.reduce(
@@ -324,11 +318,6 @@ export const useClientData = () => {
         (sum, entry) => sum + (entry.count || 0), 0
       );
       const marketingPerformance = totalTargetContent > 0 ? (totalProducedContent / totalTargetContent) * 100 : 0;
-
-      // Over/Under Spent = Amount Spent - (Daily Budget × Days Elapsed)
-      const expectedSpend = dailyBudget * daysElapsed;
-      const budgetDifference = totalSpend - expectedSpend;
-      const leadDifference = totalLeads - targetLeads;
 
       return {
         id: client.id,

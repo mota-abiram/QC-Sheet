@@ -2,7 +2,7 @@ import { Client, CalculatedMetrics, ClientScope } from "@/types/dashboard";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Pencil, Check, X } from "lucide-react";
-import { formatCurrency, getDaysTillYesterday } from "@/utils/calculations";
+import { formatCurrency, getDaysTillYesterday, getPace } from "@/utils/calculations";
 import { useState, useEffect, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -223,8 +223,15 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   // Cumulative metrics (Budget, Lead, Site Visits) scale down with days
   // elapsed; rate metrics (CPL, CPSV) are already a per-unit target and don't
   // change with time, so their MTD Target equals the full Target.
-  const budgetMTDTarget = client.scope.dailyBudget * daysTillYesterday;
-  const leadMTDTarget = daysInMonth > 0 ? (metrics.targetLeads / daysInMonth) * daysTillYesterday : 0;
+  const pace = getPace({
+    spend: metrics.amountSpent,
+    leads: metrics.totalLeads,
+    dailyBudget: client.scope.dailyBudget,
+    leadTarget: metrics.targetLeads,
+    month: selectedMonth,
+    year: selectedYear,
+  });
+  const { budgetMTDTarget, leadMTDTarget } = pace;
 
   // CPL Target = blended Budget Target ÷ Lead Target (no separate "target CPL"
   // field exists on scope — this is the natural derived figure).
@@ -243,7 +250,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   // Budget Over/Under = MTD Target − Amount Spent.
   // Positive = expected spend was more than actual → Underspent (red).
   // Negative = expected spend was less than actual → Overspent (orange).
-  const budgetDifference = budgetMTDTarget - metrics.amountSpent;
+  const budgetDifference = -pace.spendOverUnder;
   const budgetDiffVariant: Variant = budgetDifference > 0 ? "destructive" : budgetDifference < 0 ? "warning" : "default";
   const budgetDiffLabel = budgetDifference > 0 ? "Underspent" : budgetDifference < 0 ? "Overspent" : "On track";
 
@@ -251,7 +258,7 @@ export const MetricsOverview = ({ client, metrics, selectedMonth, selectedYear, 
   // the "Lead MTD" card shows — metrics.avgDailyLeads is leads ÷ *days with
   // data*, so rescaling it by calendar days elapsed inflates the actual
   // whenever some days have no entries yet.
-  const leadDifference = metrics.totalLeads - leadMTDTarget;
+  const leadDifference = pace.leadOverUnder;
   const leadDiffVariant: Variant = leadDifference < 0 ? "destructive" : leadDifference > 0 ? "success" : "default";
   const leadDiffLabel = leadDifference < 0 ? "Under Target" : leadDifference > 0 ? "Over Target" : "On track";
 

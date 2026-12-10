@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { authorizeSyncRequest } from '../_shared/sync-auth.ts';
+import { detectDateOrder, isDateCell, parseCsv } from "../_shared/sheet-dates.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -269,13 +270,15 @@ Deno.serve(async (req) => {
         .map((c) => ({ clientId: c.id, writeGoogle: !c.google_ads_customer_id, writeMeta: !c.meta_ad_account_id }))
         .filter((b) => b.writeGoogle || b.writeMeta);
 
-      // Each client is its own invocation; run them 5 at a time in the
-      // background so the cron request returns at once instead of hitting the
-      // 150s gateway timeout. Per-client outcomes land in sync_logs.
+      // Each client is its own invocation. Start them a second apart without
+      // waiting for the earlier ones: this function is stopped after a few
+      // minutes, and waiting in batches left the last clients never synced.
+      // Per-client outcomes land in sync_logs.
       const runAll = async () => {
-        for (let i = 0; i < jobs.length; i += 5) {
-          await Promise.allSettled(
-            jobs.slice(i, i + 5).map(async (body) => {
+        const running: Promise<void>[] = [];
+        for (const body of jobs) {
+          running.push(
+            (async () => {
               try {
                 const res = await fetch(selfUrl, {
                   method: 'POST',
@@ -287,9 +290,11 @@ Deno.serve(async (req) => {
               } catch (err) {
                 console.error('Sheet fan-out failed for client', body.clientId, err);
               }
-            }),
+            })(),
           );
+          await new Promise((resolve) => setTimeout(resolve, 1000));
         }
+        await Promise.allSettled(running);
       };
       // deno-lint-ignore no-explicit-any
       const runtime = (globalThis as any).EdgeRuntime;
@@ -370,7 +375,7 @@ Deno.serve(async (req) => {
     const legacyDateFormat = (mappings as any).dateFormat || 'mm/dd/yyyy';
     const firstRowDateFormat = mappings.firstRowDateFormat || legacyDateFormat;
     const otherRowsDateFormat = mappings.otherRowsDateFormat || legacyDateFormat;
-    
+
     console.log(`Date formats - First row: ${firstRowDateFormat}, Other rows: ${otherRowsDateFormat}`);
 
     const sheetIdMatch = client.google_sheets_url.match(/\/d\/([a-zA-Z0-9-_]+)/);
@@ -378,7 +383,7 @@ Deno.serve(async (req) => {
       throw new Error('Invalid Google Sheets URL');
     }
     const spreadsheetId = sheetIdMatch[1];
-    
+
     const gidMatch = client.google_sheets_url.match(/[#&]gid=([0-9]+)/);
     const gid = gidMatch ? gidMatch[1] : '0';
 
@@ -402,7 +407,6 @@ Deno.serve(async (req) => {
     let syncedCount = 0;
     let skippedCount = 0;
     let writeErrors = 0;
-    let dataRowNumber = 0; // Track which data row we're on (after headers)
 
     // Prefer the Sheets API when a key is configured, but fall back to the
     // public CSV export if that call fails — the API range is hardcoded to a
@@ -412,7 +416,7 @@ Deno.serve(async (req) => {
     let apiRows: string[][] | null = null;
     if (client.google_sheets_api_key) {
       console.log('Using API key');
-      const range = 'Sheet1!A3:Z100'; // Skip first two header rows, limit rows
+      const range = 'Sheet1!A1:Z1000';
       const sheetsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?key=${client.google_sheets_api_key}`;
       const response = await fetch(sheetsUrl);
       if (response.ok) {
@@ -423,246 +427,100 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (apiRows === null) {
-      console.log('Using CSV export - streaming line by line');
+    let rows: string[][];
+    if (apiRows !== null) {
+      rows = apiRows;
+    } else {
       const csvUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
-      
       const csvResponse = await fetch(csvUrl);
       if (!csvResponse.ok) {
         throw new Error('Failed to fetch CSV from Google Sheets');
       }
+      rows = parseCsv(await csvResponse.text());
+    }
 
-      const reader = csvResponse.body?.getReader();
-      if (!reader) throw new Error('No response body');
+    const detected = detectDateOrder(rows.map((r) => r[dateColIndex]));
+    let dataRowNum = 0;
 
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let lineNumber = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
 
-      while (true) {
-        const { done, value } = await reader.read();
-        
-        if (value) {
-          buffer += decoder.decode(value, { stream: true });
-        }
+      // Headers, titles and totals have no single day in the date column
+      const dateValue = row[dateColIndex];
+      if (!isDateCell(dateValue)) continue;
+      dataRowNum++;
 
-        if (done) {
-          // Process last line
-          if (buffer.trim()) {
-            lineNumber++;
-            if (lineNumber > 2) { // Skip first two header rows
-              dataRowNumber++;
-              await processCSVLine(buffer, lineNumber, dataRowNumber);
-            }
-          }
-          break;
-        }
+      // The order the column itself shows wins over the saved setting: a wrong
+      // setting would otherwise file 12/1 (1 December) under 12 January
+      const sep = dateValue.includes('/') ? '/' : '-';
+      const dateFormat = detected[sep] ?? (dataRowNum === 1 ? firstRowDateFormat : otherRowsDateFormat);
+      const date = parseDate(dateValue.trim(), dateFormat);
 
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          
-          lineNumber++;
-          
-          // Skip first TWO lines (name row + header row)
-          if (lineNumber <= 2) {
-            console.log(`Skipping row ${lineNumber} (header)`);
-            continue;
-          }
-
-          dataRowNumber++;
-          await processCSVLine(line, lineNumber, dataRowNumber);
-        }
+      if (!date) {
+        console.log(`Row ${i + 1}: Invalid date format: ${dateValue} (expected ${dateFormat})`);
+        skippedCount++;
+        continue;
       }
 
-      async function processCSVLine(line: string, lineNum: number, dataRowNum: number) {
-        try {
-          // Parse CSV line (handle quoted fields)
-          const row: string[] = [];
-          let current = '';
-          let inQuotes = false;
+      const parsedDate = date.toISOString().split('T')[0];
 
-          for (let i = 0; i < line.length; i++) {
-            const char = line[i];
-            if (char === '"') {
-              inQuotes = !inQuotes;
-            } else if (char === ',' && !inQuotes) {
-              row.push(current.trim());
-              current = '';
-            } else {
-              current += char;
-            }
-          }
-          row.push(current.trim());
+      // Treat empty values as 0
+      const googleSpendValue = googleSpendColIndex >= 0 ? row[googleSpendColIndex] : '';
+      const googleLeadsValue = googleLeadsColIndex >= 0 ? row[googleLeadsColIndex] : '';
+      const metaSpendValue = metaSpendColIndex >= 0 ? row[metaSpendColIndex] : '';
+      const metaLeadsValue = metaLeadsColIndex >= 0 ? row[metaLeadsColIndex] : '';
 
-          const dateValue = row[dateColIndex];
-          if (!dateValue) {
-            skippedCount++;
-            return;
-          }
+      const googleSpend = parseNumber(googleSpendValue);
+      const googleLeads = Math.round(parseNumber(googleLeadsValue));
+      const metaSpend = parseNumber(metaSpendValue);
+      const metaLeads = Math.round(parseNumber(metaLeadsValue));
 
-          // Use first row format for first data row, other format for rest
-          const dateFormat = dataRowNum === 1 ? firstRowDateFormat : otherRowsDateFormat;
-          const date = parseDate(dateValue, dateFormat);
-          
-          if (!date) {
-            console.log(`Line ${lineNum} (data row ${dataRowNum}): Invalid date format: ${dateValue} (expected ${dateFormat})`);
-            skippedCount++;
-            return;
-          }
-
-          const parsedDate = date.toISOString().split('T')[0];
-
-          // Treat empty values as 0
-          const googleSpendValue = googleSpendColIndex >= 0 ? row[googleSpendColIndex] : '';
-          const googleLeadsValue = googleLeadsColIndex >= 0 ? row[googleLeadsColIndex] : '';
-          const metaSpendValue = metaSpendColIndex >= 0 ? row[metaSpendColIndex] : '';
-          const metaLeadsValue = metaLeadsColIndex >= 0 ? row[metaLeadsColIndex] : '';
-
-          const googleSpend = parseNumber(googleSpendValue);
-          const googleLeads = Math.round(parseNumber(googleLeadsValue));
-          const metaSpend = parseNumber(metaSpendValue);
-          const metaLeads = Math.round(parseNumber(metaLeadsValue));
-
-          // Skip future dates - only sync up to today
-          if (date > today) {
-            console.log(`Line ${lineNum}: Skipping future date ${parsedDate}`);
-            skippedCount++;
-            return;
-          }
-
-          const month = date.getMonth() + 1;
-          const year = date.getFullYear();
-
-          // Look up by (client_id, date) only — that's daily_performance's
-          // UNIQUE constraint. Including month/year here made a row whose
-          // month column disagreed with its own date invisible to this query:
-          // the lookup missed, the insert below then hit the unique constraint
-          // and failed, so such a row could never be corrected. month/year are
-          // re-derived from the date on write instead.
-          const { data: existing } = await supabaseClient
-            .from('daily_performance')
-            .select('id, google_spend, google_leads, meta_spend, meta_leads')
-            .eq('client_id', clientId)
-            .eq('date', parsedDate)
-            .maybeSingle();
-
-          const dailyRow = buildDailyRow(
-            existing,
-            { googleSpend, googleLeads, metaSpend, metaLeads },
-            writeGoogle,
-            writeMeta,
-            positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
-          );
-
-          if (existing) {
-            const { error: writeError } = await supabaseClient
-              .from('daily_performance')
-              .update({ month, year, ...dailyRow })
-              .eq('id', existing.id);
-            if (writeError) {
-              console.error(`Update failed for line ${lineNum} (${parsedDate}):`, writeError.message);
-              writeErrors++;
-              return;
-            }
-          } else {
-            const { error: writeError } = await supabaseClient
-              .from('daily_performance')
-              .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
-            if (writeError) {
-              console.error(`Write failed for line ${lineNum} (${parsedDate}):`, writeError.message);
-              writeErrors++;
-              return;
-            }
-          }
-          syncedCount++;
-        } catch (error) {
-          console.error(`Error processing line ${lineNum}:`, error);
-          skippedCount++;
-        }
+      // Skip future dates - only sync up to today
+      if (date > today) {
+        console.log(`Row ${i + 1}: Skipping future date ${parsedDate}`);
+        skippedCount++;
+        continue;
       }
-    } else {
-      // Rows were already fetched from the Sheets API above.
-      const rows = apiRows;
 
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const dataRowNum = i + 1; // 1-indexed data row number
-        
-        const dateValue = row[dateColIndex];
-        if (!dateValue) continue;
+      const month = date.getMonth() + 1;
+      const year = date.getFullYear();
 
-        // Use first row format for first data row, other format for rest
-        const dateFormat = dataRowNum === 1 ? firstRowDateFormat : otherRowsDateFormat;
-        const date = parseDate(dateValue, dateFormat);
-        
-        if (!date) {
-          console.log(`Row ${i + 3}: Invalid date format: ${dateValue} (expected ${dateFormat})`);
-          continue;
-        }
+      const { data: existing } = await supabaseClient
+        .from('daily_performance')
+        .select('id, google_spend, google_leads, meta_spend, meta_leads')
+        .eq('client_id', clientId)
+        .eq('date', parsedDate)
+        .maybeSingle();
 
-        const parsedDate = date.toISOString().split('T')[0];
+      const dailyRow = buildDailyRow(
+        existing,
+        { googleSpend, googleLeads, metaSpend, metaLeads },
+        writeGoogle,
+        writeMeta,
+        positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
+      );
 
-        // Treat empty values as 0
-        const googleSpendValue = googleSpendColIndex >= 0 ? row[googleSpendColIndex] : '';
-        const googleLeadsValue = googleLeadsColIndex >= 0 ? row[googleLeadsColIndex] : '';
-        const metaSpendValue = metaSpendColIndex >= 0 ? row[metaSpendColIndex] : '';
-        const metaLeadsValue = metaLeadsColIndex >= 0 ? row[metaLeadsColIndex] : '';
-
-        const googleSpend = parseNumber(googleSpendValue);
-        const googleLeads = Math.round(parseNumber(googleLeadsValue));
-        const metaSpend = parseNumber(metaSpendValue);
-        const metaLeads = Math.round(parseNumber(metaLeadsValue));
-
-        // Skip future dates - only sync up to today
-        if (date > today) {
-          console.log(`Row ${i + 3}: Skipping future date ${parsedDate}`);
-          skippedCount++;
-          continue;
-        }
-
-        const month = date.getMonth() + 1;
-        const year = date.getFullYear();
-
-        const { data: existing } = await supabaseClient
+      if (existing) {
+        const { error: writeError } = await supabaseClient
           .from('daily_performance')
-          .select('id, google_spend, google_leads, meta_spend, meta_leads')
-          .eq('client_id', clientId)
-          .eq('date', parsedDate)
-          .maybeSingle();
-
-        const dailyRow = buildDailyRow(
-          existing,
-          { googleSpend, googleLeads, metaSpend, metaLeads },
-          writeGoogle,
-          writeMeta,
-          positiveColIndex >= 0 ? ((row[positiveColIndex] ?? '').trim() === '' ? null : Math.round(parseNumber(row[positiveColIndex]))) : undefined,
-        );
-
-        if (existing) {
-          const { error: writeError } = await supabaseClient
-            .from('daily_performance')
-            .update({ month, year, ...dailyRow })
-            .eq('id', existing.id);
-          if (writeError) {
-            console.error(`Update failed for row ${i + 3} (${parsedDate}):`, writeError.message);
-            writeErrors++;
-            continue;
-          }
-        } else {
-          const { error: writeError } = await supabaseClient
-            .from('daily_performance')
-            .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
-          if (writeError) {
-            console.error(`Write failed for row ${i + 3} (${parsedDate}):`, writeError.message);
-            writeErrors++;
-            continue;
-          }
+          .update({ month, year, ...dailyRow })
+          .eq('id', existing.id);
+        if (writeError) {
+          console.error(`Update failed for row ${i + 1} (${parsedDate}):`, writeError.message);
+          writeErrors++;
+          continue;
         }
-        syncedCount++;
+      } else {
+        const { error: writeError } = await supabaseClient
+          .from('daily_performance')
+          .upsert({ client_id: clientId, date: parsedDate, month, year, ...dailyRow }, { onConflict: 'client_id,date' });
+        if (writeError) {
+          console.error(`Write failed for row ${i + 1} (${parsedDate}):`, writeError.message);
+          writeErrors++;
+          continue;
+        }
       }
+      syncedCount++;
     }
 
     console.log(`Sync complete: ${syncedCount} synced, ${skippedCount} skipped, ${writeErrors} write errors`);
