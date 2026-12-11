@@ -27,6 +27,7 @@ import { Logo } from "@/components/Logo";
 import { AdFundsCard } from "@/components/dashboard/AdFundsCard";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
+import { LocalSeoTab } from "@/components/dashboard/LocalSeoTab";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar, ClipboardList, Settings, Wallet, RefreshCw } from "lucide-react";
@@ -38,6 +39,7 @@ const Dashboard = () => {
   const { isAdmin, isAccountManager, isTeamLead, isPodManager } = useAuth();
   const { getClient, clients, loading: clientsLoading, updateClient, refetch: refetchClients } = useClientData();
   const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("performance");
   
   const currentDate = new Date();
   const [selectedMonth, setSelectedMonth] = useState(currentDate.getMonth() + 1);
@@ -357,11 +359,12 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <Tabs defaultValue="performance"className="space-y-6">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <TabsList>
             <TabsTrigger value="performance">Performance</TabsTrigger>
             <TabsTrigger value="marketing">Marketing</TabsTrigger>
             <TabsTrigger value="seo">SEO / GA4</TabsTrigger>
+            <TabsTrigger value="local-seo">Local SEO</TabsTrigger>
           </TabsList>
 
           <TabsContent value="performance" className="space-y-6">
@@ -476,6 +479,22 @@ const Dashboard = () => {
               clientName={client.displayName}
               gaPropertyId={client.gaPropertyId}
               canManage={isAdmin() || isPodManager()}
+            />
+          </TabsContent>
+          <TabsContent value="local-seo" className="space-y-6">
+            <MonthSelector
+              month={selectedMonth}
+              year={selectedYear}
+              onMonthChange={handleMonthChange}
+            />
+            <LocalSeoTab
+              clientId={client.id}
+              clientName={client.displayName}
+              locationLinked={!!(client.gbpAccountId && client.gbpLocationId)}
+              canLink={isAdmin() || isPodManager()}
+              onLinked={refetchClients}
+              month={selectedMonth}
+              year={selectedYear}
             />
           </TabsContent>
         </Tabs>

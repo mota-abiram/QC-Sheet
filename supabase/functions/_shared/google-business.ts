@@ -81,7 +81,8 @@ export async function listLocations(token: string): Promise<GbpLocation[]> {
       page = r.nextPageToken ?? "";
     } while (page);
   }
-  return out;
+  // A location shared with two accounts would otherwise be listed twice
+  return [...new Map(out.map((l) => [l.locationId, l])).values()];
 }
 
 const METRICS = {

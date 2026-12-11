@@ -38,7 +38,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const token = await getAccessToken(refreshToken);
+    const token = await getAccessToken(refreshToken, true);
     return json({ success: true, locations: await listLocations(token) });
   } catch (e) {
     return json({ success: false, error: (e as Error).message, locations: [] }, 500);

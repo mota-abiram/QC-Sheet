@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Plus, Edit, Trash2, ArrowLeft, Search, FileSpreadsheet, ExternalLink, Building2 } from "lucide-react";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { Client } from "@/types/dashboard";
-import { SUPABASE_URL } from "@/integrations/supabase/client";
+import { supabase, SUPABASE_URL } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { ClientCardSkeleton, PageHeaderSkeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -101,9 +101,15 @@ const ClientManagement = () => {
     window.location.href = `${SUPABASE_URL}/functions/v1/google-ads-oauth?start=1`;
   };
 
-  // One-time Business Profile authorization, through the same OAuth function
-  const connectGoogleBusiness = () => {
-    window.location.href = `${SUPABASE_URL}/functions/v1/google-ads-oauth?start=gbp`;
+  // One-time Business Profile authorization, through the same OAuth function.
+  // The function checks this admin's session before handing out the consent URL.
+  const connectGoogleBusiness = async () => {
+    const { data, error } = await supabase.functions.invoke("google-ads-oauth");
+    if (error || !data?.url) {
+      toast.error(error?.message || "Could not start the Google connection");
+      return;
+    }
+    window.location.href = data.url;
   };
 
   const handleEditClient = (client: Client) => {
