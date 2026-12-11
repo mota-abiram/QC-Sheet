@@ -499,9 +499,8 @@ export const useClientData = () => {
       configuration: client.configuration?.trim() || null,
       meta_token_index: client.metaTokenIndex ?? null,
       ga_property_id: client.gaPropertyId || null,
-      // Only sent when set: sending null would fail every save where the GBP columns are missing
-      ...(client.gbpAccountId ? { gbp_account_id: client.gbpAccountId } : {}),
-      ...(client.gbpLocationId ? { gbp_location_id: client.gbpLocationId } : {}),
+      gbp_account_id: client.gbpAccountId || null,
+      gbp_location_id: client.gbpLocationId || null,
       enabled_activities: client.enabledActivities as any,
       logo_url: client.logoUrl || null,
       client_type: client.clientType || 'both',

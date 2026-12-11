@@ -103,7 +103,7 @@ Deno.serve(async (req) => {
           const { data: settings } = await admin.from("google_business_settings").select("refresh_token").eq("id", 1).maybeSingle();
           const refreshToken = settings?.refresh_token || Deno.env.get("GOOGLE_BUSINESS_REFRESH_TOKEN");
           if (!refreshToken) return { error: "Google Business Profile is not connected" };
-          const accessToken = await getAccessToken(refreshToken);
+          const accessToken = await getAccessToken(refreshToken, true);
           return await fetchGbpReport(accessToken, client.gbp_account_id, client.gbp_location_id, startDate, endDate);
         } catch (e) {
           return { error: (e as Error).message };

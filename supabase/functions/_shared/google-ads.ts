@@ -28,9 +28,24 @@ export interface DailyAdsMetric {
 }
 
 /** Exchange a per-client refresh token for a short-lived access token. */
-export async function getAccessToken(refreshToken: string): Promise<string> {
-  const clientId = Deno.env.get("GOOGLE_ADS_CLIENT_ID");
-  const clientSecret = Deno.env.get("GOOGLE_ADS_CLIENT_SECRET");
+/**
+ * The OAuth client for a product. Business Profile can have its own
+ * (GOOGLE_BUSINESS_CLIENT_ID / _SECRET) so that setting it up leaves the Google
+ * Ads login alone; without one it shares the Ads client. A refresh token only
+ * works with the client that issued it.
+ */
+export function oauthClient(business = false) {
+  const own = business &&
+    !!Deno.env.get("GOOGLE_BUSINESS_CLIENT_ID") && !!Deno.env.get("GOOGLE_BUSINESS_CLIENT_SECRET");
+  const prefix = own ? "GOOGLE_BUSINESS" : "GOOGLE_ADS";
+  return {
+    clientId: Deno.env.get(`${prefix}_CLIENT_ID`),
+    clientSecret: Deno.env.get(`${prefix}_CLIENT_SECRET`),
+  };
+}
+
+export async function getAccessToken(refreshToken: string, business = false): Promise<string> {
+  const { clientId, clientSecret } = oauthClient(business);
   if (!clientId || !clientSecret) {
     throw new Error("GOOGLE_ADS_CLIENT_ID / GOOGLE_ADS_CLIENT_SECRET not configured");
   }

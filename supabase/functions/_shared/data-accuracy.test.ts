@@ -38,3 +38,31 @@ test("a one-line header does not cost the first day, and titles and totals are n
   assert.equal(isDateCell("December 2026"), false);
   assert.equal(parseCsv('"Total \nAd Spend","1,234"\n')[0].join("|"), "Total \nAd Spend|1,234");
 });
+
+const localSeo = transformSync(read("src/utils/localSeo.ts"), { loader: "ts", format: "esm" }).code;
+const { gbpPeriod, gbpTotals, change } = await import(`data:text/javascript,${encodeURIComponent(localSeo)}`);
+
+test("Local SEO asks only for days Google can have published", () => {
+  assert.deepEqual(gbpPeriod(12, 2026, new Date(2026, 11, 10)), { startDate: "2026-12-01", endDate: "2026-12-07" });
+  assert.deepEqual(gbpPeriod(11, 2026, new Date(2026, 11, 10)), { startDate: "2026-11-01", endDate: "2026-11-30" });
+  assert.equal(gbpPeriod(12, 2026, new Date(2026, 11, 2)), null);
+});
+
+test("Local SEO totals add search and maps views and have no change without a previous period", () => {
+  const day = { searchMobile: 5, searchDesktop: 1, mapsMobile: 3, mapsDesktop: 1, calls: 2, website: 3, directions: 4, conversations: 0, bookings: 0 };
+  assert.deepEqual(gbpTotals([day, day]), { search: 12, maps: 8, views: 20, calls: 4, website: 6, directions: 8, actions: 18 });
+  assert.equal(change(10, 0), null);
+  assert.equal(change(15, 10), 50);
+});
+
+const oauthState = transformSync(read("supabase/functions/_shared/oauth-state.ts"), { loader: "ts", format: "esm" }).code;
+const { signState, verifyState } = await import(`data:text/javascript,${encodeURIComponent(oauthState)}`);
+
+test("Business Profile connect accepts only a fresh state signed by this server", async () => {
+  const state = await signState("secret", 1000);
+  assert.equal(await verifyState("secret", state, 2000), true);
+  assert.equal(await verifyState("other", state, 2000), false);
+  assert.equal(await verifyState("secret", state, 1000 + 11 * 60 * 1000), false);
+  assert.equal(await verifyState("secret", "gbp", 2000), false);
+  assert.equal(await verifyState("secret", state.replace(/\.\d+\./, ".9999999999999."), 2000), false);
+});
