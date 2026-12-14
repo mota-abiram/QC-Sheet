@@ -25,6 +25,7 @@ import { EditScopeDialog } from "@/components/dashboard/EditScopeDialog";
 import { DownloadReportButton } from "@/components/dashboard/DownloadReportButton";
 import { Logo } from "@/components/Logo";
 import { AdFundsCard } from "@/components/dashboard/AdFundsCard";
+import { AddFundsDialog } from "@/components/dashboard/AddFundsDialog";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { LocalSeoTab } from "@/components/dashboard/LocalSeoTab";
@@ -326,6 +327,7 @@ const Dashboard = () => {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            <AddFundsDialog client={client} />
             <Button
               variant="outline"
               onClick={() => navigate(`/pod-management?tab=daily-meetings&clientId=${client.id}`)}

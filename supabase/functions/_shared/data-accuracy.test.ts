@@ -66,3 +66,14 @@ test("Business Profile connect accepts only a fresh state signed by this server"
   assert.equal(await verifyState("secret", "gbp", 2000), false);
   assert.equal(await verifyState("secret", state.replace(/\.\d+\./, ".9999999999999."), 2000), false);
 });
+
+const addFunds = transformSync(read("src/utils/addFunds.ts"), { loader: "ts", format: "esm" }).code;
+const { googleAddFundsUrl, metaAddFundsUrl, formatGoogleId } = await import(`data:text/javascript,${encodeURIComponent(addFunds)}`);
+
+test("Add Funds links carry only the account's digits, and still open billing without an ID", () => {
+  assert.equal(googleAddFundsUrl("123-456-7890"), "https://ads.google.com/aw/billing/summary?__e=1234567890");
+  assert.equal(googleAddFundsUrl(undefined), "https://ads.google.com/aw/billing/summary");
+  assert.match(metaAddFundsUrl("act_998877"), /asset_id=998877&/);
+  assert.equal(metaAddFundsUrl(""), "https://business.facebook.com/billing_hub/accounts");
+  assert.equal(formatGoogleId("1234567890"), "123-456-7890");
+});
