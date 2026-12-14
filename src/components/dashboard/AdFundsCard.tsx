@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw, Wallet } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Client, DailyPerformance } from "@/types/dashboard";
@@ -9,33 +9,7 @@ import { budgetTrackerClientUrl } from "@/components/dashboard/ClientHeader";
 import { formatCurrency } from "@/utils/calculations";
 import { cn } from "@/lib/utils";
 import { PLATFORM_DOT } from "./platform-colors";
-
-type Platform = "google" | "meta";
-
-interface PlatformFundsDetail {
-  postpaid: boolean;
-  daysRemaining: number | null;
-  availableFunds: number | null;
-  dailyBudget: number | null;
-  todaySpend: number | null;
-  monthlySpend: number | null;
-  updatedAt: string | null;
-}
-
-interface ClientFundsResponse {
-  matched: boolean;
-  /** Ad accounts SpendFlow holds for this client. */
-  accounts?: { google: string | null; meta: string[] } | null;
-  platforms: Partial<Record<Platform, PlatformFundsDetail>>;
-  payments: {
-    date: string;
-    platform: Platform;
-    method?: string | null;
-    amount: number | null;
-    /** "detected" = inferred by SpendFlow from a jump in the daily balance. */
-    source?: "recorded" | "detected";
-  }[];
-}
+import { mergeFunds, type ClientFundsResponse, type Platform, type PlatformFundsDetail } from "@/utils/mergeFunds";
 
 export const AD_FUNDS_SECTION_ID = "client-funds";
 
@@ -305,23 +279,46 @@ const NoMatch = ({ client }: { client: Client }) => {
   );
 };
 
-export const useClientFunds = (client: Client, enabled = true) =>
-  useQuery({
-    enabled,
-    queryKey: ["client-funds", client.id, client.spendflowName],
-    queryFn: async () => {
-      const { data, error } = await supabase.functions.invoke<ClientFundsResponse>("client-funds", {
-        body: { clientId: client.id },
-      });
-      if (error) throw error;
-      return data;
-    },
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
-  });
+const fundsQuery = (client: Client, enabled: boolean) => ({
+  enabled,
+  queryKey: ["client-funds", client.id, client.spendflowName],
+  queryFn: async () => {
+    const { data, error } = await supabase.functions.invoke<ClientFundsResponse>("client-funds", {
+      body: { clientId: client.id },
+    });
+    if (error) throw error;
+    return data;
+  },
+  staleTime: 5 * 60 * 1000,
+  retry: 1,
+});
 
-export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcSpendSource }) => {
-  const { data, isLoading, isError, isFetching, refetch } = useClientFunds(client);
+/** Funds of one client, or of several projects added together. */
+export const useClientFunds = (clients: Client[], enabled = true) => {
+  const results = useQueries({ queries: clients.map((c) => fundsQuery(c, enabled)) });
+  const responses = results.map((r) => r.data).filter((d): d is ClientFundsResponse => !!d);
+  const complete = responses.length === clients.length && clients.length > 0;
+  return {
+    // Only once every project has answered, so a half total is never shown
+    data: complete ? mergeFunds(responses) : undefined,
+    accounts: responses.map((r) => r.accounts),
+    unmatched: complete ? clients.filter((_, i) => !responses[i].matched) : [],
+    isLoading: results.some((r) => r.isLoading),
+    isError: results.some((r) => r.isError),
+    isFetching: results.some((r) => r.isFetching),
+    refetch: () => results.forEach((r) => r.refetch()),
+  };
+};
+
+interface AdFundsCardProps {
+  client: Client;
+  qcSpend?: QcSpendSource;
+  /** Combined dashboards: the projects whose funds are added together. */
+  projects?: Client[];
+}
+
+export const AdFundsCard = ({ client, qcSpend, projects }: AdFundsCardProps) => {
+  const { data, unmatched, isLoading, isError, isFetching, refetch } = useClientFunds(projects ?? [client]);
 
   const platforms = data?.matched ? (["google", "meta"] as const).filter((p) => data.platforms[p]) : [];
   const hasTopUps = (data?.payments?.length ?? 0) > 0;
@@ -347,6 +344,12 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
         </div>
       </div>
 
+      {projects && data?.matched && unmatched.length > 0 && (
+        <p className="mb-3 text-xs text-warning">
+          Not included, because SpendFlow has no match: {unmatched.map((c) => c.displayName).join(", ")}
+        </p>
+      )}
+
       {isLoading ? (
         <div className="space-y-2" role="status" aria-label="Loading funds">
           <Skeleton className="h-14 rounded-2xl" />
@@ -354,7 +357,7 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
       ) : isError || !data ? (
         <p className="text-sm text-muted-foreground">Couldn't load funds from SpendFlow. Try Refresh.</p>
       ) : !data.matched ? (
-        <NoMatch client={client} />
+        <NoMatch client={projects?.[0] ?? client} />
       ) : platforms.length === 0 ? (
         <p className="rounded-2xl border border-dashed bg-card/60 px-4 py-3 text-sm text-muted-foreground">
           SpendFlow found this client but has no synced balance yet. Open it in SpendFlow and run a sync.

@@ -90,3 +90,29 @@ test("SpendFlow ad accounts come only from the one client with exactly that name
   assert.equal(adAccountsFor(list, "Ama"), null);
   assert.equal(adAccountsFor([list[0], list[0]], "Amara"), null);
 });
+
+const load = async (path) => import(`data:text/javascript,${encodeURIComponent(transformSync(read(path), { loader: "ts", format: "esm" }).code)}`);
+const { CLIENT_GROUPS, projectName, combineDays, combineScopes } = await load("src/utils/clientGroups.ts");
+const { mergeFunds } = await load("src/utils/mergeFunds.ts");
+
+test("Om Sree group takes its projects only and adds their days and budgets", () => {
+  const omSree = CLIENT_GROUPS[0];
+  assert.equal(projectName(omSree, "OM sree- Madhuban"), "Madhuban");
+  assert.equal(projectName(omSree, "Om Sreenivasa - Towers"), null);
+  const day = { date: "2026-12-01", googleSpend: 100, googleLeads: 2, metaSpend: 0, metaLeads: 0, positiveLeads: null };
+  const [d] = combineDays([[day], [{ ...day, googleSpend: 50, googleLeads: 1, metaSpend: 30 }]]);
+  assert.deepEqual([d.googleSpend, d.googleLeads, d.metaSpend, d.averageCPL, d.positiveLeads], [150, 3, 30, 60, null]);
+  const s = combineScopes([{ totalScope: 100, googleBudget: 60, googleLeads: 6 }, null, { totalScope: 100, googleBudget: 40, googleLeads: 4 }]);
+  assert.deepEqual([s.totalScope, s.googleBudget, s.googleCPL, s.googleBudgetPercentage], [200, 100, 10, 50]);
+  assert.equal(combineScopes([null, null]), null);
+});
+
+test("a SpendFlow balance shared by two projects is counted once", () => {
+  const funds = (name, availableFunds, daysRemaining) => ({
+    matched: true, name, payments: [],
+    platforms: { google: { postpaid: false, availableFunds, daysRemaining, dailyBudget: null, todaySpend: 0, monthlySpend: 10, updatedAt: null } },
+  });
+  const merged = mergeFunds([funds("A", 100, 10), funds("A", 100, 10), funds("B", 300, 10), { matched: false, platforms: {}, payments: [] }]);
+  assert.equal(merged.platforms.google.availableFunds, 400);
+  assert.equal(merged.platforms.google.daysRemaining, 10);
+});

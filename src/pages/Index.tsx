@@ -27,6 +27,8 @@ import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
 import { Navbar } from "@/components/Navbar";
+import { Layers } from "lucide-react";
+import { CLIENT_GROUPS, projectName } from "@/utils/clientGroups";
 import { supabase } from "@/integrations/supabase/client";
 import {
   Popover,
@@ -197,6 +199,14 @@ const Index = () => {
             <p className="text-sm text-neutralx-secondary max-w-2xl">
               Track live attribution, daily ad spends, leads pacing, and content deliverables across all managed clients.
             </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {CLIENT_GROUPS.filter((g) => clientStatuses.some((c) => projectName(g, c.displayName))).map((g) => (
+                <Button key={g.slug} variant="outline" size="sm" onClick={() => navigate(`/group/${g.slug}`)}>
+                  <Layers className="h-4 w-4 mr-1.5" />
+                  {g.name} combined dashboard
+                </Button>
+              ))}
+            </div>
 
             {/* Micro Stats Pills */}
             <div className="flex flex-wrap items-center gap-2 pt-2">

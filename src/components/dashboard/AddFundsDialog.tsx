@@ -12,28 +12,30 @@ import { cn } from "@/lib/utils";
 import { Client } from "@/types/dashboard";
 
 /** "Add Funds" button and pop-up: choose Google Ads or Meta Ads and open its billing page. */
-export const AddFundsDialog = ({ client }: { client: Client }) => {
+export const AddFundsDialog = ({ client, projects }: { client: Client; projects?: Client[] }) => {
   const [open, setOpen] = useState(false);
-  // Same query as the Ad funds card. An ID saved on the client wins over SpendFlow's.
-  const { data, isLoading } = useClientFunds(client, open);
-  const spendflow = data?.accounts;
+  const clients = projects ?? [client];
+  // Same query as the Ad funds card. An ID saved on a client wins over SpendFlow's.
+  const { accounts, isLoading } = useClientFunds(clients, open);
+  const unique = (ids: (string | null | undefined)[]) => [...new Set(ids.filter((id): id is string => !!id))];
+  const googleIds = unique(clients.map((c, i) => c.googleAdsCustomerId || accounts[i]?.google));
+  const metaIds = unique(clients.flatMap((c, i) => (c.metaAdAccountId ? [c.metaAdAccountId] : accounts[i]?.meta ?? [])));
 
-  const googleId = client.googleAdsCustomerId || spendflow?.google || undefined;
-  const metaIds = client.metaAdAccountId ? [client.metaAdAccountId] : spendflow?.meta ?? [];
-
+  // Several accounts get one link each
+  const links = (ids: string[], url: (id?: string) => string, show: (id: string) => string) =>
+    (ids.length ? ids : [undefined]).map((id) => ({ id: id ? show(id) : null, url: url(id) }));
   const platforms = [
     {
       key: "google" as const,
       label: "Google Ads",
-      fromSpendflow: !client.googleAdsCustomerId,
-      accounts: [{ id: googleId ? formatGoogleId(googleId) : null, url: googleAddFundsUrl(googleId) }],
+      fromSpendflow: !clients.some((c) => c.googleAdsCustomerId),
+      accounts: links(googleIds, googleAddFundsUrl, formatGoogleId),
     },
     {
       key: "meta" as const,
       label: "Meta Ads",
-      fromSpendflow: !client.metaAdAccountId,
-      // A client can have several Meta accounts: one link each
-      accounts: (metaIds.length ? metaIds : [undefined]).map((id) => ({ id: id ?? null, url: metaAddFundsUrl(id) })),
+      fromSpendflow: !clients.some((c) => c.metaAdAccountId),
+      accounts: links(metaIds, metaAddFundsUrl, (id) => id),
     },
   ];
 

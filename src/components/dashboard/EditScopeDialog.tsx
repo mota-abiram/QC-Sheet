@@ -14,9 +14,11 @@ interface EditScopeDialogProps {
   onSave: (scope: ClientScope) => Promise<void>;
   enabledActivities: EnabledActivities;
   canEdit?: boolean;
+  /** Button text, where several budgets are listed together. */
+  label?: string;
 }
 
-export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities, canEdit = true }: EditScopeDialogProps) => {
+export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities, canEdit = true, label = "Edit Monthly Budget" }: EditScopeDialogProps) => {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const [formData, setFormData] = useState<ClientScope>({
@@ -126,7 +128,7 @@ export const EditScopeDialog = ({ scope, month, year, onSave, enabledActivities,
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" disabled={!canEdit} className="h-9 px-4 rounded-full font-semibold">
           <Target className="h-3.5 w-3.5 mr-1.5 text-neutralx-secondary" />
-          Edit Monthly Budget
+          {label}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
