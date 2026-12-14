@@ -12,6 +12,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { adAccountsFor } from "../_shared/spendflow-accounts.ts";
 
 const SPENDFLOW_URL = Deno.env.get("SPENDFLOW_URL") || "https://spendflow.digitalmojo.in";
 
@@ -57,7 +58,21 @@ Deno.serve(async (req) => {
 
     const res = await fetch(url, { headers: { "x-api-key": apiKey } });
     if (!res.ok) return json({ error: `SpendFlow returned ${res.status}` }, 502);
-    return json(await res.json());
+    const funds = await res.json();
+    if (!funds.matched) return json(funds);
+
+    // The client's ad accounts, for the Add Funds links. Funds still show if this fails.
+    let accounts = null;
+    try {
+      const list = new URL("/api/v1/clients", SPENDFLOW_URL);
+      list.searchParams.set("search", funds.name);
+      const listRes = await fetch(list, { headers: { "x-api-key": apiKey } });
+      if (listRes.ok) accounts = adAccountsFor((await listRes.json()).clients ?? [], funds.name);
+      else console.error("SpendFlow client list returned", listRes.status);
+    } catch (e) {
+      console.error("SpendFlow client list failed:", e);
+    }
+    return json({ ...funds, accounts });
   } catch (e) {
     console.error("client-funds failed:", e);
     return json({ error: "Failed to load funds" }, 500);

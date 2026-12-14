@@ -77,3 +77,16 @@ test("Add Funds links carry only the account's digits, and still open billing wi
   assert.equal(metaAddFundsUrl(""), "https://business.facebook.com/billing_hub/accounts");
   assert.equal(formatGoogleId("1234567890"), "123-456-7890");
 });
+
+const sfAccounts = transformSync(read("supabase/functions/_shared/spendflow-accounts.ts"), { loader: "ts", format: "esm" }).code;
+const { adAccountsFor } = await import(`data:text/javascript,${encodeURIComponent(sfAccounts)}`);
+
+test("SpendFlow ad accounts come only from the one client with exactly that name", () => {
+  const list = [
+    { name: "Amara", platforms: { google: { customerId: "123-456-7890" }, meta: { accountIds: ["act_55", "55", ""] } } },
+    { name: "Amara Phase 2", platforms: { meta: { accountIds: ["99"] } } },
+  ];
+  assert.deepEqual(adAccountsFor(list, "Amara"), { google: "1234567890", meta: ["55"] });
+  assert.equal(adAccountsFor(list, "Ama"), null);
+  assert.equal(adAccountsFor([list[0], list[0]], "Amara"), null);
+});

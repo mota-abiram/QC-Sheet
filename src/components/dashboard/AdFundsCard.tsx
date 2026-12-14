@@ -24,6 +24,8 @@ interface PlatformFundsDetail {
 
 interface ClientFundsResponse {
   matched: boolean;
+  /** Ad accounts SpendFlow holds for this client. */
+  accounts?: { google: string | null; meta: string[] } | null;
   platforms: Partial<Record<Platform, PlatformFundsDetail>>;
   payments: {
     date: string;
@@ -303,8 +305,9 @@ const NoMatch = ({ client }: { client: Client }) => {
   );
 };
 
-export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcSpendSource }) => {
-  const { data, isLoading, isError, isFetching, refetch } = useQuery({
+export const useClientFunds = (client: Client, enabled = true) =>
+  useQuery({
+    enabled,
     queryKey: ["client-funds", client.id, client.spendflowName],
     queryFn: async () => {
       const { data, error } = await supabase.functions.invoke<ClientFundsResponse>("client-funds", {
@@ -316,6 +319,9 @@ export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcS
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
+
+export const AdFundsCard = ({ client, qcSpend }: { client: Client; qcSpend?: QcSpendSource }) => {
+  const { data, isLoading, isError, isFetching, refetch } = useClientFunds(client);
 
   const platforms = data?.matched ? (["google", "meta"] as const).filter((p) => data.platforms[p]) : [];
   const hasTopUps = (data?.payments?.length ?? 0) > 0;
