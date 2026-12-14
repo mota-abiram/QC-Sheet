@@ -26,12 +26,14 @@ import { DownloadReportButton } from "@/components/dashboard/DownloadReportButto
 import { Logo } from "@/components/Logo";
 import { AdFundsCard } from "@/components/dashboard/AdFundsCard";
 import { AddFundsDialog } from "@/components/dashboard/AddFundsDialog";
+import { syncClientMonth } from "@/utils/syncClientMonth";
+import { groupOf } from "@/utils/clientGroups";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { LocalSeoTab } from "@/components/dashboard/LocalSeoTab";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar, ClipboardList, Settings, Wallet, RefreshCw } from "lucide-react";
+import { Calendar, ClipboardList, Settings, Wallet, RefreshCw, Layers } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 
 const Dashboard = () => {
@@ -105,77 +107,12 @@ const Dashboard = () => {
   const syncMonthData = useCallback(async (manual = false) => {
     if (!client?.id) return;
 
-    const hasGoogleAds = !!client.googleAdsCustomerId;
-    const hasMeta = !!client.metaAdAccountId;
-    const hasSheet = !!client.googleSheetsUrl;
-    if (!hasGoogleAds && !hasMeta && !hasSheet) {
-      if (manual) toast.error('No data source connected — select a Google/Meta ad account or add a sheet in Client Management.');
-      return;
-    }
-
-    const startDate = new Date(Date.UTC(selectedYear, selectedMonth - 1, 1))
-      .toISOString().split('T')[0];
-    // Past months sync through their own last day, not through "today".
-    const monthEnd = new Date(Date.UTC(selectedYear, selectedMonth, 0));
-    const today = new Date();
-    const endDate = (monthEnd.getTime() < today.getTime() ? monthEnd : today)
-      .toISOString().split('T')[0];
-
     if (manual) setIsSyncing(true);
-    const failures: string[] = [];
     try {
-      if (hasGoogleAds) {
-        const { data, error } = await supabase.functions.invoke('sync-google-ads', {
-          body: { clientId: client.id, startDate, endDate }
-        });
-        if (error || data?.success === false) {
-          console.error('Google Ads sync error:', error || data);
-          failures.push('Google Ads');
-        }
-      }
-
-      if (hasMeta) {
-        const { data, error } = await supabase.functions.invoke('sync-meta-ads', {
-          body: { clientId: client.id, startDate, endDate }
-        });
-        if (error || data?.success === false) {
-          console.error('Meta Ads sync error:', error || data);
-          failures.push('Meta Ads');
-        }
-      }
-
-      // Sheet fallback: fills in whichever side(s) have no ad account
-      // connected. If a client has Google Ads set but no Meta account, only
-      // the meta_* columns are written from the sheet (and vice versa).
-      const needsGoogleFromSheet = !hasGoogleAds && hasSheet;
-      const needsMetaFromSheet = !hasMeta && hasSheet;
-      if (needsGoogleFromSheet || needsMetaFromSheet) {
-        const { data, error } = await supabase.functions.invoke('sync-sheet-data', {
-          body: {
-            clientId: client.id,
-            writeGoogle: needsGoogleFromSheet,
-            writeMeta: needsMetaFromSheet,
-          }
-        });
-        // The function returns HTTP 200 with success:false for expected
-        // failures (no sheet URL, no column mappings, rows that failed to
-        // write) — checking only the transport-level `error` missed all of
-        // these and reported "Month synced successfully" regardless.
-        if (error || data?.success === false) {
-          console.error('Sheet sync error:', error || data);
-          failures.push('Sheet');
-        }
-      }
-
-      // Lead quality (Positive ratings) from the client's lead tabs, when configured
-      if (hasSheet) {
-        const { data, error } = await supabase.functions.invoke('sync-lead-quality', {
-          body: { clientId: client.id, startDate, endDate }
-        });
-        if (error || data?.success === false) {
-          console.error('Lead quality sync error:', error || data);
-          failures.push('Lead quality');
-        }
+      const failures = await syncClientMonth(client, selectedMonth, selectedYear);
+      if (failures === null) {
+        if (manual) toast.error('No data source connected — select a Google/Meta ad account or add a sheet in Client Management.');
+        return;
       }
 
       await refetchRef.current();
@@ -327,6 +264,12 @@ const Dashboard = () => {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            {groupOf(client.displayName) && (
+              <Button variant="outline" onClick={() => navigate(`/group/${groupOf(client.displayName)!.slug}`)}>
+                <Layers className="h-4 w-4 mr-2" />
+                {groupOf(client.displayName)!.name} combined
+              </Button>
+            )}
             <AddFundsDialog client={client} />
             <Button
               variant="outline"
