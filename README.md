@@ -66,6 +66,8 @@ rating and POD; sorting; and pinning frequently checked clients (stored in local
 
 *Used by:* everyone, as the morning triage view — "which of my clients are off-pace today?"
 
+Once the reporting agent (`report-agent`) has run, a **Needs attention** panel lists clients it flagged (urgent first), and each client card shows a health badge. Nothing appears until the agent has produced a report, and reports older than 9 days are hidden as stale.
+
 ### Client dashboard — `/dashboard/:clientId`
 The main screen. A month selector at the top, then three tabs:
 
@@ -86,6 +88,7 @@ The header also carries:
 - **WhatsApp share** — formats the month's headline numbers as a message and opens
   WhatsApp Web (or the app on mobile) so an account manager can send an update.
 - **Sync status bar** — when each platform last synced and whether it failed.
+- **Performance check** — the reporting agent's latest summary for the selected month: what it found, and suggested next steps.
 
 *Used by:* account managers for client check-ins and reporting; performance marketers
 for pacing decisions; leadership for a fast health read.
@@ -148,6 +151,7 @@ keep coming from that client's spreadsheet. Nothing breaks when only half is wir
 | `fetch-meta-creatives` | Pulls creative assets for a Meta account. |
 | `check-ad-currencies` | Flags accounts whose currency doesn't match expectations. |
 | `generate-monthly-report` | Assembles the monthly report payload for PDF download. |
+| `report-agent` | AI reporting agent. Checks each performance client's pacing, CPL and tracking with fixed rules, has Claude write the commentary, and saves it to `agent_reports`. Weekly cron; signed-in users can request a rules-only preview that is not saved. |
 | `send-task-email` | Sends single task assignments or a consolidated daily task report. |
 | `manage-users` | Privileged user create/update/delete. |
 

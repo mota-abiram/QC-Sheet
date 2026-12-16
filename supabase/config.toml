@@ -52,3 +52,6 @@ verify_jwt = false
 [functions.gbp-report]
 # Checks the signed-in user itself, like campaign-report.
 verify_jwt = false
+
+[functions.report-agent]
+verify_jwt = false
