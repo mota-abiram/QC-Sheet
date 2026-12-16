@@ -219,13 +219,20 @@ async function getAll(url: string): Promise<Record<string, any>[]> {
   return rows;
 }
 
-/** Account + business names and per-campaign totals over an inclusive date range. */
+export interface MetaDeliveryTotals {
+  impressions: number;
+  reach: number; // unique people; never add this up across days or campaigns
+  frequency: number;
+  spend: number;
+}
+
+/** Account + business names, account totals and per-campaign totals over an inclusive date range. */
 export async function fetchCampaignReport(
   accessToken: string,
   adAccountId: string,
   since: string,
   until: string,
-): Promise<{ accountName: string; businessName: string; currency: string; campaigns: MetaCampaignRow[] }> {
+): Promise<{ accountName: string; businessName: string; currency: string; totals: MetaDeliveryTotals; campaigns: MetaCampaignRow[] }> {
   const cleanId = adAccountId.replace(/\D/g, "");
   const tok = `access_token=${encodeURIComponent(accessToken)}`;
 
@@ -237,6 +244,10 @@ export async function fetchCampaignReport(
   const insights = await getAll(
     `${GRAPH}/act_${cleanId}/insights?level=campaign&time_range=${timeRange}&limit=500` +
       `&fields=campaign_id,campaign_name,objective,spend,impressions,reach,frequency,inline_link_clicks,actions&${tok}`,
+  );
+  // Asked at account level so that Meta counts each person once across campaigns.
+  const [account] = await getAll(
+    `${GRAPH}/act_${cleanId}/insights?level=account&time_range=${timeRange}&fields=impressions,reach,frequency,spend&${tok}`,
   );
   const meta = await getAll(
     `${GRAPH}/act_${cleanId}/campaigns?limit=200&fields=id,effective_status,daily_budget,adsets.limit(200){daily_budget}&${tok}`,
@@ -267,6 +278,12 @@ export async function fetchCampaignReport(
     accountName: String(acct.name ?? ""),
     businessName: String(acct.business?.name ?? ""),
     currency: String(acct.currency ?? ""),
+    totals: {
+      impressions: Number(account?.impressions ?? 0),
+      reach: Number(account?.reach ?? 0),
+      frequency: Number(account?.frequency ?? 0),
+      spend: Number(account?.spend ?? 0),
+    },
     campaigns,
   };
 }

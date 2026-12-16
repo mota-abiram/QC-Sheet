@@ -31,6 +31,7 @@ import { groupOf } from "@/utils/clientGroups";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
 import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { LocalSeoTab } from "@/components/dashboard/LocalSeoTab";
+import { ReachCard } from "@/components/dashboard/ReachCard";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar, ClipboardList, Settings, Wallet, RefreshCw, Layers } from "lucide-react";
@@ -347,6 +348,16 @@ const Dashboard = () => {
             )}
           </div>
         </div>
+
+        {client.clientType !== 'social_media' && (
+          <ReachCard
+            clientId={client.id}
+            hasMeta={!!client.metaAdAccountId}
+            hasGoogle={!!client.googleAdsCustomerId}
+            month={selectedMonth}
+            year={selectedYear}
+          />
+        )}
 
         {monthlyLoading ? (
           <MetricCardSkeletonGrid />

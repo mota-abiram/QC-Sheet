@@ -116,3 +116,18 @@ test("a SpendFlow balance shared by two projects is counted once", () => {
   assert.equal(merged.platforms.google.availableFunds, 400);
   assert.equal(merged.platforms.google.daysRemaining, 10);
 });
+
+const reach = transformSync(read("src/utils/reach.ts"), { loader: "ts", format: "esm" }).code;
+const { deliverySummary } = await import(`data:text/javascript,${encodeURIComponent(reach)}`);
+
+test("impressions add across platforms while reach stays Meta's own total", () => {
+  const s = deliverySummary(
+    { totals: { impressions: 3000, reach: 1200, frequency: 2.5, spend: 600 } },
+    { campaigns: [{ impressions: 500, cost: 100 }, { impressions: 500, cost: 100 }] },
+  );
+  assert.equal(s.impressions, 4000);
+  assert.equal(s.meta.reach, 1200);
+  assert.equal(s.meta.cpm, 200);
+  assert.deepEqual(s.google, { impressions: 1000, spend: 200, cpm: 200 });
+  assert.deepEqual(deliverySummary({ error: "x" }, null), { meta: null, google: null, impressions: null });
+});
