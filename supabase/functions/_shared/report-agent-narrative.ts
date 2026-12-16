@@ -44,6 +44,20 @@ export function factsFor(clientName: string, period: string, a: Analysis) {
   };
 }
 
+const NEXT_STEP: Record<string, string> = {
+  stale_data: "Check the sync status and re-run it.",
+  overspend: "Review daily budgets and confirm the pace with the client.",
+  underspend: "Check bids, audiences and ad approvals.",
+  leads_behind: "Review targeting, creatives and the lead form.",
+  cpl_high: "Pause or rework the costliest campaigns.",
+  cpl_spike: "Compare this week's campaigns and creatives with last week's.",
+  lead_drop: "Check the landing page, lead form and tracking.",
+  google_no_leads: "Test Google conversion tracking today.",
+  meta_no_leads: "Test the Meta lead form and tracking today.",
+  google_not_spending: "Check Google for paused campaigns or billing problems.",
+  meta_not_spending: "Check Meta for paused campaigns or billing problems.",
+};
+
 export function templateNarrative(clientName: string, a: Analysis, note?: string): Narrative {
   const lines: string[] = [];
   if (a.leads > 0)
@@ -54,7 +68,8 @@ export function templateNarrative(clientName: string, a: Analysis, note?: string
   if (!a.findings.length) lines.push("Nothing needs attention right now.");
   return {
     summary: lines.join(" "),
-    actions: a.findings.filter((f) => f.severity !== "info").map((f) => `${f.title}: ${f.detail}`),
+    // The findings are listed next to these, so give the step rather than repeat them.
+    actions: a.findings.map((f) => NEXT_STEP[f.code]).filter(Boolean).slice(0, 3),
     source: "template",
     ...(note ? { note } : {}),
   };
@@ -97,6 +112,8 @@ export async function narrate(
         system: SYSTEM,
         messages: [{ role: "user", content: JSON.stringify(factsFor(clientName, period, a)) }],
       }),
+      // A hung call must not hold up the report; the template is used instead.
+      signal: AbortSignal.timeout(45_000),
     });
     if (!res.ok) {
       const why = await describeFailure(res);

@@ -6,7 +6,7 @@ import { transformSync } from "esbuild";
 
 const src = readFileSync(new URL("./agentReports.ts", import.meta.url), "utf8");
 const m = await import(`data:text/javascript,${encodeURIComponent(transformSync(src, { loader: "ts", format: "esm" }).code)}`);
-const { toAgentReport, latestPerClient, needingAttention, isStale, ageLabel } = m;
+const { toAgentReport, latestPerClient, needingAttention, isStale, ageLabel, currentPeriod } = m;
 
 const finding = (severity: string, title = "T") => ({ code: title, severity, title, detail: "d" });
 const row = (o: Record<string, unknown> = {}) => ({
@@ -64,4 +64,9 @@ test("a report older than the weekly cadence is stale and says how old it is", (
   assert.equal(ageLabel(r, new Date("2026-12-01T10:00:00")), "today");
   assert.equal(ageLabel(r, new Date("2026-12-02T10:00:00")), "yesterday");
   assert.equal(ageLabel(r, new Date("2026-12-05T10:00:00")), "4 days ago");
+});
+
+test("the current period follows the IST calendar", () => {
+  assert.deepEqual(currentPeriod(new Date("2026-12-31T19:00:00Z")), { month: 1, year: 2027 });
+  assert.deepEqual(currentPeriod(new Date("2026-12-31T18:00:00Z")), { month: 12, year: 2026 });
 });

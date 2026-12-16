@@ -151,7 +151,7 @@ keep coming from that client's spreadsheet. Nothing breaks when only half is wir
 | `fetch-meta-creatives` | Pulls creative assets for a Meta account. |
 | `check-ad-currencies` | Flags accounts whose currency doesn't match expectations. |
 | `generate-monthly-report` | Assembles the monthly report payload for PDF download. |
-| `report-agent` | AI reporting agent. Checks each performance client's pacing, CPL and tracking with fixed rules, has Claude write the commentary, and saves it to `agent_reports`. Weekly cron, or on demand per client. |
+| `report-agent` | AI reporting agent. Checks each performance client's pacing, CPL and tracking with fixed rules, has Claude write the commentary, and saves it to `agent_reports`. Weekly cron; signed-in users can request a rules-only preview that is not saved. |
 | `send-task-email` | Sends single task assignments or a consolidated daily task report. |
 | `manage-users` | Privileged user create/update/delete. |
 

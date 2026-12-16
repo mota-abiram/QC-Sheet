@@ -66,6 +66,12 @@ export function toAgentReport(row: AgentReportRow): AgentReport {
   };
 }
 
+/** The month the team is in now (IST). Current badges must not come from a re-run of a past month. */
+export function currentPeriod(now: Date = new Date()): { month: number; year: number } {
+  const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
+  return { month: ist.getUTCMonth() + 1, year: ist.getUTCFullYear() };
+}
+
 /** Keeps the newest report per client (newest run date, then newest creation time). */
 export function latestPerClient(reports: AgentReport[]): Map<string, AgentReport> {
   const out = new Map<string, AgentReport>();

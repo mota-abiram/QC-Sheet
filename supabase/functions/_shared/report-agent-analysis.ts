@@ -24,6 +24,9 @@ export interface ScopeInput {
   targetCpl: number;
   googleConnected: boolean;
   metaConnected: boolean;
+  /** Monthly budget per platform. When both are 0 or missing the split is unknown. */
+  googleBudget?: number;
+  metaBudget?: number;
 }
 
 export type Severity = "critical" | "warning" | "info";
@@ -116,8 +119,13 @@ export function analyze(input: { rows: DayRow[]; scope: ScopeInput; month: numbe
   const projectedLeads = elapsed > 0 ? (leads / elapsed) * daysInMonth : null;
 
   const both = (r: DayRow) => ({ spend: r.googleSpend + r.metaSpend, leads: r.googleLeads + r.metaLeads });
-  const last7Rows = rows.slice(-7);
-  const prev7Rows = rows.slice(-14, -7);
+  // Calendar windows ending at the last complete day: a gap in the data must not pull older days in.
+  const between = (from: number, to: number) => {
+    const a = isoDate(addDays(lastDay, -from)), b = isoDate(addDays(lastDay, -to));
+    return rows.filter((r) => r.date >= a && r.date <= b);
+  };
+  const last7Rows = between(6, 0);
+  const prev7Rows = between(13, 7);
   const last7 = windowOf(last7Rows, both, last7Rows.length);
   const prev7 = windowOf(prev7Rows, both, prev7Rows.length);
 
@@ -155,21 +163,26 @@ export function analyze(input: { rows: DayRow[]; scope: ScopeInput; month: numbe
     if (last7.days >= 5 && prev7.days >= 5) {
       if (last7.cpl !== null && prev7.cpl !== null && last7.leads >= 5 && prev7.leads >= 5 && last7.cpl > prev7.cpl * 1.3)
         add("cpl_spike", "warning", "Cost per lead rising", `Last ${last7.days} days cost ${inr(last7.cpl)} per lead, up ${pct(last7.cpl / prev7.cpl - 1)} from ${inr(prev7.cpl)} the week before.`);
-      if (prev7.leads >= 10 && last7.leads < prev7.leads * 0.7 && last7.spend >= prev7.spend * 0.8)
-        add("lead_drop", "warning", "Leads dropping at steady spend", `${Math.round(last7.leads)} leads in the last ${last7.days} days against ${Math.round(prev7.leads)} the week before, with spend roughly unchanged.`);
+      // Per day, so a week with a missing day is compared fairly.
+      const perDay = (w: Window) => ({ leads: w.leads / w.days, spend: w.spend / w.days });
+      const now = perDay(last7), before = perDay(prev7);
+      if (prev7.leads >= 10 && now.leads < before.leads * 0.7 && now.spend >= before.spend * 0.8)
+        add("lead_drop", "warning", "Leads dropping at steady spend", `${now.leads.toFixed(1)} leads a day over the last week against ${before.leads.toFixed(1)} the week before, with spend roughly unchanged.`);
     }
 
     // 6. Tracking break: money spent, nothing recorded, in the last two complete days.
-    const recent = rows.slice(-2);
-    for (const [name, connected, pick] of [
-      ["Google", scope.googleConnected, (r: DayRow) => ({ spend: r.googleSpend, leads: r.googleLeads })],
-      ["Meta", scope.metaConnected, (r: DayRow) => ({ spend: r.metaSpend, leads: r.metaLeads })],
+    const recent = between(1, 0);
+    const splitKnown = (scope.googleBudget ?? 0) + (scope.metaBudget ?? 0) > 0;
+    for (const [name, connected, budget, pick] of [
+      ["Google", scope.googleConnected, scope.googleBudget, (r: DayRow) => ({ spend: r.googleSpend, leads: r.googleLeads })],
+      ["Meta", scope.metaConnected, scope.metaBudget, (r: DayRow) => ({ spend: r.metaSpend, leads: r.metaLeads })],
     ] as const) {
+      const funded = splitKnown ? (budget ?? 0) > 0 : scope.dailyBudget > 0;
       if (!connected || recent.length < 2) continue;
       const w = windowOf(recent, pick, recent.length);
       if (w.spend > 0 && w.leads === 0)
         add(`${name.toLowerCase()}_no_leads`, "critical", `${name} spending with zero leads`, `${name} spent ${inr(w.spend)} over the last ${recent.length} days and recorded no leads. Check conversion tracking or the lead form.`);
-      else if (w.spend === 0 && scope.dailyBudget > 0)
+      else if (w.spend === 0 && funded)
         add(`${name.toLowerCase()}_not_spending`, "warning", `${name} not spending`, `${name} recorded no spend for the last ${recent.length} days. Check for paused campaigns, billing or disapproved ads.`);
     }
 
@@ -197,4 +210,20 @@ export function healthOf(findings: Finding[]): Severity | "ok" {
   if (findings.some((f) => f.severity === "critical")) return "critical";
   if (findings.some((f) => f.severity === "warning")) return "warning";
   return "ok";
+}
+
+/** The target cost per lead: as set, else what the budget and lead target imply (as the monthly report does). */
+export const targetCplOf = (averageCpl: number, totalBudget: number, leadTarget: number) =>
+  averageCpl > 0 ? averageCpl : totalBudget > 0 && leadTarget > 0 ? totalBudget / leadTarget : 0;
+
+/** "On track" only means something once there are a few days of data and something to compare them with. */
+export const canJudge = (a: Analysis, scope: ScopeInput) =>
+  a.daysElapsed >= 3 && (scope.dailyBudget > 0 || scope.leadTarget > 0);
+
+/** Months a scheduled run covers. In a month's first week the one just ended gets a closing report. */
+export function periodsToRun(today: Date): { month: number; year: number }[] {
+  const current = { month: today.getMonth() + 1, year: today.getFullYear() };
+  if (today.getDate() > 7) return [current];
+  const prev = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  return [{ month: prev.getMonth() + 1, year: prev.getFullYear() }, current];
 }

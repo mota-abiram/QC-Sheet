@@ -8,7 +8,7 @@ const load = async (file: string) => {
   const src = readFileSync(new URL(file, import.meta.url), "utf8");
   return import(`data:text/javascript,${encodeURIComponent(transformSync(src, { loader: "ts", format: "esm" }).code)}`);
 };
-const { analyze, healthOf, daysElapsed } = await load("./report-agent-analysis.ts");
+const { analyze, healthOf, daysElapsed, targetCplOf, canJudge, periodsToRun } = await load("./report-agent-analysis.ts");
 const { narrate, templateNarrative, factsFor } = await load("./report-agent-narrative.ts");
 
 const scope = { dailyBudget: 1000, leadTarget: 300, targetCpl: 100, googleConnected: true, metaConnected: true };
@@ -181,4 +181,49 @@ test("narrative: whitespace around the key is trimmed before it is sent, and a b
   assert.equal((await narrate("Acme", "p", a, "  sk-ant-abc\n", ok as any)).source, "claude");
   assert.equal(header, "sk-ant-abc");
   assert.equal((await narrate("Acme", "p", a, "   ", ok as any)).note, "ANTHROPIC_API_KEY is not set");
+});
+
+test("target cost per lead falls back to budget over lead target", () => {
+  assert.equal(targetCplOf(250, 90000, 300), 250);
+  assert.equal(targetCplOf(0, 90000, 300), 300);
+  assert.equal(targetCplOf(0, 0, 300), 0);
+  assert.equal(targetCplOf(0, 90000, 0), 0);
+});
+
+test("a month is not judged before it has data and something to compare with", () => {
+  const first = analyze({ rows: [], scope, month: 11, year: 2026, today: new Date(2026, 10, 1) });
+  assert.equal(canJudge(first, scope), false);
+  const mid = analyze({ rows: steady(15), scope, month: 11, year: 2026, today });
+  assert.equal(canJudge(mid, scope), true);
+  assert.equal(canJudge(mid, { ...scope, dailyBudget: 0, leadTarget: 0 }), false);
+});
+
+test("a first-week run also closes the previous month, across a year end", () => {
+  assert.deepEqual(periodsToRun(new Date(2027, 0, 4)), [{ month: 12, year: 2026 }, { month: 1, year: 2027 }]);
+  assert.deepEqual(periodsToRun(new Date(2026, 11, 21)), [{ month: 12, year: 2026 }]);
+});
+
+test("a platform with no budget is not reported as not spending", () => {
+  const rows = steady(15).map((r) => ({ ...r, googleSpend: 0, googleLeads: 0, metaSpend: 1000, metaLeads: 10 }));
+  const metaOnly = { ...scope, googleBudget: 0, metaBudget: 30000 };
+  assert.ok(!codes(analyze({ rows, scope: metaOnly, month: 11, year: 2026, today })).includes("google_not_spending"));
+  const both = { ...scope, googleBudget: 15000, metaBudget: 15000 };
+  assert.ok(codes(analyze({ rows, scope: both, month: 11, year: 2026, today })).includes("google_not_spending"));
+});
+
+test("old days are not reported as the last two days after the sync stops", () => {
+  const rows = steady(8);
+  rows[6] = { ...rows[6], metaLeads: 0 };
+  rows[7] = { ...rows[7], metaLeads: 0 };
+  const c = codes(analyze({ rows, scope, month: 11, year: 2026, today }));
+  assert.ok(c.includes("stale_data"));
+  assert.ok(!c.includes("meta_no_leads"));
+});
+
+test("narrative: template next steps do not repeat the findings and stop at three", () => {
+  const rows = steady(15).map((r) => ({ ...r, googleSpend: 900, metaSpend: 900, googleLeads: 0, metaLeads: 0 }));
+  const a = analyze({ rows, scope, month: 11, year: 2026, today });
+  const n = templateNarrative("Acme", a);
+  assert.equal(n.actions.length, 3);
+  assert.ok(n.actions.every((x: string) => !a.findings.some((f: any) => x.includes(f.detail))));
 });

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { latestPerClient, toAgentReport, type AgentReport, type AgentReportRow } from "@/utils/agentReports";
+import { currentPeriod, latestPerClient, toAgentReport, type AgentReport, type AgentReportRow } from "@/utils/agentReports";
 
 // agent_reports isn't in the generated Database types yet (same as sync_logs);
 // regenerate them after the migration is applied and this cast can go.
@@ -25,9 +25,12 @@ export const useLatestAgentReports = () =>
     retry: false,
     queryFn: async (): Promise<Map<string, AgentReport>> => {
       const since = new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10);
+      const { month, year } = currentPeriod();
       const { data, error } = await db
         .from("agent_reports")
         .select(COLUMNS)
+        .eq("month", month)
+        .eq("year", year)
         .gte("run_date", since)
         .order("run_date", { ascending: false });
       if (error) return new Map();
