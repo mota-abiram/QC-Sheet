@@ -33,6 +33,7 @@ import { SeoAnalyticsTab } from "@/components/dashboard/SeoAnalyticsTab";
 import { LocalSeoTab } from "@/components/dashboard/LocalSeoTab";
 import { ReachCard } from "@/components/dashboard/ReachCard";
 import { SyncStatusBar } from "@/components/dashboard/SyncStatusBar";
+import { AgentInsightCard } from "@/components/dashboard/AgentInsightCard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar, ClipboardList, Settings, Wallet, RefreshCw, Layers } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -314,6 +315,7 @@ const Dashboard = () => {
           </TabsList>
 
           <TabsContent value="performance" className="space-y-6">
+        <AgentInsightCard clientId={client.id} month={selectedMonth} year={selectedYear} />
         {(client.clientType !== 'social_media' || hasPaidDataSource) && (
           <AdFundsCard
             client={client}

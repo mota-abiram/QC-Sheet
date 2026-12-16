@@ -47,6 +47,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
+import { AgentAttentionPanel } from "@/components/dashboard/AgentAttentionPanel";
+import { AgentHealthBadge } from "@/components/dashboard/AgentHealthBadge";
+import { useLatestAgentReports } from "@/hooks/useAgentReports";
 
 const Index = () => {
   const navigate = useNavigate();
@@ -57,6 +60,11 @@ const Index = () => {
   const [isLoading, setIsLoading] = useState<boolean>(() => !cached || cached.length === 0);
   const [pods, setPods] = useState<{ id: string; name: string }[]>([]);
   const canCreateClient = isAdmin() || isPodManager() || userRoles.includes("pod_manager");
+  const { data: agentReports } = useLatestAgentReports();
+  const clientNames = useMemo(
+    () => Object.fromEntries(clientStatuses.map((c) => [c.id, c.displayName || c.name])),
+    [clientStatuses],
+  );
 
   // Filter states
   const [filterBudget, setFilterBudget] = useState<string[]>([]);
@@ -263,6 +271,8 @@ const Index = () => {
             </div>
           )}
         </div>
+
+        <AgentAttentionPanel names={clientNames} />
 
         {/* Toolbar & Filters */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
@@ -537,6 +547,7 @@ const Index = () => {
                             {status.podName}
                           </span>
                         )}
+                        <AgentHealthBadge report={agentReports?.get(status.id)} className="ml-1.5 align-middle" />
                       </div>
 
                       <button
@@ -669,6 +680,7 @@ const Index = () => {
                         </td>
                         <td className="td-brand font-bold text-ink">
                           {status.displayName}
+                          <AgentHealthBadge report={agentReports?.get(status.id)} className="ml-2 align-middle" />
                         </td>
                         <td className="td-brand text-xs font-medium text-neutralx-secondary">
                           {status.podName || "—"}
