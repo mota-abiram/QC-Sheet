@@ -7,11 +7,13 @@
 //
 // Response: { success: true, pages: [{ pageId, name, tokenIndex, instagram: { id, username } | null }],
 //             failures: [{ tokenIndex, message }] }
+// With body { "diagnose": true } it instead returns { success: true, diagnostics: [...] }: for each
+// token its type, permissions, owner, and how many Pages it can reach (counts only, never the token).
 // ============================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { configuredTokens, listAllPages } from "../_shared/meta-ads.ts";
+import { configuredTokens, diagnoseToken, listAllPages } from "../_shared/meta-ads.ts";
 import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 
 const json = (body: unknown, status = 200) =>
@@ -27,6 +29,13 @@ Deno.serve(async (req) => {
   const { data: settings } = await supabase.from("meta_ads_settings").select("access_token").eq("id", 1).maybeSingle();
   const tokens = configuredTokens().length > 0 ? configuredTokens() : (settings?.access_token ? [settings.access_token] : []);
   if (tokens.length === 0) return json({ success: false, error: "Meta is not connected.", pages: [] }, 400);
+
+  const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+  if (body?.diagnose) {
+    const diagnostics = [];
+    for (let i = 0; i < tokens.length; i++) diagnostics.push(await diagnoseToken(tokens[i], i));
+    return json({ success: true, diagnostics });
+  }
 
   try {
     const { pages, failures } = await listAllPages(tokens);

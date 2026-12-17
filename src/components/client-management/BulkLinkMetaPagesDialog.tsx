@@ -18,6 +18,21 @@ interface MetaPage {
 
 interface Row { pageId: string; checked: boolean; level: "strong" | "possible" | null }
 
+interface TokenDiagnostic {
+  tokenIndex: number;
+  valid: boolean | null;
+  type: string | null;
+  scopes: string[];
+  expiresAt: number | null;
+  identity: { id: string; name: string } | null;
+  assignedPages: number | null;
+  businesses: Array<{ id: string; name: string; ownedPages: number | null; clientPages: number | null; errors: string[] }>;
+  errors: string[];
+}
+
+/** Permissions the Page lookup and post counts need. */
+const NEEDED_SCOPES = ["pages_show_list", "pages_read_engagement", "instagram_basic", "business_management"];
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -42,6 +57,9 @@ export const BulkLinkMetaPagesDialog = ({ open, onOpenChange, clients, onSaved }
   const [addActivity, setAddActivity] = useState(false);
   const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<TokenDiagnostic[] | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
 
   const unlinked = useMemo(
     () => clients.filter((c) => c.isActive && !c.facebookPageId && !c.instagramAccountId)
@@ -56,6 +74,8 @@ export const BulkLinkMetaPagesDialog = ({ open, onOpenChange, clients, onSaved }
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setDiagnostics(null);
+    setDiagError(null);
     supabase.functions.invoke("list-meta-pages").then(({ data, error: err }) => {
       if (cancelled) return;
       setLoading(false);
@@ -86,6 +106,18 @@ export const BulkLinkMetaPagesDialog = ({ open, onOpenChange, clients, onSaved }
     }
     setRows(next);
   }, [open, pages, unlinked, clients]);
+
+  const runDiagnostic = async () => {
+    setDiagLoading(true);
+    setDiagError(null);
+    const { data, error: err } = await supabase.functions.invoke("list-meta-pages", { body: { diagnose: true } });
+    setDiagLoading(false);
+    if (err || !data?.success) {
+      setDiagError(err?.message || data?.error || "The check failed");
+      return;
+    }
+    setDiagnostics(data.diagnostics || []);
+  };
 
   const pagesFor = (c: Client) => pages.filter((p) => c.metaTokenIndex === undefined || p.tokenIndex === c.metaTokenIndex);
   const setRow = (id: string, patch: Partial<Row>) => setRows((r) => ({ ...r, [id]: { ...r[id], ...patch } }));
@@ -163,6 +195,40 @@ export const BulkLinkMetaPagesDialog = ({ open, onOpenChange, clients, onSaved }
               (Business settings → Users → System users → Add assets).
             </p>
           )}
+          {!loading && pages.length === 0 && (
+            <div className="space-y-2 rounded-lg border p-3">
+              <Button variant="outline" size="sm" onClick={runDiagnostic} disabled={diagLoading}>
+                {diagLoading ? "Checking…" : "Check what the Meta token can see"}
+              </Button>
+              {diagError && <p className="text-sm text-destructive">Check failed: {diagError}</p>}
+              {diagnostics?.map((d) => {
+                const missing = NEEDED_SCOPES.filter((sc) => !d.scopes.includes(sc));
+                return (
+                  <div key={d.tokenIndex} className="space-y-1 text-xs">
+                    <div className="font-semibold">Token #{d.tokenIndex + 1}</div>
+                    <div>
+                      {d.valid === false ? <span className="text-destructive">Meta says this token is not valid.</span>
+                        : <>Type: {d.type ?? "unknown"}{d.identity ? ` · user "${d.identity.name}" (${d.identity.id})` : ""}</>}
+                    </div>
+                    <div>Pages assigned to this user: <b>{d.assignedPages ?? "unknown"}</b></div>
+                    {d.businesses.map((b) => (
+                      <div key={b.id}>
+                        Business "{b.name}": owns <b>{b.ownedPages ?? "?"}</b> Pages, has <b>{b.clientPages ?? "?"}</b> shared in
+                        {b.errors.length > 0 && <span className="text-destructive"> ({b.errors[0]})</span>}
+                      </div>
+                    ))}
+                    {d.businesses.length === 0 && <div className="text-muted-foreground">No business visible to this token.</div>}
+                    <div>
+                      Permissions: {d.scopes.length ? d.scopes.join(", ") : "none reported"}
+                      {missing.length > 0 && <span className="text-destructive"> · missing: {missing.join(", ")}</span>}
+                    </div>
+                    {d.errors.map((e, i) => <div key={i} className="text-destructive">{e}</div>)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {!loading && pages.length > 0 && unlinked.length === 0 && (
             <p className="text-sm text-muted-foreground">Every active client is already linked.</p>
           )}
