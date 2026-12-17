@@ -99,6 +99,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
   const [metaPages, setMetaPages] = useState<Array<{ pageId: string; name: string; tokenIndex: number; instagram: { id: string; username: string } | null }>>([]);
   const [metaPagesLoading, setMetaPagesLoading] = useState(false);
   const [metaPagesError, setMetaPagesError] = useState<string | null>(null);
+  // Tokens whose Pages couldn't be listed (e.g. a missing permission), with Meta's reason
+  const [metaPagesFailures, setMetaPagesFailures] = useState<Array<{ tokenIndex: number; message: string }>>([]);
   // Type the IDs by hand instead of picking
   const [pagesManual, setPagesManual] = useState(false);
 
@@ -110,6 +112,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       if (error) throw error;
       if (!data?.success) throw new Error(data?.error || "Failed to load Pages");
       setMetaPages(data.pages || []);
+      setMetaPagesFailures(data.failures || []);
     } catch (e) {
       setMetaPagesError((e as Error)?.message || "Failed to load Facebook Pages");
     } finally {
@@ -859,6 +862,23 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                           Enter the IDs instead
                         </button>
                       </p>
+                      {!metaPagesLoading && metaPagesFailures.length > 0 && (
+                        <p className="text-xs text-destructive">
+                          Meta refused to list Pages{metaPagesFailures.length > 1 ? ` for ${metaPagesFailures.length} tokens` : ""}:
+                          {" "}{metaPagesFailures[0].message.slice(0, 200)}
+                        </p>
+                      )}
+                      {!metaPagesLoading && metaPagesFailures.length === 0 && metaPages.length === 0 && (
+                        <p className="text-xs text-destructive">
+                          Meta returned no Pages. The Meta system user needs the client's Pages assigned in Business Manager
+                          (Business settings → Users → System users → Add assets).
+                        </p>
+                      )}
+                      {!metaPagesLoading && metaPages.length > 0 && pageOptions.length === 0 && (
+                        <p className="text-xs text-destructive">
+                          No Pages for this client's Meta token (#{Number(chosenToken) + 1}). Its Pages may sit under another Business Portfolio's token.
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-2">
