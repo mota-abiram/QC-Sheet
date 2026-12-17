@@ -117,8 +117,19 @@ const Dashboard = () => {
         if (cancelled) return;
         if (error || !data?.success) {
           console.error('Failed to fetch Meta posts count:', error || data?.error);
-          setMetaPostsCount(null);
-          setMetaPostsFailed(true);
+          // Meta is unreachable: show the count the daily sync last saved for this month, if any.
+          supabase
+            .from('meta_post_counts')
+            .select('total_count')
+            .eq('client_id', client.id)
+            .eq('year', selectedYear)
+            .eq('month', selectedMonth)
+            .maybeSingle()
+            .then(({ data: saved }) => {
+              if (cancelled) return;
+              if (saved) setMetaPostsCount(saved.total_count);
+              else setMetaPostsFailed(true);
+            });
           return;
         }
         setMetaPostsCount(data.count);

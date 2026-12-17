@@ -234,6 +234,44 @@ export type Database = {
         }
         Relationships: []
       }
+      meta_post_counts: {
+        Row: {
+          client_id: string
+          year: number
+          month: number
+          facebook_count: number | null
+          instagram_count: number | null
+          total_count: number
+          synced_at: string
+        }
+        Insert: {
+          client_id: string
+          year: number
+          month: number
+          facebook_count?: number | null
+          instagram_count?: number | null
+          total_count?: number
+          synced_at?: string
+        }
+        Update: {
+          client_id?: string
+          year?: number
+          month?: number
+          facebook_count?: number | null
+          instagram_count?: number | null
+          total_count?: number
+          synced_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meta_post_counts_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       google_ads_settings: {
         Row: {
           id: number
