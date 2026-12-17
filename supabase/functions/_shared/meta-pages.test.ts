@@ -54,3 +54,42 @@ test("never asks Meta for Page access tokens", async () => {
   assert.ok(seen.length > 0);
   for (const u of seen) assert.ok(!/fields=[^&]*access_token/.test(decodeURIComponent(u)), u);
 });
+
+import { diagnoseToken } from "./meta-ads.ts";
+
+test("diagnoseToken reports type, scopes, owner, assigned Pages and per-business Page counts", async () => {
+  const f = graph({
+    "/debug_token": { data: { is_valid: true, type: "SYSTEM_USER", app_id: "123", scopes: ["ads_read", "pages_show_list"], expires_at: 0 } },
+    "/me?fields=id,name": { id: "55", name: "QC system user" },
+    "/me/accounts": { data: [{ id: "1" }, { id: "2" }] },
+    "/me/businesses": { data: [{ id: "77", name: "Digital Mojo" }] },
+    "/77/owned_pages": { data: [{ id: "a" }] },
+    "/77/client_pages": { data: [{ id: "b" }, { id: "c" }, { id: "d" }] },
+  });
+  const d = await diagnoseToken("tok", 0, f);
+  assert.equal(d.valid, true);
+  assert.equal(d.type, "SYSTEM_USER");
+  assert.deepEqual(d.scopes, ["ads_read", "pages_show_list"]);
+  assert.equal(d.expiresAt, 0);
+  assert.deepEqual(d.identity, { id: "55", name: "QC system user" });
+  assert.equal(d.assignedPages, 2);
+  assert.deepEqual(d.businesses, [{ id: "77", name: "Digital Mojo", ownedPages: 1, clientPages: 3, errors: [] }]);
+  assert.deepEqual(d.errors, []);
+});
+
+test("diagnoseToken records Meta's error for each failing lookup and never includes the token", async () => {
+  const f = graph({
+    "/debug_token": { data: { is_valid: true, type: "SYSTEM_USER", scopes: [] } },
+    "/me?fields=id,name": { id: "55", name: "u" },
+    "/me/accounts": { error: { message: "(#200) token SECRET123 needs pages_show_list" } },
+    "/me/businesses": { error: { message: "(#100) business_management required" } },
+  });
+  const d = await diagnoseToken("SECRET123", 2, f);
+  assert.equal(d.tokenIndex, 2);
+  assert.equal(d.assignedPages, null);
+  assert.equal(d.businesses.length, 0);
+  assert.equal(d.errors.length, 2);
+  assert.match(d.errors.join(" "), /pages_show_list/);
+  assert.match(d.errors.join(" "), /business_management/);
+  assert.ok(!JSON.stringify(d).includes("SECRET123"));
+});

@@ -440,3 +440,79 @@ export async function listAllPages(
   }
   return { pages: pages.sort((a, b) => a.name.localeCompare(b.name)), failures };
 }
+
+// ---- Token diagnostic: what can this token actually see? -----------------------------------
+
+export interface TokenDiagnostic {
+  tokenIndex: number;
+  /** Does Meta consider the token valid? null = couldn't be checked. */
+  valid: boolean | null;
+  /** e.g. SYSTEM_USER, USER, PAGE */
+  type: string | null;
+  appId: string | null;
+  scopes: string[];
+  /** Unix seconds; 0 = never expires; null = unknown. */
+  expiresAt: number | null;
+  identity: { id: string; name: string } | null;
+  /** Pages assigned directly to the token's user (/me/accounts). */
+  assignedPages: number | null;
+  businesses: Array<{ id: string; name: string; ownedPages: number | null; clientPages: number | null; errors: string[] }>;
+  /** Meta's own error message for each lookup that failed. The token is never included. */
+  errors: string[];
+}
+
+/** Reads the token's own details and what it can reach. Counts only; no Page names or secrets. */
+export async function diagnoseToken(
+  accessToken: string,
+  tokenIndex: number,
+  f: FetchLike = fetch as unknown as FetchLike,
+): Promise<TokenDiagnostic> {
+  const tok = `access_token=${encodeURIComponent(accessToken)}`;
+  const redact = (m: string) => m.split(accessToken).join("[token]");
+  const out: TokenDiagnostic = {
+    tokenIndex, valid: null, type: null, appId: null, scopes: [], expiresAt: null,
+    identity: null, assignedPages: null, businesses: [], errors: [],
+  };
+  const fail = (what: string, e: unknown) => out.errors.push(redact(`${what}: ${(e as Error).message}`));
+
+  const get = async (path: string, what: string) => {
+    const res = await f(`${GRAPH}/${path}${path.includes("?") ? "&" : "?"}${tok}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    return body;
+  };
+  const count = async (path: string, what: string) => {
+    let n = 0;
+    await eachRow(`${GRAPH}/${path}${path.includes("?") ? "&" : "?"}fields=id&limit=100&${tok}`, () => { n++; }, f, what);
+    return n;
+  };
+
+  try {
+    const d = (await get(`debug_token?input_token=${encodeURIComponent(accessToken)}`, "debug_token")).data ?? {};
+    out.valid = d.is_valid ?? null;
+    out.type = d.type ?? null;
+    out.appId = d.app_id ? String(d.app_id) : null;
+    out.scopes = Array.isArray(d.scopes) ? d.scopes.map(String) : [];
+    out.expiresAt = typeof d.expires_at === "number" ? d.expires_at : null;
+  } catch (e) { fail("Token check", e); }
+
+  try {
+    const me = await get("me?fields=id,name", "me");
+    out.identity = { id: String(me.id), name: me.name ?? String(me.id) };
+  } catch (e) { fail("Token owner", e); }
+
+  try { out.assignedPages = await count("me/accounts", "Assigned Pages"); } catch (e) { fail("Assigned Pages", e); }
+
+  try {
+    const businesses: Array<{ id: string; name: string }> = [];
+    await eachRow(`${GRAPH}/me/businesses?fields=id,name&limit=50&${tok}`, (r) => { if (r.id) businesses.push({ id: String(r.id), name: r.name ?? String(r.id) }); }, f, "Business list");
+    for (const b of businesses) {
+      const entry = { ...b, ownedPages: null as number | null, clientPages: null as number | null, errors: [] as string[] };
+      try { entry.ownedPages = await count(`${b.id}/owned_pages`, "Owned Pages"); } catch (e) { entry.errors.push(redact((e as Error).message)); }
+      try { entry.clientPages = await count(`${b.id}/client_pages`, "Client Pages"); } catch (e) { entry.errors.push(redact((e as Error).message)); }
+      out.businesses.push(entry);
+    }
+  } catch (e) { fail("Businesses", e); }
+
+  return out;
+}
