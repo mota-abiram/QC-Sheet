@@ -25,6 +25,9 @@ verify_jwt = false
 [functions.list-meta-ads-accounts]
 verify_jwt = false
 
+[functions.list-meta-pages]
+verify_jwt = false
+
 [functions.manage-users]
 verify_jwt = false
 

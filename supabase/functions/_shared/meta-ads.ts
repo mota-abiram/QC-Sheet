@@ -367,3 +367,76 @@ export async function countOrganicPosts(
 
   return { facebook, instagram, total: (facebook ?? 0) + (instagram ?? 0) };
 }
+
+// ---- Pages and Instagram accounts a token can reach (for the client form's pickers) --------
+
+export interface MetaPage {
+  pageId: string;
+  name: string;
+  tokenIndex: number;
+  /** The Instagram professional account connected to the Page, if any. */
+  instagram: { id: string; username: string } | null;
+}
+
+/**
+ * Facebook Pages one token can see, each with its connected Instagram account. /me/accounts
+ * covers Pages assigned to the token's user; the Business Portfolio's own and client Pages are
+ * added on top (best effort: that needs business_management, and a failure there is not an error).
+ * Page access tokens are never requested, so nothing secret is returned.
+ */
+async function listPagesForToken(
+  accessToken: string,
+  f: FetchLike,
+): Promise<Array<Omit<MetaPage, "tokenIndex">>> {
+  const tok = `access_token=${encodeURIComponent(accessToken)}`;
+  const fields = encodeURIComponent("id,name,instagram_business_account{id,username}");
+  const pages = new Map<string, Omit<MetaPage, "tokenIndex">>();
+  const add = (row: any) => {
+    if (!row?.id) return;
+    const ig = row.instagram_business_account;
+    pages.set(String(row.id), {
+      pageId: String(row.id),
+      name: row.name || String(row.id),
+      instagram: ig?.id ? { id: String(ig.id), username: ig.username || String(ig.id) } : null,
+    });
+  };
+
+  await eachRow(`${GRAPH}/me/accounts?fields=${fields}&limit=100&${tok}`, add, f, "Facebook Pages list");
+
+  try {
+    const businessIds: string[] = [];
+    await eachRow(`${GRAPH}/me/businesses?fields=id&limit=50&${tok}`, (r) => { if (r.id) businessIds.push(String(r.id)); }, f, "Business list");
+    for (const id of businessIds) {
+      for (const edge of ["owned_pages", "client_pages"]) {
+        await eachRow(`${GRAPH}/${id}/${edge}?fields=${fields}&limit=100&${tok}`, add, f, `Business ${edge}`);
+      }
+    }
+  } catch (e) {
+    console.error(`Business Pages lookup skipped: ${(e as Error).message}`);
+  }
+
+  return [...pages.values()];
+}
+
+/** Pages (with Instagram) across every configured token, tagged with the token index that found them. */
+export async function listAllPages(
+  tokens: string[],
+  f: FetchLike = fetch as unknown as FetchLike,
+): Promise<{ pages: MetaPage[]; failures: { tokenIndex: number; message: string }[] }> {
+  const pages: MetaPage[] = [];
+  const failures: { tokenIndex: number; message: string }[] = [];
+  const seen = new Set<string>();
+
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
+    try {
+      for (const p of await listPagesForToken(tokens[tokenIndex], f)) {
+        if (seen.has(p.pageId)) continue; // same Page visible via more than one token
+        seen.add(p.pageId);
+        pages.push({ ...p, tokenIndex });
+      }
+    } catch (e) {
+      failures.push({ tokenIndex, message: (e as Error).message });
+    }
+  }
+  return { pages: pages.sort((a, b) => a.name.localeCompare(b.name)), failures };
+}
