@@ -30,6 +30,8 @@ Deno.serve(async (req) => {
 
   try {
     const { pages, failures } = await listAllPages(tokens);
+    for (const f of failures) console.error(`list-meta-pages: token #${f.tokenIndex} failed: ${f.message}`);
+    console.log(`list-meta-pages: ${pages.length} Pages across ${tokens.length} token(s), ${failures.length} failure(s)`);
     return json({ success: true, pages, failures, tokenCount: tokens.length });
   } catch (e) {
     return json({ success: false, error: (e as Error).message, pages: [] }, 500);
