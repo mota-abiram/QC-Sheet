@@ -94,6 +94,38 @@ const Dashboard = () => {
     return () => { cancelled = true; };
   }, [client?.id, client?.metaAdAccountId, selectedMonth, selectedYear]);
 
+  // Live "posts published this month" from the client's Facebook Page / Instagram account
+  // (what Meta Business Suite lists). Feeds the "Social Media Posts" activity when linked.
+  const [metaPostsCount, setMetaPostsCount] = useState<number | null>(null);
+  // If Meta can't be reached the row falls back to manual entry instead of loading forever.
+  const [metaPostsFailed, setMetaPostsFailed] = useState(false);
+
+  useEffect(() => {
+    if (!client?.id || (!client?.facebookPageId && !client?.instagramAccountId)) {
+      setMetaPostsCount(null);
+      setMetaPostsFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setMetaPostsCount(null);
+    setMetaPostsFailed(false);
+    supabase.functions
+      .invoke('fetch-meta-posts', {
+        body: { clientId: client.id, month: selectedMonth, year: selectedYear },
+      })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error || !data?.success) {
+          console.error('Failed to fetch Meta posts count:', error || data?.error);
+          setMetaPostsCount(null);
+          setMetaPostsFailed(true);
+          return;
+        }
+        setMetaPostsCount(data.count);
+      });
+    return () => { cancelled = true; };
+  }, [client?.id, client?.facebookPageId, client?.instagramAccountId, selectedMonth, selectedYear]);
+
   // Store refetch in a ref to avoid dependency issues
   const refetchRef = useRef(refetch);
   refetchRef.current = refetch;
@@ -428,6 +460,8 @@ const Dashboard = () => {
               selectedYear={selectedYear}
               metaCreativesCount={metaCreativesCount}
               hasMetaAccount={!!client.metaAdAccountId}
+              metaPostsCount={metaPostsCount}
+              hasMetaPosts={(!!client.facebookPageId || !!client.instagramAccountId) && !metaPostsFailed}
             />
           </TabsContent>
           <TabsContent value="seo">

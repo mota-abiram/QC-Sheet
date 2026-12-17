@@ -287,3 +287,83 @@ export async function fetchCampaignReport(
     campaigns,
   };
 }
+
+// ---- Organic posts (what Meta Business Suite shows) -------------------------
+
+export interface OrganicPostCounts {
+  facebook: number | null; // null = not linked / not asked for
+  instagram: number | null;
+  total: number;
+}
+
+type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
+
+/** Walks a Graph edge page by page, handing each row to `onRow`. */
+async function eachRow(first: string, onRow: (row: any) => void, f: FetchLike, what: string): Promise<void> {
+  let url = first;
+  for (let guard = 0; guard < 50 && url; guard++) {
+    const res = await f(url);
+    const body = await res.json();
+    if (!res.ok) throw new Error(`${what} failed (${res.status}): ${body?.error?.message ?? "unknown error"}`);
+    for (const row of body.data ?? []) onRow(row);
+    url = body.paging?.next ?? "";
+  }
+}
+
+/**
+ * Posts published in [since, until] (YYYY-MM-DD, inclusive) on a Facebook Page and/or an
+ * Instagram professional account: the same posts Meta Business Suite lists. Each is counted
+ * once by id and by its own timestamp, so the Graph API's since/until window quirks can't
+ * double-count or leak a neighbouring month. Instagram Stories are not included: the API only
+ * returns stories for 24 hours, so they can't be counted after the fact.
+ *
+ * Needs the system user to have the Page (pages_read_engagement) and the Instagram account.
+ */
+export async function countOrganicPosts(
+  accessToken: string,
+  ids: { pageId?: string | null; instagramId?: string | null },
+  since: string,
+  until: string,
+  f: FetchLike = fetch as unknown as FetchLike,
+): Promise<OrganicPostCounts> {
+  const from = new Date(since + "T00:00:00Z").getTime();
+  const to = new Date(until + "T23:59:59Z").getTime();
+  const inRange = (t: unknown) => {
+    const ms = t ? new Date(String(t)).getTime() : NaN;
+    return !isNaN(ms) && ms >= from && ms <= to;
+  };
+  const sinceUnix = Math.floor(from / 1000);
+  const untilUnix = Math.floor(to / 1000);
+  const tok = (t: string) => `access_token=${encodeURIComponent(t)}`;
+
+  let facebook: number | null = null;
+  const pageId = ids.pageId?.replace(/\D/g, "");
+  if (pageId) {
+    // A Page's posts are read with a Page token, which the system-user token can mint.
+    const res = await f(`${GRAPH}/${pageId}?fields=access_token&${tok(accessToken)}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(`Facebook Page lookup failed (${res.status}): ${body?.error?.message ?? "unknown error"}`);
+    const pageToken = String(body.access_token ?? accessToken);
+    const seen = new Set<string>();
+    await eachRow(
+      `${GRAPH}/${pageId}/published_posts?fields=id,created_time&since=${sinceUnix}&until=${untilUnix}&limit=100&${tok(pageToken)}`,
+      (r) => { if (r.id && inRange(r.created_time)) seen.add(String(r.id)); },
+      f, "Facebook posts fetch",
+    );
+    facebook = seen.size;
+  }
+
+  let instagram: number | null = null;
+  const igId = ids.instagramId?.replace(/\D/g, "");
+  if (igId) {
+    const seen = new Set<string>();
+    await eachRow(
+      `${GRAPH}/${igId}/media?fields=id,timestamp&since=${sinceUnix}&until=${untilUnix}&limit=100&${tok(accessToken)}`,
+      (r) => { if (r.id && inRange(r.timestamp)) seen.add(String(r.id)); },
+      f, "Instagram media fetch",
+    );
+    instagram = seen.size;
+  }
+
+  return { facebook, instagram, total: (facebook ?? 0) + (instagram ?? 0) };
+}

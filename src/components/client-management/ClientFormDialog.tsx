@@ -140,6 +140,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsCustomerId: "",
       googleAdsLoginCustomerId: "",
       metaAdAccountId: "",
+      facebookPageId: "",
+      instagramAccountId: "",
       spendflowName: "",
       location: "",
       configuration: "",
@@ -290,6 +292,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           googleAdsCustomerId: client.googleAdsCustomerId || "",
           googleAdsLoginCustomerId: client.googleAdsLoginCustomerId || "",
           metaAdAccountId: client.metaAdAccountId || "",
+          facebookPageId: client.facebookPageId || "",
+          instagramAccountId: client.instagramAccountId || "",
           spendflowName: client.spendflowName || "",
           location: client.location || "",
           configuration: client.configuration || "",
@@ -325,6 +329,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         googleAdsCustomerId: "",
         googleAdsLoginCustomerId: "",
         metaAdAccountId: "",
+        facebookPageId: "",
+        instagramAccountId: "",
         spendflowName: "",
         location: "",
         configuration: "",
@@ -376,6 +382,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       googleAdsCustomerId: data.googleAdsCustomerId?.replace(/-/g, "").trim() || undefined,
       googleAdsLoginCustomerId: data.googleAdsLoginCustomerId?.replace(/\D/g, "").trim() || undefined,
       metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
+      facebookPageId: data.facebookPageId?.replace(/\D/g, "").trim() || undefined,
+      instagramAccountId: data.instagramAccountId?.replace(/\D/g, "").trim() || undefined,
       spendflowName: data.spendflowName?.trim() || undefined,
       location: data.location?.trim() || undefined,
       configuration: data.configuration?.trim() || undefined,
@@ -753,6 +761,22 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                       )}
                     </>
                   )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="facebookPageId">Facebook Page ID (Optional)</Label>
+                  <Input id="facebookPageId" {...register("facebookPageId")} placeholder="e.g. 105234567890123" inputMode="numeric" />
+                  <p className="text-xs text-muted-foreground">
+                    Meta Business Suite → Settings → Page details. Counts posts published this month on the Marketing tab.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="instagramAccountId">Instagram Account ID (Optional)</Label>
+                  <Input id="instagramAccountId" {...register("instagramAccountId")} placeholder="e.g. 17841400000000000" inputMode="numeric" />
+                  <p className="text-xs text-muted-foreground">
+                    The Instagram professional account's numeric ID (Business settings → Instagram accounts). Needs the same Meta access as the Page.
+                  </p>
                 </div>
 
                 <div className="space-y-2 col-span-2">
