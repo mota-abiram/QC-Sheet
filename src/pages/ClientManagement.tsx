@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Plus, Edit, Trash2, ArrowLeft, Search, FileSpreadsheet, ExternalLink, Building2 } from "lucide-react";
 import { ClientFormDialog } from "@/components/client-management/ClientFormDialog";
+import { BulkLinkMetaPagesDialog } from "@/components/client-management/BulkLinkMetaPagesDialog";
 import { Client } from "@/types/dashboard";
 import { supabase, SUPABASE_URL } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -21,8 +22,9 @@ const ClientManagement = () => {
   // A user can create clients if they manage a pod already, OR hold the
   // pod_manager role but haven't been assigned a pod yet (newly onboarded).
   const canCreateClient = isAdmin() || isPodManager() || userRoles.includes('pod_manager');
-  const { clients, addClient, updateClient, deleteClient, getClient, loading: clientsLoading } = useClientData();
+  const { clients, addClient, updateClient, deleteClient, getClient, refetch, loading: clientsLoading } = useClientData();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isBulkLinkOpen, setIsBulkLinkOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -204,6 +206,11 @@ const ClientManagement = () => {
                 Connect Business Profile
               </Button>
             )}
+            {(isAdmin() || isPodManager()) && (
+              <Button variant="outline" size="sm" onClick={() => setIsBulkLinkOpen(true)} className="h-10 px-4 rounded-full font-semibold">
+                Link Meta Pages
+              </Button>
+            )}
             {canCreateClient && (
               <Button onClick={handleAddClient} size="sm" className="h-10 px-5 rounded-full bg-gold text-ink font-semibold hover:bg-gold-bright shadow-level1">
                 <Plus className="h-4 w-4 mr-1.5" />
@@ -305,6 +312,13 @@ const ClientManagement = () => {
             </div>
           )))}
         </div>
+
+        <BulkLinkMetaPagesDialog
+          open={isBulkLinkOpen}
+          onOpenChange={setIsBulkLinkOpen}
+          clients={clients}
+          onSaved={() => { refetch(); }}
+        />
 
         <ClientFormDialog
           open={isDialogOpen}
