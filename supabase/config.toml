@@ -18,6 +18,10 @@ verify_jwt = false
 [functions.sync-meta-ads]
 verify_jwt = false
 
+# Cron calls with SYNC_SECRET (not a JWT); the function checks it itself via _shared/sync-auth.ts.
+[functions.sync-meta-posts]
+verify_jwt = false
+
 [functions.list-meta-ads-accounts]
 verify_jwt = false
 
