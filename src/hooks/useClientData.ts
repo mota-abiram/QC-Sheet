@@ -7,6 +7,8 @@ export interface ClientStatus {
   id: string;
   name: string;
   displayName: string;
+  /** false = paused/inactive client. */
+  isActive: boolean;
   rating: number;
   budgetStatus: 'Scale Up' | 'Scale Down' | 'Stable';
   leadStatus: 'Scale Up' | 'Scale Down' | 'Stable';
@@ -90,6 +92,7 @@ export const useClientData = () => {
         id: client.id,
         name: client.name,
         displayName: client.display_name,
+        isActive: client.is_active ?? true,
         accountManagerId,
         performanceMarketerId,
         googleSheetsUrl: client.google_sheets_url || undefined,
@@ -323,6 +326,7 @@ export const useClientData = () => {
         id: client.id,
         name: client.name,
         displayName: client.display_name,
+        isActive: client.is_active ?? true,
         rating,
         budgetStatus,
         leadStatus,
@@ -572,6 +576,26 @@ export const useClientData = () => {
     await fetchClients();
   };
 
+  // Flips only is_active. updateClient rewrites the whole record (and the
+  // assignments), so the quick toggle goes through its own single-column update.
+  const setClientActive = async (clientId: string, isActive: boolean) => {
+    const { error } = await supabase
+      .from('clients')
+      .update({ is_active: isActive })
+      .eq('id', clientId);
+
+    if (error) {
+      console.error('Error updating client status:', error);
+      throw error;
+    }
+
+    setClients(prev => prev.map(c => (c.id === clientId ? { ...c, isActive } : c)));
+    // Keep the main dashboard's cached cards in step so it doesn't flash the old status.
+    if (cachedClientStatuses) {
+      cachedClientStatuses = cachedClientStatuses.map(c => (c.id === clientId ? { ...c, isActive } : c));
+    }
+  };
+
   const getClient = useCallback((clientId: string) => {
     return clients.find(c => c.id === clientId);
   }, [clients]);
@@ -581,6 +605,7 @@ export const useClientData = () => {
     loading,
     addClient,
     updateClient,
+    setClientActive,
     deleteClient,
     getClient,
     refetch: fetchClients,

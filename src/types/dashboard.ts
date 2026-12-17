@@ -75,6 +75,8 @@ export interface Client {
   id: string;
   name: string;
   displayName: string;
+  /** false = paused/inactive client; defaults to true. */
+  isActive: boolean;
   accountManagerId?: string;
   performanceMarketerId?: string;
   googleSheetsUrl?: string;

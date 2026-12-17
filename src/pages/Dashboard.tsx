@@ -41,7 +41,7 @@ const Dashboard = () => {
   const { clientId } = useParams();
   const navigate = useNavigate();
   const { isAdmin, isAccountManager, isTeamLead, isPodManager } = useAuth();
-  const { getClient, clients, loading: clientsLoading, updateClient, refetch: refetchClients } = useClientData();
+  const { getClient, clients, loading: clientsLoading, updateClient, setClientActive, refetch: refetchClients } = useClientData();
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("performance");
   
@@ -235,6 +235,7 @@ const Dashboard = () => {
         currentScope={scope}
         onUpdateRating={handleUpdateRating}
         onEditClient={() => setEditDialogOpen(true)}
+        onToggleActive={(isActive) => setClientActive(client.id, isActive)}
       />
       
       <ClientFormDialog

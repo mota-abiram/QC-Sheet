@@ -271,6 +271,7 @@ export type Database = {
           google_sheets_api_key: string | null
           google_sheets_url: string | null
           id: string
+          is_active: boolean
           location: string | null
           logo_url: string | null
           meta_ad_account_id: string | null
@@ -297,6 +298,7 @@ export type Database = {
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
+          is_active?: boolean
           location?: string | null
           logo_url?: string | null
           meta_ad_account_id?: string | null
@@ -323,6 +325,7 @@ export type Database = {
           google_sheets_api_key?: string | null
           google_sheets_url?: string | null
           id?: string
+          is_active?: boolean
           location?: string | null
           logo_url?: string | null
           meta_ad_account_id?: string | null
