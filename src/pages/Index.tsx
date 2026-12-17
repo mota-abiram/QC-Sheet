@@ -47,11 +47,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { toast } from "sonner";
 
 const Index = () => {
   const navigate = useNavigate();
   const { isAdmin, isPodManager, userRoles } = useAuth();
-  const { clients, fetchClientStatuses } = useClientData();
+  const { clients, fetchClientStatuses, setClientActive } = useClientData();
   const cached = getCachedClientStatuses();
   const [clientStatuses, setClientStatuses] = useState<ClientStatus[]>(() => cached || []);
   const [isLoading, setIsLoading] = useState<boolean>(() => !cached || cached.length === 0);
@@ -80,6 +82,27 @@ const Index = () => {
     setPinnedClients((prev) =>
       prev.includes(clientId) ? prev.filter((id) => id !== clientId) : [...prev, clientId]
     );
+  };
+
+  // Flip a client's Active/Inactive status straight from its card. The card
+  // updates immediately; if saving fails it is put back, and the toast offers
+  // an Undo so a stray click is easy to reverse.
+  const changeActive = async (client: ClientStatus, isActive: boolean, silent = false) => {
+    const apply = (value: boolean) =>
+      setClientStatuses((prev) => prev.map((c) => (c.id === client.id ? { ...c, isActive: value } : c)));
+
+    apply(isActive);
+    try {
+      await setClientActive(client.id, isActive);
+      if (!silent) {
+        toast.success(`${client.displayName} marked ${isActive ? "Active" : "Inactive"}`, {
+          action: { label: "Undo", onClick: () => changeActive(client, !isActive, true) },
+        });
+      }
+    } catch {
+      apply(!isActive);
+      toast.error(`Couldn't update ${client.displayName}. Please try again.`);
+    }
   };
 
   useEffect(() => {
@@ -595,7 +618,7 @@ const Index = () => {
                     </div>
 
                     {/* Active / Inactive status */}
-                    <div className="mb-2">
+                    <div className="mb-2 flex items-center justify-between gap-2">
                       <span
                         className={cn(
                           "inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded-full font-bold border",
@@ -612,6 +635,14 @@ const Index = () => {
                         />
                         {status.isActive ? "Active" : "Inactive"}
                       </span>
+                      <Switch
+                        checked={status.isActive}
+                        onClick={(e) => e.stopPropagation()}
+                        onCheckedChange={(checked) => changeActive(status, checked)}
+                        aria-label={`${status.displayName} active status`}
+                        title={status.isActive ? "Mark inactive" : "Mark active"}
+                        className="h-5 w-9 [&>span]:h-4 [&>span]:w-4 [&>span]:data-[state=checked]:translate-x-4"
+                      />
                     </div>
 
                     {/* Rating Stars */}
@@ -742,6 +773,14 @@ const Index = () => {
                           >
                             {status.isActive ? "Active" : "Inactive"}
                           </span>
+                          <Switch
+                            checked={status.isActive}
+                            onClick={(e) => e.stopPropagation()}
+                            onCheckedChange={(checked) => changeActive(status, checked)}
+                            aria-label={`${status.displayName} active status`}
+                            title={status.isActive ? "Mark inactive" : "Mark active"}
+                            className="ml-2 h-5 w-9 align-middle [&>span]:h-4 [&>span]:w-4 [&>span]:data-[state=checked]:translate-x-4"
+                          />
                         </td>
                         <td className="td-brand text-xs font-medium text-neutralx-secondary">
                           {status.podName || "—"}
