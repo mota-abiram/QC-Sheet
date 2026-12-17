@@ -1,6 +1,7 @@
 import { Client, ClientScope } from "@/types/dashboard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   Popover,
   PopoverContent,
@@ -78,6 +79,7 @@ interface ClientHeaderProps {
   currentScope: ClientScope | null;
   onUpdateRating: (rating: number) => Promise<void>;
   onEditClient?: () => void;
+  onToggleActive?: (isActive: boolean) => Promise<void>;
 }
 
 export const ClientHeader = ({
@@ -87,6 +89,7 @@ export const ClientHeader = ({
   currentScope,
   onUpdateRating,
   onEditClient,
+  onToggleActive,
 }: ClientHeaderProps) => {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -103,6 +106,7 @@ export const ClientHeader = ({
     client.spendflowName
   );
   const [isEditingRating, setIsEditingRating] = useState(false);
+  const [isSavingStatus, setIsSavingStatus] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [clientSelectorOpen, setClientSelectorOpen] = useState(false);
   const currentMonth = new Date().toLocaleDateString("en-US", {
@@ -132,6 +136,26 @@ export const ClientHeader = ({
         description: "Failed to update rating. Please try again.",
         variant: "destructive",
       });
+    }
+  };
+
+  const handleStatusChange = async (isActive: boolean) => {
+    if (!onToggleActive) return;
+    setIsSavingStatus(true);
+    try {
+      await onToggleActive(isActive);
+      toast({
+        title: isActive ? "Client marked Active" : "Client marked Inactive",
+        description: `${client.displayName} will show as ${isActive ? "Active" : "Inactive"} on the main dashboard.`,
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to update client status. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSavingStatus(false);
     }
   };
 
@@ -191,6 +215,25 @@ export const ClientHeader = ({
           >
             <Edit className="h-4 w-4" />
           </Button>
+        )}
+        {onToggleActive && (
+          <div
+            className={cn(
+              "flex items-center gap-2 rounded-full border px-3 py-1.5",
+              client.isActive ? "border-success/30 bg-success-tint" : "border-border bg-muted"
+            )}
+            title={client.isActive ? "Client is active — switch off to mark inactive" : "Client is inactive — switch on to mark active"}
+          >
+            <Switch
+              checked={client.isActive}
+              onCheckedChange={handleStatusChange}
+              disabled={isSavingStatus}
+              aria-label="Client active status"
+            />
+            <span className={cn("text-sm font-semibold", client.isActive ? "text-success" : "text-muted-foreground")}>
+              {client.isActive ? "Active" : "Inactive"}
+            </span>
+          </div>
         )}
         <div className="flex items-center gap-2 ml-4">
           <span className="text-sm text-muted-foreground">Rating:</span>

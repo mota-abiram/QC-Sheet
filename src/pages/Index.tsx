@@ -63,6 +63,7 @@ const Index = () => {
   const [filterLead, setFilterLead] = useState<string[]>([]);
   const [filterRating, setFilterRating] = useState<number[]>([]);
   const [filterPod, setFilterPod] = useState<string[]>([]);
+  const [filterActive, setFilterActive] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [sortBy, setSortBy] = useState<string>("name");
   const [pinnedClients, setPinnedClients] = useState<string[]>(() => {
@@ -113,6 +114,7 @@ const Index = () => {
         if (filterBudget.length > 0 && !filterBudget.includes(status.budgetStatus)) return false;
         if (filterLead.length > 0 && !filterLead.includes(status.leadStatus)) return false;
         if (filterRating.length > 0 && !filterRating.includes(status.rating)) return false;
+        if (filterActive.length > 0 && !filterActive.includes(status.isActive ? "active" : "inactive")) return false;
         if (filterPod.length > 0) {
           if (filterPod.includes("none") && !status.podName) return true;
           if (!status.podId || !filterPod.includes(status.podId)) return false;
@@ -143,7 +145,7 @@ const Index = () => {
         }
         return 0;
       });
-  }, [clientStatuses, filterBudget, filterLead, filterRating, filterPod, sortBy, pinnedClients]);
+  }, [clientStatuses, filterBudget, filterLead, filterRating, filterPod, filterActive, sortBy, pinnedClients]);
 
   const toggleBudgetFilter = (value: string) => {
     setFilterBudget((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
@@ -157,6 +159,10 @@ const Index = () => {
     setFilterRating((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
   };
 
+  const toggleActiveFilter = (value: string) => {
+    setFilterActive((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
+  };
+
   const togglePodFilter = (value: string) => {
     setFilterPod((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
   };
@@ -166,12 +172,15 @@ const Index = () => {
     setFilterLead([]);
     setFilterRating([]);
     setFilterPod([]);
+    setFilterActive([]);
   };
 
   const hasActiveFilters =
-    filterBudget.length > 0 || filterLead.length > 0 || filterRating.length > 0 || filterPod.length > 0;
+    filterBudget.length > 0 || filterLead.length > 0 || filterRating.length > 0 || filterPod.length > 0 || filterActive.length > 0;
 
   const totalClientsCount = clientStatuses.length;
+  const activeCount = clientStatuses.filter((c) => c.isActive).length;
+  const inactiveCount = totalClientsCount - activeCount;
   const scaleUpCount = clientStatuses.filter(
     (c) => c.budgetStatus === "Scale Up" || c.leadStatus === "Scale Up"
   ).length;
@@ -212,6 +221,12 @@ const Index = () => {
             <div className="flex flex-wrap items-center gap-2 pt-2">
               <span className="badge-info">
                 {isLoading ? "..." : totalClientsCount} Total Clients
+              </span>
+              <span className="badge-success">
+                {isLoading ? "..." : activeCount} Active
+              </span>
+              <span className="badge-brand bg-hover text-neutralx-secondary border-hairline">
+                {isLoading ? "..." : inactiveCount} Inactive
               </span>
               <span className="badge-success">
                 {isLoading ? "..." : scaleUpCount} Scale Up
@@ -342,7 +357,7 @@ const Index = () => {
                   <span>Filter</span>
                   {hasActiveFilters && (
                     <span className="ml-1.5 w-4 h-4 rounded-full bg-gold text-ink text-[10px] font-extrabold flex items-center justify-center">
-                      {filterBudget.length + filterLead.length + filterRating.length + filterPod.length}
+                      {filterBudget.length + filterLead.length + filterRating.length + filterPod.length + filterActive.length}
                     </span>
                   )}
                 </Button>
@@ -350,6 +365,28 @@ const Index = () => {
               <DropdownMenuContent align="end" className="w-72 rounded-panel border-hairline shadow-level2">
                 <ScrollArea className="h-[360px]">
                   <div className="p-2 space-y-3">
+                    <div>
+                      <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
+                        Client Status
+                      </DropdownMenuLabel>
+                      <div className="space-y-1 mt-1">
+                        {[
+                          { value: "active", label: "Active" },
+                          { value: "inactive", label: "Inactive" },
+                        ].map((o) => (
+                          <DropdownMenuCheckboxItem
+                            key={o.value}
+                            checked={filterActive.includes(o.value)}
+                            onCheckedChange={() => toggleActiveFilter(o.value)}
+                          >
+                            {o.label}
+                          </DropdownMenuCheckboxItem>
+                        ))}
+                      </div>
+                    </div>
+
+                    <DropdownMenuSeparator />
+
                     <div>
                       <DropdownMenuLabel className="text-xs uppercase tracking-wider text-neutralx-secondary">
                         Budget Status
@@ -523,7 +560,10 @@ const Index = () => {
                 <div
                   key={status.id}
                   onClick={() => navigate(`/dashboard/${status.id}`)}
-                  className="group relative bg-white rounded-card border border-hairline p-5 shadow-level1 transition-all duration-200 hover:shadow-level2 hover:-translate-y-1 cursor-pointer flex flex-col justify-between"
+                  className={cn(
+                    "group relative bg-white rounded-card border border-hairline p-5 shadow-level1 transition-all duration-200 hover:shadow-level2 hover:-translate-y-1 cursor-pointer flex flex-col justify-between",
+                    !status.isActive && "bg-hover/40 opacity-70 hover:opacity-100"
+                  )}
                 >
                   {/* Top Bar inside Card */}
                   <div>
@@ -552,6 +592,26 @@ const Index = () => {
                       >
                         {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                       </button>
+                    </div>
+
+                    {/* Active / Inactive status */}
+                    <div className="mb-2">
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded-full font-bold border",
+                          status.isActive
+                            ? "badge-success"
+                            : "bg-hover text-neutralx-secondary border-hairline"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "w-1.5 h-1.5 rounded-full",
+                            status.isActive ? "bg-success" : "bg-neutralx-secondary/50"
+                          )}
+                        />
+                        {status.isActive ? "Active" : "Inactive"}
+                      </span>
                     </div>
 
                     {/* Rating Stars */}
@@ -629,6 +689,7 @@ const Index = () => {
                   <tr className="border-b border-hairline bg-white">
                     <th className="th-brand w-10"></th>
                     <th className="th-brand">Client Name</th>
+                    <th className="th-brand">Status</th>
                     <th className="th-brand">POD</th>
                     <th className="th-brand">Rating</th>
                     <th className="th-brand text-right">Budget Delta</th>
@@ -654,7 +715,7 @@ const Index = () => {
                       <tr
                         key={status.id}
                         onClick={() => navigate(`/dashboard/${status.id}`)}
-                        className="row-brand cursor-pointer"
+                        className={cn("row-brand cursor-pointer", !status.isActive && "opacity-60 hover:opacity-100")}
                       >
                         <td className="td-brand text-center" onClick={(e) => togglePin(status.id, e)}>
                           <button
@@ -669,6 +730,18 @@ const Index = () => {
                         </td>
                         <td className="td-brand font-bold text-ink">
                           {status.displayName}
+                        </td>
+                        <td className="td-brand">
+                          <span
+                            className={cn(
+                              "inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold border",
+                              status.isActive
+                                ? "badge-success"
+                                : "bg-hover text-neutralx-secondary border-hairline"
+                            )}
+                          >
+                            {status.isActive ? "Active" : "Inactive"}
+                          </span>
                         </td>
                         <td className="td-brand text-xs font-medium text-neutralx-secondary">
                           {status.podName || "—"}
