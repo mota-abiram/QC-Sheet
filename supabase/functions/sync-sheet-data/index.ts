@@ -262,7 +262,8 @@ Deno.serve(async (req) => {
       const { data: sheetClients, error: listError } = await supabaseClient
         .from('clients')
         .select('id, google_ads_customer_id, meta_ad_account_id')
-        .not('google_sheets_url', 'is', null);
+        .not('google_sheets_url', 'is', null)
+        .eq('is_active', true); // inactive clients are skipped by the scheduled fan-out
       if (listError) throw listError;
 
       const selfUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/sync-sheet-data`;

@@ -92,7 +92,10 @@ Deno.serve(async (req) => {
     .from("clients")
     .select("id, name, meta_ad_account_id, meta_token_index")
     .not("meta_ad_account_id", "is", null);
+  // Scheduled all-clients runs skip inactive clients; an explicit clientId
+  // (e.g. the dashboard's Sync button) is still honoured.
   if (opts.clientId) clientQuery = clientQuery.eq("id", opts.clientId);
+  else clientQuery = clientQuery.eq("is_active", true);
 
   const { data: clients, error: clientsErr } = await clientQuery;
   if (clientsErr) return json({ error: clientsErr.message }, 500);
