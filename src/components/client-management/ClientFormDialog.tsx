@@ -95,6 +95,28 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
     }
   };
 
+  // Facebook Page / Instagram pickers (same Meta tokens as the ad account list).
+  const [metaPages, setMetaPages] = useState<Array<{ pageId: string; name: string; tokenIndex: number; instagram: { id: string; username: string } | null }>>([]);
+  const [metaPagesLoading, setMetaPagesLoading] = useState(false);
+  const [metaPagesError, setMetaPagesError] = useState<string | null>(null);
+  // Type the IDs by hand instead of picking
+  const [pagesManual, setPagesManual] = useState(false);
+
+  const loadMetaPages = async () => {
+    setMetaPagesLoading(true);
+    setMetaPagesError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("list-meta-pages");
+      if (error) throw error;
+      if (!data?.success) throw new Error(data?.error || "Failed to load Pages");
+      setMetaPages(data.pages || []);
+    } catch (e) {
+      setMetaPagesError((e as Error)?.message || "Failed to load Facebook Pages");
+    } finally {
+      setMetaPagesLoading(false);
+    }
+  };
+
   // Google Business Profile location picker state.
   const [gbpLocations, setGbpLocations] = useState<GbpLocationOption[]>([]);
   const [gbpLoading, setGbpLoading] = useState(false);
@@ -119,6 +141,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
     if (open) {
       loadAdsAccounts();
       loadMetaAccounts();
+      loadMetaPages();
       loadGbpLocations();
     }
   }, [open]);
@@ -154,6 +177,18 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       sheetMappings: { ...DEFAULT_MAPPINGS },
     },
   });
+
+  // Page / Instagram pickers. A client has one Meta token for both ads and posts, so once a token
+  // is chosen (by the ad account or an earlier pick) only Pages that token can see are offered.
+  const chosenToken = watch("metaTokenIndex");
+  const hasMetaToken = chosenToken !== undefined && chosenToken !== null && chosenToken !== "";
+  const pageOptions = metaPages.filter((p) => !hasMetaToken || p.tokenIndex === Number(chosenToken));
+  const instagramOptions = pageOptions.filter((p) => p.instagram);
+  const savedPageId: string = watch("facebookPageId") || "";
+  const savedInstagramId: string = watch("instagramAccountId") || "";
+  // A saved ID the token can't list (entered by hand earlier) stays visible instead of looking empty.
+  const savedPageNotListed = !!savedPageId && !pageOptions.some((p) => p.pageId === savedPageId);
+  const savedInstagramNotListed = !!savedInstagramId && !instagramOptions.some((p) => p.instagram!.id === savedInstagramId);
 
   // Get available activities (not already added to client)
   const availableActivities = activityTypes.filter(
@@ -763,21 +798,102 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                   )}
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="facebookPageId">Facebook Page ID (Optional)</Label>
-                  <Input id="facebookPageId" {...register("facebookPageId")} placeholder="e.g. 105234567890123" inputMode="numeric" />
-                  <p className="text-xs text-muted-foreground">
-                    Meta Business Suite → Settings → Page details. Counts posts published this month on the Marketing tab.
-                  </p>
-                </div>
+                {metaPagesError || pagesManual ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="facebookPageId">Facebook Page ID (Optional)</Label>
+                      <Input id="facebookPageId" {...register("facebookPageId")} placeholder="e.g. 105234567890123" inputMode="numeric" />
+                      <p className="text-xs text-muted-foreground">
+                        {metaPagesError
+                          ? <>Couldn't load Pages ({metaPagesError}). Enter the ID manually (Business Suite → Settings → Page details).</>
+                          : <>Meta Business Suite → Settings → Page details. Counts posts published this month on the Marketing tab.</>}
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="instagramAccountId">Instagram Account ID (Optional)</Label>
+                      <Input id="instagramAccountId" {...register("instagramAccountId")} placeholder="e.g. 17841400000000000" inputMode="numeric" />
+                      <p className="text-xs text-muted-foreground">
+                        The Instagram professional account's numeric ID (Business settings → Instagram accounts). Needs the same Meta access as the Page.
+                      </p>
+                      {pagesManual && !metaPagesError && (
+                        <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setPagesManual(false)}>
+                          Back to the lists
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="facebookPageId">Facebook Page (Optional)</Label>
+                      <Select
+                        value={watch("facebookPageId") || "__none__"}
+                        onValueChange={(v) => {
+                          if (!v) return; // spurious empty value from Radix's native-select resync
+                          if (v === "__none__") { setValue("facebookPageId", ""); return; }
+                          setValue("facebookPageId", v);
+                          const page = metaPages.find((p) => p.pageId === v);
+                          if (!page) return;
+                          // The client keeps one Meta token for ads and posts: take the Page's when none is set.
+                          if (!hasMetaToken) setValue("metaTokenIndex", page.tokenIndex);
+                          // Offer the Page's connected Instagram account if none is chosen yet.
+                          if (page.instagram && !watch("instagramAccountId")) setValue("instagramAccountId", page.instagram.id);
+                        }}
+                      >
+                        <SelectTrigger id="facebookPageId">
+                          <SelectValue placeholder={metaPagesLoading ? "Loading Pages…" : "Select a Page"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__"><span className="text-muted-foreground">None</span></SelectItem>
+                          {savedPageNotListed && (
+                            <SelectItem value={watch("facebookPageId") as string}>Saved Page ({watch("facebookPageId")})</SelectItem>
+                          )}
+                          {pageOptions.map((p) => (
+                            <SelectItem key={p.pageId} value={p.pageId}>{p.name} ({p.pageId})</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Counts posts published this month on the Marketing tab. Not listed?{" "}
+                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setPagesManual(true)}>
+                          Enter the IDs instead
+                        </button>
+                      </p>
+                    </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="instagramAccountId">Instagram Account ID (Optional)</Label>
-                  <Input id="instagramAccountId" {...register("instagramAccountId")} placeholder="e.g. 17841400000000000" inputMode="numeric" />
-                  <p className="text-xs text-muted-foreground">
-                    The Instagram professional account's numeric ID (Business settings → Instagram accounts). Needs the same Meta access as the Page.
-                  </p>
-                </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="instagramAccountId">Instagram Account (Optional)</Label>
+                      <Select
+                        value={watch("instagramAccountId") || "__none__"}
+                        onValueChange={(v) => {
+                          if (!v) return;
+                          if (v === "__none__") { setValue("instagramAccountId", ""); return; }
+                          setValue("instagramAccountId", v);
+                          const page = metaPages.find((p) => p.instagram?.id === v);
+                          if (page && !hasMetaToken) setValue("metaTokenIndex", page.tokenIndex);
+                        }}
+                      >
+                        <SelectTrigger id="instagramAccountId">
+                          <SelectValue placeholder={metaPagesLoading ? "Loading accounts…" : "Select an Instagram account"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__"><span className="text-muted-foreground">None</span></SelectItem>
+                          {savedInstagramNotListed && (
+                            <SelectItem value={watch("instagramAccountId") as string}>Saved account ({watch("instagramAccountId")})</SelectItem>
+                          )}
+                          {instagramOptions.map((p) => (
+                            <SelectItem key={p.instagram!.id} value={p.instagram!.id}>
+                              @{p.instagram!.username} ({p.name})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Only Instagram accounts connected to a Page appear here. Picking a Page fills this in for you.
+                      </p>
+                    </div>
+                  </>
+                )}
 
                 <div className="space-y-2 col-span-2">
                   <Label htmlFor="gbpLocationId">Google Business Profile (Optional)</Label>
