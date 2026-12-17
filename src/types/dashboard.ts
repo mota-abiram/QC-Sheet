@@ -83,6 +83,9 @@ export interface Client {
   googleAdsCustomerId?: string;
   googleAdsLoginCustomerId?: string;
   metaAdAccountId?: string;
+  /** Facebook Page and Instagram account managed in Meta Business Suite; posts are counted from them. */
+  facebookPageId?: string;
+  instagramAccountId?: string;
   /** Client name in SpendFlow (the funds tracker), when it differs from ours. */
   spendflowName?: string;
   /** Shown on the monthly report header. */

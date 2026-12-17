@@ -13,6 +13,9 @@ interface DynamicMarketingActivitiesProps {
   /** Creatives counted from the connected Meta ad account (null while loading). */
   metaCreativesCount?: number | null;
   hasMetaAccount?: boolean;
+  /** Posts published this month on the linked Facebook Page / Instagram (null while loading or on error). */
+  metaPostsCount?: number | null;
+  hasMetaPosts?: boolean;
 }
 
 type Tone = "success" | "warning" | "destructive" | "default";
@@ -55,6 +58,8 @@ export const DynamicMarketingActivities = ({
   selectedYear,
   metaCreativesCount = null,
   hasMetaAccount = false,
+  metaPostsCount = null,
+  hasMetaPosts = false,
 }: DynamicMarketingActivitiesProps) => {
   const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
   const daysElapsed = getDaysTillYesterday(selectedMonth, selectedYear);
@@ -66,9 +71,16 @@ export const DynamicMarketingActivities = ({
 
   const rows = clientActivityTypes.map((cat) => {
     // "Social Media Creatives" is counted from the connected Meta ad account when there is one.
-    const auto = cat.activityType?.name === "social_media_creatives" && hasMetaAccount;
-    const done = auto ? (metaCreativesCount ?? 0) : manualTotal(cat.activityTypeId);
-    return { cat, auto, loading: auto && metaCreativesCount === null, done, target: cat.targetCount || 0 };
+    // Two rows fill themselves in from Meta when the client is linked: ad creatives from the
+    // ad account, and published posts from the Facebook Page / Instagram account.
+    const kind = cat.activityType?.name;
+    const live =
+      kind === "social_media_creatives" && hasMetaAccount ? metaCreativesCount
+      : kind === "social_media_posts" && hasMetaPosts ? metaPostsCount
+      : undefined;
+    const auto = live !== undefined;
+    const done = auto ? (live ?? 0) : manualTotal(cat.activityTypeId);
+    return { cat, auto, loading: auto && live === null, done, target: cat.targetCount || 0 };
   });
 
   const totalTarget = rows.reduce((t, r) => t + r.target, 0);
