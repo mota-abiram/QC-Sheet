@@ -316,6 +316,7 @@ export type Database = {
           meta_token_index: number | null
           facebook_page_id: string | null
           instagram_account_id: string | null
+          instagram_username: string | null
           name: string
           poc: string
           sheet_column_mappings: Json | null
@@ -345,6 +346,7 @@ export type Database = {
           meta_token_index?: number | null
           facebook_page_id?: string | null
           instagram_account_id?: string | null
+          instagram_username?: string | null
           name: string
           poc: string
           sheet_column_mappings?: Json | null
@@ -374,6 +376,7 @@ export type Database = {
           meta_token_index?: number | null
           facebook_page_id?: string | null
           instagram_account_id?: string | null
+          instagram_username?: string | null
           name?: string
           poc?: string
           sheet_column_mappings?: Json | null

@@ -15,7 +15,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { configuredTokens, countOrganicPosts } from "../_shared/meta-ads.ts";
+import { configuredTokens, countClientPosts, findViewerAccount } from "../_shared/meta-ads.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -45,9 +45,9 @@ Deno.serve(async (req) => {
     if (!user) return json({ success: false, error: "Invalid session" }, 401);
     // Read through RLS: a user who can't see this client gets nothing.
     const { data: client } = await userClient
-      .from("clients").select("facebook_page_id, instagram_account_id, meta_token_index").eq("id", clientId).maybeSingle();
+      .from("clients").select("facebook_page_id, instagram_account_id, instagram_username, meta_token_index").eq("id", clientId).maybeSingle();
     if (!client) return json({ success: false, error: "Client not found" }, 404);
-    if (!client.facebook_page_id && !client.instagram_account_id) {
+    if (!client.facebook_page_id && !client.instagram_account_id && !client.instagram_username) {
       return json({ success: false, error: "No Facebook Page or Instagram account linked for this client" }, 400);
     }
 
@@ -58,7 +58,7 @@ Deno.serve(async (req) => {
 
     const accessToken = tokens[client.meta_token_index ?? 0] ?? tokens[0];
     const { since, until } = monthRange(month, year);
-    const r = await countOrganicPosts(accessToken, { pageId: client.facebook_page_id, instagramId: client.instagram_account_id }, since, until);
+    const r = await countClientPosts(accessToken, client, since, until, () => findViewerAccount(accessToken));
     return json({ success: true, facebook: r.facebook, instagram: r.instagram, count: r.total, range: { since, until } });
   } catch (e) {
     return json({ success: false, error: (e as Error).message }, 500);

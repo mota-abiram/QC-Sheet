@@ -17,7 +17,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { configuredTokens, countOrganicPosts } from "../_shared/meta-ads.ts";
+import { configuredTokens, countClientPosts, findViewerAccount } from "../_shared/meta-ads.ts";
 import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 import { monthRange, recentMonths } from "../_shared/months.ts";
 
@@ -29,6 +29,7 @@ interface Client {
   name: string;
   facebook_page_id: string | null;
   instagram_account_id: string | null;
+  instagram_username: string | null;
   meta_token_index: number | null;
 }
 
@@ -48,8 +49,8 @@ Deno.serve(async (req) => {
 
   let query = supabase
     .from("clients")
-    .select("id, name, facebook_page_id, instagram_account_id, meta_token_index")
-    .or("facebook_page_id.not.is.null,instagram_account_id.not.is.null");
+    .select("id, name, facebook_page_id, instagram_account_id, instagram_username, meta_token_index")
+    .or("facebook_page_id.not.is.null,instagram_account_id.not.is.null,instagram_username.not.is.null");
   // Scheduled runs skip inactive clients; an explicit clientId is still honoured.
   query = opts.clientId ? query.eq("id", opts.clientId) : query.eq("is_active", true);
   const { data: clients, error: clientsErr } = await query;
@@ -58,6 +59,12 @@ Deno.serve(async (req) => {
 
   const months = recentMonths(monthCount);
   const results: Array<Record<string, unknown>> = [];
+  // Looked up once per token per run
+  const viewers = new Map<string, Promise<string>>();
+  const viewerFor = (token: string) => {
+    if (!viewers.has(token)) viewers.set(token, findViewerAccount(token));
+    return viewers.get(token)!;
+  };
 
   for (const client of clients as Client[]) {
     const startedAt = Date.now();
@@ -68,12 +75,7 @@ Deno.serve(async (req) => {
     for (const { month, year } of months) {
       try {
         const { since, until } = monthRange(month, year);
-        const r = await countOrganicPosts(
-          accessToken,
-          { pageId: client.facebook_page_id, instagramId: client.instagram_account_id },
-          since,
-          until,
-        );
+        const r = await countClientPosts(accessToken, client, since, until, () => viewerFor(accessToken));
         const { error } = await supabase.from("meta_post_counts").upsert({
           client_id: client.id,
           year,
