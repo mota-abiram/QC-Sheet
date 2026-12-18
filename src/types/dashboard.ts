@@ -86,6 +86,8 @@ export interface Client {
   /** Facebook Page and Instagram account managed in Meta Business Suite; posts are counted from them. */
   facebookPageId?: string;
   instagramAccountId?: string;
+  /** Public Instagram username, used when the account is not shared with us. */
+  instagramUsername?: string;
   /** Client name in SpendFlow (the funds tracker), when it differs from ours. */
   spendflowName?: string;
   /** Shown on the monthly report header. */

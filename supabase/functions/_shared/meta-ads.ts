@@ -516,3 +516,96 @@ export async function diagnoseToken(
 
   return out;
 }
+
+// ---- Posts by public username (Business Discovery) ----------------------------------------
+
+/** "@Name", a profile URL or a bare name -> "name"; null if it isn't a valid Instagram username. */
+export function cleanInstagramUsername(raw: string | null | undefined): string | null {
+  const name = String(raw ?? "")
+    .trim()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+    .replace(/^@/, "")
+    .split(/[/?#]/)[0]
+    .toLowerCase();
+  return /^[a-z0-9._]{1,30}$/.test(name) ? name : null;
+}
+
+/**
+ * Posts published in [since, until] by another public Business/Creator account, looked up by
+ * username from one of our own Instagram accounts (`viewerId`). Media come newest first, so
+ * paging stops at the first post older than the range.
+ */
+export async function countPostsByUsername(
+  accessToken: string,
+  viewerId: string,
+  username: string,
+  since: string,
+  until: string,
+  f: FetchLike = fetch as unknown as FetchLike,
+): Promise<number> {
+  const name = cleanInstagramUsername(username);
+  if (!name) throw new Error(`"${username}" is not a valid Instagram username`);
+  const from = new Date(since + "T00:00:00Z").getTime();
+  const to = new Date(until + "T23:59:59Z").getTime();
+  const seen = new Set<string>();
+  let after = "";
+
+  for (let guard = 0; guard < 100; guard++) {
+    const media = `media${after ? `.after(${after})` : ""}.limit(50){id,timestamp}`;
+    const fields = encodeURIComponent(`business_discovery.username(${name}){${media}}`);
+    const res = await f(`${GRAPH}/${viewerId}?fields=${fields}&access_token=${encodeURIComponent(accessToken)}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(`Instagram lookup of @${name} failed (${res.status}): ${body?.error?.message ?? "unknown error"}`);
+
+    const page = body.business_discovery?.media;
+    let reachedOlder = false;
+    for (const m of page?.data ?? []) {
+      const ms = m.timestamp ? new Date(String(m.timestamp)).getTime() : NaN;
+      // Without dates a month can't be counted; say so instead of reporting 0.
+      if (isNaN(ms)) throw new Error(`Meta returned no post dates for @${name}`);
+      if (ms < from) reachedOlder = true;
+      else if (ms <= to) seen.add(String(m.id));
+    }
+    after = page?.paging?.cursors?.after ?? "";
+    if (reachedOlder || !after || !(page?.data?.length)) return seen.size;
+  }
+  throw new Error(`Too many posts to count for @${name}`);
+}
+
+export interface PostLinks {
+  facebook_page_id: string | null;
+  instagram_account_id: string | null;
+  instagram_username: string | null;
+}
+
+/** One of our own Instagram accounts to look usernames up from: the first one the token can reach. */
+export async function findViewerAccount(accessToken: string, f: FetchLike = fetch as unknown as FetchLike): Promise<string> {
+  const { pages, failures } = await listAllPages([accessToken], f);
+  const id = pages.find((p) => p.instagram)?.instagram?.id;
+  if (id) return id;
+  throw new Error(
+    failures[0]?.message ??
+      "Looking up a username needs one of our own Facebook Pages with a connected Instagram account assigned to the Meta system user",
+  );
+}
+
+/** A client's posts: linked accounts where we have them, otherwise the public username for Instagram. */
+export async function countClientPosts(
+  accessToken: string,
+  links: PostLinks,
+  since: string,
+  until: string,
+  viewer: () => Promise<string>,
+  f: FetchLike = fetch as unknown as FetchLike,
+): Promise<OrganicPostCounts> {
+  const counts = await countOrganicPosts(
+    accessToken,
+    { pageId: links.facebook_page_id, instagramId: links.instagram_account_id },
+    since,
+    until,
+    f,
+  );
+  if (links.instagram_account_id || !links.instagram_username) return counts;
+  const instagram = await countPostsByUsername(accessToken, await viewer(), links.instagram_username, since, until, f);
+  return { facebook: counts.facebook, instagram, total: (counts.facebook ?? 0) + instagram };
+}

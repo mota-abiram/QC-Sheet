@@ -158,7 +158,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
     metaLeadsColumn: "C",
   };
 
-  const { register, handleSubmit, reset, watch, setValue } = useForm<any>({
+  const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<any>({
     defaultValues: {
       name: "",
       displayName: "",
@@ -168,6 +168,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       metaAdAccountId: "",
       facebookPageId: "",
       instagramAccountId: "",
+      instagramUsername: "",
       spendflowName: "",
       location: "",
       configuration: "",
@@ -332,6 +333,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
           metaAdAccountId: client.metaAdAccountId || "",
           facebookPageId: client.facebookPageId || "",
           instagramAccountId: client.instagramAccountId || "",
+          instagramUsername: client.instagramUsername || "",
           spendflowName: client.spendflowName || "",
           location: client.location || "",
           configuration: client.configuration || "",
@@ -369,6 +371,7 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
         metaAdAccountId: "",
         facebookPageId: "",
         instagramAccountId: "",
+        instagramUsername: "",
         spendflowName: "",
         location: "",
         configuration: "",
@@ -422,6 +425,8 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
       metaAdAccountId: data.metaAdAccountId?.replace(/\D/g, "").trim() || undefined,
       facebookPageId: data.facebookPageId?.replace(/\D/g, "").trim() || undefined,
       instagramAccountId: data.instagramAccountId?.replace(/\D/g, "").trim() || undefined,
+      // "@name" or a profile link -> "name"
+      instagramUsername: data.instagramUsername?.trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").replace(/^@/, "").split(/[/?#]/)[0].toLowerCase() || undefined,
       spendflowName: data.spendflowName?.trim() || undefined,
       location: data.location?.trim() || undefined,
       configuration: data.configuration?.trim() || undefined,
@@ -914,6 +919,27 @@ export const ClientFormDialog = ({ open, onOpenChange, client, onSave }: ClientF
                     </div>
                   </>
                 )}
+
+                <div className="space-y-2 col-span-2">
+                  <Label htmlFor="instagramUsername">Instagram username (Optional)</Label>
+                  <Input
+                    id="instagramUsername"
+                    {...register("instagramUsername", {
+                      validate: (v) =>
+                        !v?.trim() ||
+                        /^(https?:\/\/(www\.)?instagram\.com\/|@)?[A-Za-z0-9._]{1,30}(\/?([?#].*)?)?$/i.test(v.trim()) ||
+                        "Enter a username like @clientname",
+                    })}
+                    placeholder="e.g. @clientname"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    For clients who haven't shared their account: counts their public Instagram posts. Needs a Business or
+                    Creator account, and is ignored when an Instagram account is selected above.
+                  </p>
+                  {errors.instagramUsername && (
+                    <p className="text-xs text-destructive">{String(errors.instagramUsername.message)}</p>
+                  )}
+                </div>
 
                 <div className="space-y-2 col-span-2">
                   <Label htmlFor="gbpLocationId">Google Business Profile (Optional)</Label>

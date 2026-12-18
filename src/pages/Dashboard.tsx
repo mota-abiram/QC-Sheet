@@ -101,7 +101,7 @@ const Dashboard = () => {
   const [metaPostsFailed, setMetaPostsFailed] = useState(false);
 
   useEffect(() => {
-    if (!client?.id || (!client?.facebookPageId && !client?.instagramAccountId)) {
+    if (!client?.id || (!client?.facebookPageId && !client?.instagramAccountId && !client?.instagramUsername)) {
       setMetaPostsCount(null);
       setMetaPostsFailed(false);
       return;
@@ -135,7 +135,7 @@ const Dashboard = () => {
         setMetaPostsCount(data.count);
       });
     return () => { cancelled = true; };
-  }, [client?.id, client?.facebookPageId, client?.instagramAccountId, selectedMonth, selectedYear]);
+  }, [client?.id, client?.facebookPageId, client?.instagramAccountId, client?.instagramUsername, selectedMonth, selectedYear]);
 
   // Store refetch in a ref to avoid dependency issues
   const refetchRef = useRef(refetch);
@@ -472,7 +472,7 @@ const Dashboard = () => {
               metaCreativesCount={metaCreativesCount}
               hasMetaAccount={!!client.metaAdAccountId}
               metaPostsCount={metaPostsCount}
-              hasMetaPosts={(!!client.facebookPageId || !!client.instagramAccountId) && !metaPostsFailed}
+              hasMetaPosts={(!!client.facebookPageId || !!client.instagramAccountId || !!client.instagramUsername) && !metaPostsFailed}
             />
           </TabsContent>
           <TabsContent value="seo">
