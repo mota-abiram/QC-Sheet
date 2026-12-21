@@ -1,3 +1,4 @@
+import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.76.1';
 
 const corsHeaders = {
@@ -16,6 +17,14 @@ interface MonthlyData {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
+  }
+
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ success: false, error: auth.error }), {
+      status: auth.status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
 
   try {
