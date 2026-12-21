@@ -10,6 +10,17 @@ Supabase (Postgres + Auth + Edge Functions) as the backend.
 
 ---
 
+## Tech stack
+
+| Layer | Used |
+|---|---|
+| Frontend | React 18, TypeScript, Vite, React Router |
+| UI | Tailwind CSS, shadcn/ui (Radix), lucide-react, Recharts |
+| Data and forms | TanStack Query, React Hook Form, Zod |
+| Exports | jsPDF, jspdf-autotable, ExcelJS |
+| Backend | Supabase: Postgres with Row Level Security, Auth, Deno Edge Functions, pg_cron |
+| Integrations | Google Ads API, Meta Marketing and Pages APIs, GA4 Data API, Google Business Profile, Google Sheets, Resend (email), SpendFlow (ad funds) |
+
 ## What problem it solves
 
 Before trackr, per-client performance lived in spreadsheets: one sheet per client,
@@ -150,6 +161,14 @@ keep coming from that client's spreadsheet. Nothing breaks when only half is wir
 | `generate-monthly-report` | Assembles the monthly report payload for PDF download. |
 | `send-task-email` | Sends single task assignments or a consolidated daily task report. |
 | `manage-users` | Privileged user create/update/delete. |
+| `sync-meta-posts`, `fetch-meta-posts` | Count the posts published in a month on a client's Facebook Page and Instagram account. |
+| `list-meta-pages`, `list-gbp-locations` | Pickers for Facebook Pages, Instagram accounts and Business Profile locations. |
+| `gbp-report` | Google Business Profile numbers for the Local SEO tab. |
+| `campaign-report` | Read-only campaign-level data for monthly reports. |
+| `sync-lead-quality` | Stores positive-lead counts from the quality ratings in a client's Google Sheet. |
+| `ga4-range-summary` | GA4 totals for a chosen date range. |
+| `client-funds` | Proxies a client's ad funds from SpendFlow, keeping the API key server-side. |
+| `integration-api` | Read-only, key-protected data for another internal dashboard. |
 
 All writes happen inside Edge Functions using the service-role key (bypassing RLS);
 the browser client has read/limited-write access only, governed by RLS policies.
