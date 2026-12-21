@@ -1,3 +1,4 @@
+import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 // ============================================================
 // check-ad-currencies Edge Function (diagnostic, not used by the app UI)
 // ============================================================
@@ -20,6 +21,14 @@ function json(body: unknown, status = 200): Response {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ success: false, error: auth.error }), {
+      status: auth.status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
