@@ -1,3 +1,4 @@
+import { authorizeSyncRequest } from "../_shared/sync-auth.ts";
 // ============================================================
 // fetch-meta-creatives Edge Function
 // ============================================================
@@ -31,6 +32,14 @@ function monthRange(month: number, year: number): { since: string; until: string
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+
+  const auth = await authorizeSyncRequest(req);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ success: false, error: auth.error }), {
+      status: auth.status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
 
   try {
     const supabase = createClient(
